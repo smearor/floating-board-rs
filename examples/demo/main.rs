@@ -35,12 +35,15 @@ use gtk4::Switch;
 use gtk4::glib::closure_local;
 use gtk4::prelude::*;
 use smearor_commons_color::Color;
+use smearor_commons_drawing::CairoTarget;
 use smearor_commons_drawing::DrawPrimitiveOps;
 use smearor_commons_drawing::FillCircle;
 use smearor_commons_drawing::FillPolygon;
+use smearor_commons_drawing::FillRect;
 use smearor_commons_drawing::FillSector;
 use smearor_commons_drawing::StrokeCircle;
 use smearor_commons_drawing::StrokePolygon;
+use smearor_commons_drawing::StrokeRect;
 use smearor_commons_drawing::StrokeSector;
 use smearor_commons_drawing::gtk::drawing_target;
 use smearor_commons_geometry::Annulus;
@@ -122,11 +125,11 @@ fn build_ui(application: &gtk4::Application) {
     // moves.
 
     let content_button = Button::with_label("Content button (click-through)");
-    let add_button = Button::with_label("Add Card");
-    let add_circle_button = Button::with_label("Add Circle Card");
-    let add_annulus_button = Button::with_label("Add Annulus Card");
-    let add_hexagon_button = Button::with_label("Add Hexagon Card");
-    let add_octagon_button = Button::with_label("Add Octagon Card");
+    let add_button = shape_button(CardShape::Rectangle, "Add Card");
+    let add_circle_button = shape_button(CardShape::Circle, "Add Circle Card");
+    let add_annulus_button = shape_button(CardShape::Annulus, "Add Annulus Card");
+    let add_hexagon_button = shape_button(CardShape::Hexagon, "Add Hexagon Card");
+    let add_octagon_button = shape_button(CardShape::Octagon, "Add Octagon Card");
     let pass_left_button = Button::with_label("← Pass card");
     let pass_right_button = Button::with_label("Pass card →");
     let goto_controls_button = Button::with_label("Goto Controls");
@@ -275,10 +278,12 @@ fn build_ui(application: &gtk4::Application) {
     let session_tabs = gtk4::Notebook::new();
     session_card.append(&session_tabs);
     let cards_page = gtk4::Box::new(Orientation::Vertical, 4);
+    let shape_row = gtk4::Box::new(Orientation::Horizontal, 4);
+    shape_row.set_halign(Align::Start);
     for button in [&add_button, &add_circle_button, &add_annulus_button, &add_hexagon_button, &add_octagon_button] {
-        button.set_halign(Align::Start);
-        cards_page.append(button);
+        shape_row.append(button);
     }
+    cards_page.append(&shape_row);
     cards_page.append(&explain("Adds a dynamic card in the given shape\n(pass/goto/sticky buttons inside)."));
     session_tabs.append_page(&cards_page, Some(&Label::new(Some("Cards"))));
     let user_page = gtk4::Box::new(Orientation::Vertical, 4);
@@ -795,33 +800,9 @@ minimize docked below, star = custom
             // comes from `unfold_on_click`.
             let folded_mini = shaped.then(|| {
                 drawing_target(Some(Size::new(64, 64)), move |target| {
-                    let size = target.size().to_f64().with_unit::<Pixels>();
-                    let bounds = Rect::<Pixels>::from_size(size).inset(Pixels::new(3.0));
                     let face = Color::<f64>::new(0.85, 0.71, 0.40);
                     let rim = Color::<f64>::new(0.42, 0.30, 0.12);
-                    match shape {
-                        CardShape::Circle => {
-                            let radius = bounds.size.x.min(bounds.size.y) / 2.0;
-                            let disc = Circle::new(bounds.center(), radius);
-                            let _ = target.fill_circle(FillCircle::new(disc, face, 1.0));
-                            let _ = target.stroke_circle(StrokeCircle::new(disc, rim, Pixels::new(3.0), 1.0));
-                        }
-                        CardShape::Annulus => {
-                            let radius = bounds.size.x.min(bounds.size.y) / 2.0;
-                            let ring = Annulus::new(bounds.center(), radius * 0.5, radius);
-                            let _ = target.fill_sector(FillSector::new(ring, Arc::FULL, face, 1.0));
-                            let _ = target.stroke_sector(StrokeSector::new(ring, Arc::FULL, rim, Pixels::new(3.0), 1.0));
-                        }
-                        _ => {
-                            let polygon = if matches!(shape, CardShape::Octagon) {
-                                Octagon::inscribed_in(&bounds, PolygonOrientation::FlatTop).to_polygon()
-                            } else {
-                                Hexagon::inscribed_in(&bounds, PolygonOrientation::FlatTop).to_polygon()
-                            };
-                            let _ = target.fill_polygon(FillPolygon::new(polygon.clone(), face, 1.0));
-                            let _ = target.stroke_polygon(StrokePolygon::new(polygon, rim, Pixels::new(3.0), 1.0));
-                        }
-                    }
+                    draw_shape_silhouette(target, shape, face, rim);
                 })
                 .upcast::<gtk4::Widget>()
             });
@@ -883,6 +864,14 @@ minimize docked below, star = custom
                     folded_content: folded_mini,
                     unfold_on_click: shaped,
                     fold_animation: if shaped { CardFoldAnimation::Shrink } else { CardFoldAnimation::default() },
+                    // Only `Background`: header/footer bars keep the
+                    // themed chrome, the silhouette clip lets the
+                    // accent show as the card's own face.
+                    palette: Some({
+                        let mut palette = CardPalette::new();
+                        palette.insert(CardColor::Background, shape_color(shape));
+                        palette
+                    }),
                     ..Default::default()
                 },
             );
@@ -1237,4 +1226,69 @@ minimize docked below, star = custom
 
     window.set_child(Some(&content));
     window.present();
+}
+
+/// The accent color of a spawnable card shape, picked from the demo's
+/// marker palette (`table::USERS` colors): the Cards-tab buttons show
+/// a silhouette swatch in it, and the spawned card reuses it as its
+/// content background.
+fn shape_color(shape: CardShape) -> Color<f64> {
+    Color::<f64>::from(match shape {
+        CardShape::Rectangle => Color::<u8>::new(0x35, 0x84, 0xe4),
+        CardShape::Circle => Color::<u8>::new(0x33, 0xd1, 0x7a),
+        CardShape::Annulus => Color::<u8>::new(0xe6, 0x61, 0x00),
+        CardShape::Hexagon => Color::<u8>::new(0xf6, 0xd3, 0x2d),
+        CardShape::Octagon => Color::<u8>::new(0x91, 0x41, 0xac),
+        CardShape::Semicircle => Color::<u8>::new(0x86, 0x5e, 0x3c),
+    })
+}
+
+/// `color` dimmed to a rim/outline shade for silhouette drawings.
+fn rim_shade(color: Color<f64>) -> Color<f64> {
+    Color::<f64>::new(color.r * 0.55, color.g * 0.55, color.b * 0.55)
+}
+
+/// Draws `shape`'s silhouette into `target`: `face` fill plus a `rim`
+/// stroke. Shared by the Cards-tab button swatches and the fold minis.
+fn draw_shape_silhouette(target: &mut CairoTarget, shape: CardShape, face: Color<f64>, rim: Color<f64>) {
+    let bounds = Rect::<Pixels>::from_size(target.size().to_f64().with_unit::<Pixels>()).inset(Pixels::new(3.0));
+    match shape {
+        CardShape::Circle => {
+            let radius = bounds.size.x.min(bounds.size.y) / 2.0;
+            let disc = Circle::new(bounds.center(), radius);
+            let _ = target.fill_circle(FillCircle::new(disc, face, 1.0));
+            let _ = target.stroke_circle(StrokeCircle::new(disc, rim, Pixels::new(3.0), 1.0));
+        }
+        CardShape::Annulus => {
+            let radius = bounds.size.x.min(bounds.size.y) / 2.0;
+            let ring = Annulus::new(bounds.center(), radius * 0.5, radius);
+            let _ = target.fill_sector(FillSector::new(ring, Arc::FULL, face, 1.0));
+            let _ = target.stroke_sector(StrokeSector::new(ring, Arc::FULL, rim, Pixels::new(3.0), 1.0));
+        }
+        CardShape::Rectangle | CardShape::Semicircle => {
+            let _ = target.fill_rect(FillRect::new(bounds, face, 1.0));
+            let _ = target.stroke_rect(StrokeRect::new(bounds, rim, Pixels::new(3.0), 1.0));
+        }
+        _ => {
+            let polygon = if matches!(shape, CardShape::Octagon) {
+                Octagon::inscribed_in(&bounds, PolygonOrientation::FlatTop).to_polygon()
+            } else {
+                Hexagon::inscribed_in(&bounds, PolygonOrientation::FlatTop).to_polygon()
+            };
+            let _ = target.fill_polygon(FillPolygon::new(polygon.clone(), face, 1.0));
+            let _ = target.stroke_polygon(StrokePolygon::new(polygon, rim, Pixels::new(3.0), 1.0));
+        }
+    }
+}
+
+/// A Cards-tab spawn button: the shape's silhouette drawn large in
+/// its accent color - the label moves to the tooltip.
+fn shape_button(shape: CardShape, label: &str) -> Button {
+    let face = shape_color(shape);
+    let rim = rim_shade(face);
+    let icon = drawing_target(Some(Size::new(48, 48)), move |target| draw_shape_silhouette(target, shape, face, rim));
+    let button = Button::new();
+    button.set_child(Some(&icon));
+    button.set_tooltip_text(Some(label));
+    button
 }
