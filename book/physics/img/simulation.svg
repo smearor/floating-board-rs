@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 700 400" font-family="'Source Code Pro',ui-monospace,monospace">
+<rect width="700" height="400" rx="14" fill="#0a0e16" stroke="#1c2433"/>
+<text x="350" y="34" fill="#8b98ad" font-size="11" letter-spacing="2" text-anchor="middle">MOBILITY + THROW — who writes the pose, and what release does</text>
+
+<!-- mobility states -->
+<rect x="60" y="70" width="140" height="58" rx="8" fill="#161c28" stroke="#8b98ad" stroke-width="1.5"/>
+<text x="130" y="94" fill="#e8ecf4" font-size="13" text-anchor="middle">Static</text>
+<text x="130" y="112" fill="#8b98ad" font-size="9" text-anchor="middle">sticky · immovable</text>
+
+<rect x="278" y="70" width="144" height="58" rx="8" fill="#161c28" stroke="#f5b700" stroke-width="1.5"/>
+<text x="350" y="94" fill="#e8ecf4" font-size="13" text-anchor="middle">Kinematic</text>
+<text x="350" y="112" fill="#8b98ad" font-size="9" text-anchor="middle">drag · glide · quad</text>
+
+<rect x="500" y="70" width="140" height="58" rx="8" fill="#161c28" stroke="#04e762" stroke-width="1.5"/>
+<text x="570" y="94" fill="#e8ecf4" font-size="13" text-anchor="middle">Dynamic</text>
+<text x="570" y="112" fill="#8b98ad" font-size="9" text-anchor="middle">free · glides · collides</text>
+
+<!-- transitions -->
+<line x1="200" y1="86" x2="272" y2="86" stroke="#8b98ad" stroke-width="1.2"/>
+<polygon points="272,86 264,82 264,90" fill="#8b98ad"/>
+<polygon points="200,86 208,82 208,90" fill="#8b98ad"/>
+<text x="236" y="78" fill="#8b98ad" font-size="8" text-anchor="middle">sticky</text>
+
+<line x1="200" y1="112" x2="272" y2="112" stroke="#8b98ad" stroke-width="1.2"/>
+<polygon points="272,112 264,108 264,116" fill="#8b98ad"/>
+<polygon points="200,112 208,108 208,116" fill="#8b98ad"/>
+<text x="236" y="124" fill="#8b98ad" font-size="8" text-anchor="middle">unstick</text>
+
+<path d="M 422 80 Q 470 60 500 78" fill="none" stroke="#f5b700" stroke-width="1.2"/>
+<polygon points="500,78 491,75 493,83" fill="#f5b700"/>
+<text x="461" y="52" fill="#f5b700" font-size="8" text-anchor="middle">release ≥ min speed · keeps v → throw</text>
+
+<path d="M 500 108 Q 460 128 428 110" fill="none" stroke="#04e762" stroke-width="1.2"/>
+<polygon points="428,110 437,107 435,115" fill="#04e762"/>
+<text x="464" y="140" fill="#04e762" font-size="8" text-anchor="middle">pose owner takes over</text>
+
+<path d="M 570 128 Q 570 160 200 160 L 140 160" fill="none" stroke="#8b98ad" stroke-width="1" stroke-dasharray="4 3" opacity="0.6"/>
+<polygon points="140,160 148,156 148,164" fill="#8b98ad" transform="rotate(180 144 160)"/>
+<text x="360" y="172" fill="#8b98ad" font-size="8" text-anchor="middle">sticky toggles in from any state — out restores the owner's mobility</text>
+
+<!-- throw timeline -->
+<text x="350" y="200" fill="#8b98ad" font-size="10" letter-spacing="1.5" text-anchor="middle">DRAG → THROW TIMELINE</text>
+
+<!-- velocity curve -->
+<path d="M 80 328 Q 170 322 240 268" fill="none" stroke="#f5b700" stroke-width="1.5"/>
+<path d="M 260 268 Q 400 300 545 326" fill="none" stroke="#04e762" stroke-width="1.5" stroke-dasharray="5 4"/>
+<text x="140" y="296" fill="#f5b700" font-size="9">v sampled · EMA · capped</text>
+<text x="390" y="294" fill="#04e762" font-size="9">glide · damping</text>
+<text x="75" y="350" fill="#8b98ad" font-size="9">drag · Kinematic</text>
+
+<line x1="60" y1="330" x2="650" y2="330" stroke="#3a4560" stroke-width="1.2"/>
+<polygon points="650,330 642,326 642,334" fill="#3a4560"/>
+
+<!-- phase markers -->
+<polygon points="260,262 266,268 260,274 254,268" fill="#f5b700"/>
+<line x1="260" y1="274" x2="260" y2="330" stroke="#f5b700" stroke-width="1" stroke-dasharray="3 3" opacity="0.6"/>
+<text x="260" y="350" fill="#e8ecf4" font-size="9" text-anchor="middle">release · flip → Dynamic</text>
+<text x="260" y="362" fill="#8b98ad" font-size="8" text-anchor="middle">v &lt; min → velocity = 0 · drop</text>
+
+<polygon points="400,296 406,302 400,308 394,302" fill="#00a1e4"/>
+<line x1="400" y1="308" x2="400" y2="330" stroke="#00a1e4" stroke-width="1" stroke-dasharray="3 3" opacity="0.6"/>
+<text x="400" y="350" fill="#e8ecf4" font-size="9" text-anchor="middle">contact → card-bumped</text>
+
+<polygon points="545,324 551,330 545,336 539,330" fill="#04e762"/>
+<text x="545" y="350" fill="#e8ecf4" font-size="9" text-anchor="middle">rest → card-settled</text>
+<text x="545" y="362" fill="#8b98ad" font-size="8" text-anchor="middle">edge, once</text>
+</svg>

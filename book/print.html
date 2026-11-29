@@ -37,10 +37,10 @@
             const path_to_root = "";
             const default_light_theme = "coal";
             const default_dark_theme = "coal";
-            window.path_to_searchindex_js = "searchindex-1ad76052.js";
+            window.path_to_searchindex_js = "searchindex-c290f1ce.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="toc-53faa62a.js"></script>
+        <script src="toc-e98b4b20.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -598,6 +598,8 @@ card.connect_closure("card-moved", false,
 <tr><td><code>card-raised</code></td><td><code>Card</code></td><td>raise to top</td></tr>
 <tr><td><code>card-folded</code></td><td><code>Card</code></td><td>fold state toggles</td></tr>
 <tr><td><code>card-seat-changed</code></td><td><code>Card</code></td><td>seat assignment changes (<code>set_seat</code>, pass to user)</td></tr>
+<tr><td><code>card-bumped</code></td><td><code>Card</code></td><td>sim reports a new contact on the card’s body (<a href="#signals-1">Physics</a>)</td></tr>
+<tr><td><code>card-settled</code></td><td><code>Card</code></td><td>the card’s sim body came to rest (<a href="#signals-1">Physics</a>)</td></tr>
 <tr><td><code>card-added</code> / <code>card-removed</code></td><td><code>FloatingBoard</code></td><td>card lifecycle (carries the <code>Card</code>)</td></tr>
 <tr><td><code>card-visibility-changed</code></td><td><code>FloatingBoard</code></td><td><code>set_card_visible</code> toggles or <code>CardCloseAction::Hide</code> hides the card (carries the <code>Card</code>)</td></tr>
 <tr><td><code>geometry-changed</code></td><td><code>FloatingBoard</code></td><td>aggregate: any geometry mutation</td></tr>
@@ -623,6 +625,7 @@ card.connect_closure("card-moved", false,
 <tr><td><code>.floating-card-collapsed</code></td><td>added while folded with <code>folded_content</code> (chrome stripped)</td></tr>
 <tr><td><code>.floating-card-folded-content</code></td><td>wrapper around <code>folded_content</code> while folded</td></tr>
 <tr><td><code>.floating-card-headerless</code></td><td>added for <code>headerless</code> cards</td></tr>
+<tr><td><code>.floating-card-bumped</code></td><td>consumer-applied bump flash (<code>card-bumped</code>) — see <a href="#signals-1">Signals</a></td></tr>
 </tbody>
 </table>
 </div>
@@ -713,9 +716,10 @@ budget — fold/unfold morphs (<code>Instant</code>/<code>Crossfade</code>/<code
 </table>
 </div>
 <p>Signals: <code>card-moved</code>, <code>card-rotated</code>, <code>card-scaled</code>, <code>card-raised</code>,
-<code>card-folded</code>, <code>card-seat-changed</code>. See <a href="#signals">Usage</a> for
-the full table and <a href="#gestures">Gestures</a> for how user input turns
-into geometry.</p>
+<code>card-folded</code>, <code>card-seat-changed</code>, plus the sim-driven <code>card-bumped</code>
+and <code>card-settled</code>. See <a href="#signals">Usage</a> for the full table,
+<a href="#gestures">Gestures</a> for how user input turns into geometry and
+<a href="#physics">Physics</a> for the collision/rest events.</p>
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="anatomy"><a class="header" href="#anatomy">Anatomy</a></h1>
 <p>A card is a <code>gtk4::Box</code> subclass with two vertical sections: the
@@ -1590,6 +1594,222 @@ lost <code>TouchEnd</code> events cannot linger as phantom points.</li>
 board — the quad fit already covers rotation and keeps all three
 DOFs consistent.</p>
 <div style="break-before: page; page-break-before: always;"></div>
+<h1 id="physics"><a class="header" href="#physics">Physics</a></h1>
+<p>The board can run an impulse simulation underneath card motion —
+<code>smearor-commons-physics</code>’ <code>World&lt;Pixels&gt;</code>, one <code>Body</code> per card plus a
+static wall ring along the clamp bounds. Dragged cards push each other,
+released cards glide off with the pointer’s momentum, and collisions
+report back as events.</p>
+<p>The sim is <strong>advisory, not authoritative</strong>: poses still live in
+<code>entry.position</code>/<code>entry.rotation</code>/<code>entry.scale</code>, gestures, glides and
+layout placements write through the regular geometry path, and the sim
+reconciles its bodies against them every tick. Disabling it returns the
+board to purely consumer-driven poses — nothing else changes.</p>
+<pre><code class="language-rust ignore">board.set_sim_enabled(true);
+
+// Finer control: one call replaces the whole config, applied live.
+let mut config = board.sim_config();
+config.walls = false;
+config.card_material.damping = smearor_commons_physics::Damping::new(4.0);
+board.set_sim_config(&amp;config);</code></pre>
+<h2 id="whats-inside-3"><a class="header" href="#whats-inside-3">What’s inside</a></h2>
+<ul>
+<li><strong><a href="#simulation">Simulation</a></strong>: the tick loop, the
+reconcile/write-back contract, mobility policies per card state
+(<code>Static</code>/<code>Kinematic</code>/<code>Dynamic</code>), the drag→throw loop and
+<code>SimConfig</code>’s tuning knobs.</li>
+<li><strong><a href="#colliders">Colliders</a></strong>: the shape→collider mapping per
+<code>CardShape</code>, collider swaps on fold and scale, and the wall ring
+that <code>BoundsMode</code> produces.</li>
+<li><strong><a href="#signals-1">Signals</a></strong>: <code>card-bumped</code> and <code>card-settled</code> —
+the contact and rest events consumers use for feedback and
+persistence.</li>
+</ul>
+<h2 id="what-is-not-in-the-sim"><a class="header" href="#what-is-not-in-the-sim">What is not in the sim</a></h2>
+<p>Physics moves <em>free</em> cards. Everything with a pose owner stays
+consumer-driven and merely asserts its pose into a <code>Kinematic</code> body:</p>
+<ul>
+<li>Seats and passes (<code>set_seat</code>, <code>pass</code>) write poses directly</li>
+<li>Fold/unfold morphs are tweens, not dynamics</li>
+<li>Satellite placement is resolver geometry</li>
+<li>Layout glides keep their frame-clock tween — a gliding card drives
+its <code>Kinematic</code> body and pushes others on the way</li>
+</ul>
+<div style="break-before: page; page-break-before: always;"></div>
+<h1 id="simulation"><a class="header" href="#simulation">Simulation</a></h1>
+<p><code>set_sim_enabled(true)</code> (or <code>SimConfig::enabled</code>) starts a tick loop on
+the widget frame clock. Each tick:</p>
+<ol>
+<li><strong>Reconcile</strong> — every card’s body is reconciled against its pose
+owner: insert on first sight, flip mobility on state changes,
+teleport on externally written poses, refresh the collider on scale
+or fold changes.</li>
+<li><strong>Step</strong> — <code>sim.step(dt)</code> with the frame delta, clamped to
+<code>max_frame_dt</code> (50 ms) so a stall never tunnel-cards through walls.</li>
+<li><strong>Write back</strong> — <code>Dynamic</code> bodies write pose and velocity back into
+<code>entry.position</code>/<code>entry.rotation</code>; the board applies them through
+the regular transform path (clamping, <code>geometry-changed</code> included).</li>
+</ol>
+<h2 id="mobility-per-card-state"><a class="header" href="#mobility-per-card-state">Mobility per card state</a></h2>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Card state</th><th><code>Mobility</code></th><th>Effect</th></tr>
+</thead>
+<tbody>
+<tr><td><code>sticky</code></td><td><code>Static</code></td><td>immovable — everything else bounces off it</td></tr>
+<tr><td>pose-owned (drag, glide, quad, layout animation)</td><td><code>Kinematic</code></td><td>asserts the owner’s pose each tick plus the measured pointer velocity — it pushes <code>Dynamic</code> bodies on the way</td></tr>
+<tr><td>free</td><td><code>Dynamic</code></td><td>fully simulated — glides, collides, rests</td></tr>
+</tbody>
+</table>
+</div>
+<figure class="diagram">
+  <img src="physics/img/simulation.svg" alt="Top: three mobility states - Static for sticky cards, Kinematic for pose-owned cards, Dynamic for free cards - with transitions: sticky toggles into Static, release flips Kinematic to Dynamic keeping velocity, a pose owner takes a Dynamic card back to Kinematic. Bottom: a throw timeline - velocity sampled during drag, the release flip keeps it, the glide decays under damping, a contact marker emits card-bumped, and rest emits card-settled.">
+  <figcaption>Mobility follows pose ownership; the release flip turns measured pointer momentum into a throw</figcaption>
+</figure>
+<p>Pose ownership is the board’s existing notion (drag in flight, inertial
+glide target, quad transform): the sim never fights a tween.</p>
+<h2 id="the-drag--throw-loop"><a class="header" href="#the-drag--throw-loop">The drag → throw loop</a></h2>
+<p>While a drag owns a card, each pointer update feeds a velocity sample
+into the body’s <code>Kinematic</code> state — raw board-space delta, smoothed by
+an EMA (<code>pointer_smoothing</code>, single event bursts spike hard) and capped
+at <code>max_pointer_velocity</code>. Because the kinematic body moves <em>with</em>
+velocity, it physically shoves free cards aside mid-drag, not just
+visually.</p>
+<p>On release the body flips <code>Kinematic → Dynamic</code>. The flip tick is
+special: the entry pose may already be newer than the body’s last
+synced pose (the release point), so the reconcile adopts the entry pose
+<strong>without</strong> the usual teleport penalty — velocity survives. Below
+<code>throw_min_speed</code> (200 px/s) or with <code>throw</code> off, the velocity is zeroed
+and the card stays put — micro-flicks while setting a card down do not
+fling it.</p>
+<p>A <code>Dynamic</code> card then glides under material damping, collides, and
+freezes once it drops under the world rest threshold — <code>card-settled</code>
+fires exactly on that edge.</p>
+<h2 id="simconfig"><a class="header" href="#simconfig"><code>SimConfig</code></a></h2>
+<p><code>board.sim_config()</code> / <code>set_sim_config(&amp;config)</code> replaces the whole
+configuration, applied live: unchanged configs are a no-op, <code>enabled</code>
+tears bodies up or down, material/flag changes sync existing bodies,
+and the wall ring rebuilds next tick.</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Field</th><th>Type</th><th>Default</th><th>Effect</th></tr>
+</thead>
+<tbody>
+<tr><td><code>enabled</code></td><td><code>bool</code></td><td><code>false</code></td><td>master switch; off = no bodies at all</td></tr>
+<tr><td><code>walls</code></td><td><code>bool</code></td><td><code>true</code></td><td>static wall ring along the non-sticky clamp bounds</td></tr>
+<tr><td><code>throw</code></td><td><code>bool</code></td><td><code>true</code></td><td>release momentum below <code>throw_min_speed</code> zeroes instead</td></tr>
+<tr><td><code>throw_min_speed</code></td><td><code>Speed</code></td><td>200 px/s</td><td>drop vs. throw threshold</td></tr>
+<tr><td><code>max_pointer_velocity</code></td><td><code>Speed</code></td><td>6000 px/s</td><td>velocity cap fed into the kinematic state</td></tr>
+<tr><td><code>pointer_smoothing</code></td><td><code>Fraction</code></td><td>0.4</td><td>EMA factor per pointer sample</td></tr>
+<tr><td><code>card_material</code></td><td><code>Material</code></td><td>—</td><td>restitution = bounce, friction = tangential loss, damping = glide distance</td></tr>
+<tr><td><code>wall_material</code></td><td><code>Material</code></td><td>—</td><td>wall surface feel; raise restitution for livelier bounces</td></tr>
+<tr><td><code>wall_thickness</code></td><td><code>Distance&lt;Pixels&gt;</code></td><td>400 px</td><td>wall body depth outside the bounds</td></tr>
+<tr><td><code>max_frame_dt</code></td><td><code>Duration</code></td><td>50 ms</td><td>per-tick step budget</td></tr>
+</tbody>
+</table>
+</div>
+<p>Glide distance scales roughly with <code>v₀ / damping</code>: damping 2.5 reads
+like air hockey, 4–6 like paper on felt.</p>
+<div style="break-before: page; page-break-before: always;"></div>
+<h1 id="colliders"><a class="header" href="#colliders">Colliders</a></h1>
+<p>Each card body carries a convex collider derived from its shape,
+natural size and live scale. Colliders are local-space, centered on the
+card — the body pose anchors them in world space.</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th><code>CardShape</code></th><th><code>Collider</code></th><th>Notes</th></tr>
+</thead>
+<tbody>
+<tr><td><code>Rectangle</code></td><td><code>Obb</code></td><td>exact footprint, rotation from the body</td></tr>
+<tr><td><code>Circle</code></td><td><code>Circle</code></td><td>exact disc</td></tr>
+<tr><td><code>Hexagon</code></td><td><code>Convex</code></td><td>the six inscribed vertices — exact</td></tr>
+<tr><td><code>Octagon</code></td><td><code>Convex</code></td><td>the eight inscribed vertices — exact</td></tr>
+<tr><td><code>Semicircle</code></td><td><code>Convex</code></td><td>dome arc sampled by <code>SIM_DOME_ARC_SEGMENTS</code> — strictly convex</td></tr>
+<tr><td><code>Annulus</code></td><td><code>Convex</code></td><td>outer ring hull via <code>SIM_RING_SEGMENTS</code> — <strong>the hole is not modeled</strong>, other bodies cannot rest inside it</td></tr>
+</tbody>
+</table>
+</div>
+<figure class="diagram">
+  <img src="physics/img/colliders.svg" alt="Six card silhouettes with their collider outlines. Rectangle and Circle colliders equal the silhouette exactly. Hexagon and Octagon show their convex vertex hulls as dotted overlays. The Semicircle dome carries a sampled convex chord hull. The Annulus ring keeps its outer hull while its hole is marked as solid for the simulation.">
+  <figcaption>Exact colliders where the shape is already convex; sampled hulls for dome and ring — the annulus hole stays solid for the sim</figcaption>
+</figure>
+<h2 id="scale-and-fold"><a class="header" href="#scale-and-fold">Scale and fold</a></h2>
+<p>The collider follows <code>entry.scale</code> (multiplied into the measured size)
+and the <em>settled</em> presentation size on fold — when <code>folded</code> flips, the
+next tick swaps collider and mass/inertia to the folded miniature’s
+footprint. The swap deliberately measures through the card’s layout
+manager rather than <code>Widget::measure</code>: during a fold morph the widget
+answers a pinned <code>size_request</code>/stale value, which would leave the
+collider one presentation state behind. The animation stays visual;
+the physics footprint jumps straight to the target.</p>
+<p>Mass tracks footprint area (bigger cards shove harder), inertia uses
+the box or disk formula matching the collider family.</p>
+<h2 id="walls"><a class="header" href="#walls">Walls</a></h2>
+<p>With <code>walls</code> on and a finite <code>WorkspaceSize</code>, a static ring of four
+thick wall bodies lines the <strong>non-sticky clamp bounds</strong> — thrown cards
+bounce off the edge instead of being merely hard-clamped. Walls carry
+<code>wall_material</code> (raise restitution for livelier rebounds) and extend
+<code>wall_thickness</code> outward so fast cards cannot tunnel past.</p>
+<p>The ring is global: <code>BoundsMode::Loose</code> cards lose the ability to rest
+half outside the board while the sim runs — the wall bounces them back
+into bounds. <code>WorkspaceSize::Infinite</code> has no bounds, hence no walls.</p>
+<p>The ring rebuilds lazily whenever the bounds or <code>set_sim_config</code>
+invalidates <code>sim_wall_bounds</code>.</p>
+<div style="break-before: page; page-break-before: always;"></div>
+<h1 id="signals-1"><a class="header" href="#signals-1">Signals</a></h1>
+<p>The sim reports two edge-triggered events on <code>Card</code> — the hooks
+consumers use for collision feedback and persistence:</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Signal</th><th>Fires on</th></tr>
+</thead>
+<tbody>
+<tr><td><code>card-bumped</code></td><td>a <code>ContactKind::Began</code> contact on the card’s body — card↔card and card↔wall alike, at most once per card per tick</td></tr>
+<tr><td><code>card-settled</code></td><td><code>rested()</code> reports the card’s body — exactly once when it comes to rest, not every still tick</td></tr>
+</tbody>
+</table>
+</div>
+<p>Both are parameterless (like the other <code>Card</code> signals): the consumer
+queries whatever it needs (<code>contacts()</code> data is not part of the
+signal). Emission happens after the sim borrows drop, so a handler may
+safely re-enter board APIs — <code>layout_snapshot</code>, <code>set_position</code>, even
+<code>add_card</code>.</p>
+<pre><code class="language-rust ignore">card.connect_closure("card-bumped", false,
+    gtk4::glib::closure_local!(|card: floating_board::Card| {
+        card.add_css_class("floating-card-bumped");
+        gtk4::glib::timeout_add_local_once(
+            std::time::Duration::from_millis(150),
+            move || card.remove_css_class("floating-card-bumped"),
+        );
+    }),
+);
+
+card.connect_closure("card-settled", false,
+    gtk4::glib::closure_local!(move |card: floating_board::Card| {
+        save(board.layout_snapshot());   // auto-persist on rest
+    }),
+);</code></pre>
+<h2 id="the-bump-flash-convention"><a class="header" href="#the-bump-flash-convention">The bump flash convention</a></h2>
+<p>The shipped stylesheet carries a dormant rule:</p>
+<pre><code class="language-css">.floating-card { transition: filter 180ms ease-out; }
+.floating-card-bumped { filter: brightness(1.4); }
+</code></pre>
+<p>Applying the class (as above) glows the card briefly — <code>filter</code> acts
+on the rendered silhouette, so it works on every shape including the
+<code>push_fill</code>-clipped polygons and the annulus ring. The lib never sets
+the class itself; bump presentation stays a consumer choice.</p>
+<h2 id="typical-uses"><a class="header" href="#typical-uses">Typical uses</a></h2>
+<ul>
+<li><strong>Bump</strong>: flash, sound, satellite nudge, game logic (“A hit B”).</li>
+<li><strong>Settled</strong>: layout persistence (snapshot positions once everything
+lies), tear-off reset, magnet-zone reactivation — anywhere “wait
+until the motion is done” was previously guesswork.</li>
+</ul>
+<div style="break-before: page; page-break-before: always;"></div>
 <h1 id="workspace--view"><a class="header" href="#workspace--view">Workspace &amp; View</a></h1>
 <p>Card geometry lives on a <strong>virtual workspace</strong> — a surface that can be
 exactly the widget, a fixed table larger than the screen, or unbounded.
@@ -1615,7 +1835,7 @@ table.</p>
     go --&gt; cam
 </pre>
 
-<h2 id="whats-inside-3"><a class="header" href="#whats-inside-3">What’s inside</a></h2>
+<h2 id="whats-inside-4"><a class="header" href="#whats-inside-4">What’s inside</a></h2>
 <ul>
 <li><strong><a href="#workspace-size">Workspace Size</a></strong>: <code>FollowWidget</code>, <code>Fixed</code> and
 <code>Infinite</code> extents — and how each mode decides the clamp domain.</li>
@@ -1822,7 +2042,7 @@ and the board adapts card state to and from it. The layout crate’s
 <a href="https://smearor.github.io/smearor-commons/book/layout.html">book</a>
 documents the primitives; the chapters here document what the board
 does with them.</p>
-<h2 id="whats-inside-4"><a class="header" href="#whats-inside-4">What’s inside</a></h2>
+<h2 id="whats-inside-5"><a class="header" href="#whats-inside-5">What’s inside</a></h2>
 <ul>
 <li><strong><a href="#seats-1">Seats</a></strong>: <code>Seat</code>, pinned vs. distributed
 positions, <code>SeatAnchor</code> — whether seats live at the screen edge or

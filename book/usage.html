@@ -36,10 +36,10 @@
             const path_to_root = "";
             const default_light_theme = "coal";
             const default_dark_theme = "coal";
-            window.path_to_searchindex_js = "searchindex-1ad76052.js";
+            window.path_to_searchindex_js = "searchindex-c290f1ce.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="toc-53faa62a.js"></script>
+        <script src="toc-e98b4b20.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -525,6 +525,8 @@ card.connect_closure("card-moved", false,
 <tr><td><code>card-raised</code></td><td><code>Card</code></td><td>raise to top</td></tr>
 <tr><td><code>card-folded</code></td><td><code>Card</code></td><td>fold state toggles</td></tr>
 <tr><td><code>card-seat-changed</code></td><td><code>Card</code></td><td>seat assignment changes (<code>set_seat</code>, pass to user)</td></tr>
+<tr><td><code>card-bumped</code></td><td><code>Card</code></td><td>sim reports a new contact on the card’s body (<a href="physics/signals.html">Physics</a>)</td></tr>
+<tr><td><code>card-settled</code></td><td><code>Card</code></td><td>the card’s sim body came to rest (<a href="physics/signals.html">Physics</a>)</td></tr>
 <tr><td><code>card-added</code> / <code>card-removed</code></td><td><code>FloatingBoard</code></td><td>card lifecycle (carries the <code>Card</code>)</td></tr>
 <tr><td><code>card-visibility-changed</code></td><td><code>FloatingBoard</code></td><td><code>set_card_visible</code> toggles or <code>CardCloseAction::Hide</code> hides the card (carries the <code>Card</code>)</td></tr>
 <tr><td><code>geometry-changed</code></td><td><code>FloatingBoard</code></td><td>aggregate: any geometry mutation</td></tr>
@@ -550,6 +552,7 @@ card.connect_closure("card-moved", false,
 <tr><td><code>.floating-card-collapsed</code></td><td>added while folded with <code>folded_content</code> (chrome stripped)</td></tr>
 <tr><td><code>.floating-card-folded-content</code></td><td>wrapper around <code>folded_content</code> while folded</td></tr>
 <tr><td><code>.floating-card-headerless</code></td><td>added for <code>headerless</code> cards</td></tr>
+<tr><td><code>.floating-card-bumped</code></td><td>consumer-applied bump flash (<code>card-bumped</code>) — see <a href="physics/signals.html">Signals</a></td></tr>
 </tbody>
 </table>
 </div>
