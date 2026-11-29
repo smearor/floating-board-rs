@@ -129,6 +129,7 @@ use std::time::Duration;
 use std::time::Instant;
 use tracing::debug;
 use tracing::info;
+use tracing::trace;
 use tracing::warn;
 
 glib::wrapper! {
@@ -3242,7 +3243,7 @@ impl FloatingBoard {
             let mut position = entry.drag_start.get().translated(delta);
             let mut rotation_delta = RotationRad::ZERO;
             self.update_snap_drag(id, entry, gesture, &mut position, &mut rotation_delta, &mut torn_links);
-            debug!(card = %id, delta = ?delta, position = ?(position.x().as_f64(), position.y().as_f64()), "drag update");
+            trace!(card = %id, delta = ?delta, position = ?(position.x().as_f64(), position.y().as_f64()), "drag update");
             entry.position.set(position);
             self.apply_position(entry);
             if rotation_delta != RotationRad::ZERO {
