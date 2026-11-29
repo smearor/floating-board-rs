@@ -4,18 +4,27 @@ use crate::domain::BoundsMode;
 use crate::domain::CardAnchor;
 use crate::domain::CardFoldTiming;
 use crate::domain::CardGeometry;
+use crate::domain::CardGroup;
+use crate::domain::CardGroupId;
 use crate::domain::CardId;
 use crate::domain::CardPlacement;
 use crate::domain::CardPosition;
 use crate::domain::CardShape;
+use crate::domain::CoupleError;
 use crate::domain::FrameStamp;
 use crate::domain::GenerationCounter;
 use crate::domain::GotoRotation;
 use crate::domain::GotoTransition;
+use crate::domain::GroupEvent;
+use crate::domain::Link;
+use crate::domain::LinkId;
+use crate::domain::LinkKind;
 use crate::domain::ScaleFactor;
 use crate::domain::SeatAnchor;
 use crate::domain::SegmentCount;
 use crate::domain::SimConfig;
+use crate::domain::SlotIndex;
+use crate::domain::SlotPlacement;
 use crate::domain::TurnDirection;
 use crate::l10n::l10n;
 use crate::widget::board_signal::BoardSignal;
@@ -84,6 +93,7 @@ use smearor_commons_geometry::Rect;
 use smearor_commons_geometry::Rotation;
 use smearor_commons_geometry::RotationRad;
 use smearor_commons_geometry::ScaleFactor as ViewScaleFactor;
+use smearor_commons_geometry::Segment;
 use smearor_commons_geometry::Semicircle;
 use smearor_commons_geometry::SimilarityTransform;
 use smearor_commons_geometry::Vec2;
@@ -156,6 +166,128 @@ const SIM_DOME_ARC_SEGMENTS: SegmentCount = SegmentCount::new(8);
 /// Segments approximating the `Annulus` outer ring - the collider is
 /// the ring's convex hull; the hole is not modeled.
 const SIM_RING_SEGMENTS: SegmentCount = SegmentCount::new(24);
+
+/// Distance between two slot anchors below which a cycle-closing
+/// `couple` counts as consistent (workspace pixels).
+const COUPLE_COINCIDENCE: Pixels = Pixels::new(2.0);
+
+/// Normal misalignment below which a cycle-closing `couple` counts as
+/// antiparallel (~15 degrees).
+const COUPLE_ALIGNMENT: RotationRad = RotationRad::new(0.26);
+
+/// Footprint overlap (px per axis) that counts as a real member
+/// collision during `couple` - edge-touching cards stay legal.
+const COUPLE_OVERLAP_EPSILON: f64 = 1.0;
+
+/// Wraps an angle into the shortest-arc range `(-PI, PI]` - used for
+/// the rigid link transform's rotation delta.
+fn signed_arc(angle: RotationRad) -> RotationRad {
+    RotationRad::new((angle.as_f64() + std::f64::consts::PI).rem_euclid(std::f64::consts::TAU) - std::f64::consts::PI)
+}
+
+/// Rotates `vector` by `angle` (the same convention
+/// `Vec2::from_polar` uses: CCW from +x).
+fn rotate_vec(vector: Vec2<Pixels>, angle: RotationRad) -> Vec2<Pixels> {
+    let (sin, cos) = angle.sin_cos();
+    Vec2::new(cos * vector.x - sin * vector.y, sin * vector.x + cos * vector.y)
+}
+
+/// The four corners of `bounds` starting top-left, running visually
+/// clockwise - used as the rectangle's edge list.
+fn rect_vertices(bounds: &Rect<Pixels>) -> [Vec2<Pixels>; 4] {
+    let center = bounds.center();
+    let half = Vec2::new(bounds.width() / 2.0, bounds.height() / 2.0);
+    [
+        center - half,
+        center + Vec2::new(half.x, -half.y),
+        center + half,
+        center + Vec2::new(-half.x, half.y),
+    ]
+}
+
+/// Midpoint plus outward normal of the `index`-th polygon edge. The
+/// normal is oriented by the midpoint (center-origin lists), so any
+/// winding works.
+fn polygon_edge_anchor(vertices: &[Vec2<Pixels>], index: usize) -> Option<(Vec2<Pixels>, RotationRad)> {
+    if vertices.len() < 2 {
+        return None;
+    }
+    let from = *vertices.get(index % vertices.len())?;
+    let to = vertices[(index + 1) % vertices.len()];
+    let midpoint = (from + to) / 2.0;
+    let direction = to - from;
+    let mut normal = Vec2::new(direction.y, -direction.x);
+    if normal.dot::<f64>(&midpoint) < 0.0 {
+        normal = -normal;
+    }
+    Some((midpoint, RotationRad::new(normal.y.atan2(normal.x))))
+}
+
+/// First polygon edge a ray from the center along `angle` hits -
+/// anchor point plus that edge's outward normal.
+fn ray_hit_polygon(vertices: &[Vec2<Pixels>], angle: RotationRad) -> Option<(Vec2<Pixels>, RotationRad)> {
+    let ray = Segment::new(Vec2::ZERO, Vec2::from_polar(1e6, angle));
+    let mut best: Option<(f64, Vec2<Pixels>, RotationRad)> = None;
+    for index in 0..vertices.len() {
+        let from = vertices[index];
+        let to = vertices[(index + 1) % vertices.len()];
+        let Some(hit) = ray.intersection(&Segment::new(from, to)) else {
+            continue;
+        };
+        let distance = hit.distance_f64(&Vec2::ZERO);
+        if distance <= 1e-9 || best.is_some_and(|(best_distance, _, _)| distance >= best_distance) {
+            continue;
+        }
+        let direction = to - from;
+        let mut normal = Vec2::new(direction.y, -direction.x);
+        if normal.dot::<f64>(&hit) < 0.0 {
+            normal = -normal;
+        }
+        best = Some((distance, hit, RotationRad::new(normal.y.atan2(normal.x))));
+    }
+    best.map(|(_, point, normal)| (point, normal))
+}
+
+/// `SlotPlacement::Edge` resolved on `shape`: edge midpoint plus
+/// outward normal in the card's unscaled local frame.
+fn edge_anchor(shape: &CardShape, bounds: &Rect<Pixels>, index: usize) -> Option<(Vec2<Pixels>, RotationRad)> {
+    match shape {
+        CardShape::Rectangle => polygon_edge_anchor(&rect_vertices(bounds), index),
+        CardShape::Hexagon => polygon_edge_anchor(&Hexagon::inscribed_in(bounds, PolygonOrientation::FlatTop).vertices(), index),
+        CardShape::Octagon => polygon_edge_anchor(&Octagon::inscribed_in(bounds, PolygonOrientation::FlatTop).vertices(), index),
+        CardShape::Semicircle => match index {
+            // The flat diameter edge: midpoint is the dome's center,
+            // the normal points down.
+            0 => Some((Semicircle::inscribed_in(bounds).center, RotationRad::QUARTER_TURN)),
+            _ => None,
+        },
+        CardShape::Circle | CardShape::Annulus => None,
+    }
+}
+
+/// `SlotPlacement::Rim` resolved on `shape`: the silhouette point at
+/// `angle` plus the outward normal there.
+fn rim_anchor(shape: &CardShape, bounds: &Rect<Pixels>, angle: RotationRad) -> Option<(Vec2<Pixels>, RotationRad)> {
+    match shape {
+        CardShape::Circle | CardShape::Annulus => {
+            let radius = bounds.width().min(bounds.height()) / 2.0;
+            Some((Vec2::from_polar(radius, angle), angle))
+        }
+        CardShape::Semicircle => {
+            // Angles anchor on the dome's own center: the upper half is
+            // the arc, the lower half maps onto the flat chord.
+            let dome = Semicircle::inscribed_in(bounds);
+            let (sin, cos) = angle.sin_cos();
+            match sin <= 0.0 {
+                true => Some((dome.center + Vec2::from_polar(dome.radius, angle), angle)),
+                false => Some((Vec2::new(dome.radius * cos, dome.center.y), RotationRad::QUARTER_TURN)),
+            }
+        }
+        CardShape::Rectangle => ray_hit_polygon(&rect_vertices(bounds), angle),
+        CardShape::Hexagon => ray_hit_polygon(&Hexagon::inscribed_in(bounds, PolygonOrientation::FlatTop).vertices(), angle),
+        CardShape::Octagon => ray_hit_polygon(&Octagon::inscribed_in(bounds, PolygonOrientation::FlatTop).vertices(), angle),
+    }
+}
 
 /// Local-space vertex ring approximating the dome inscribed in
 /// `bounds`: `SIM_DOME_ARC_SEGMENTS + 1` points along the half-arc
@@ -316,6 +448,7 @@ impl FloatingBoard {
             sim_dragging: Cell::new(false),
             sim_sample: RefCell::new(None),
         };
+        self.imp().couples.borrow_mut().register_card(id.clone(), config.slots.clone());
         self.imp().cards.borrow_mut().insert(id.clone(), entry);
 
         // Satellite mount reveal (P5.2): an initially-open set emerges
@@ -369,6 +502,20 @@ impl FloatingBoard {
 
     /// Removes a card from the board.
     pub fn remove_card(&self, id: &CardId) -> Result<(), BoardError> {
+        if !self.imp().cards.borrow().contains_key(id) {
+            return Err(BoardError::UnknownCard(id.clone()));
+        }
+        // Release the card's links while its entry is still live so the
+        // decoupled signals and group events see a consistent board.
+        let outcome = self.imp().couples.borrow_mut().unregister_card(id);
+        for link in &outcome.links {
+            for peer in [&link.a.card, &link.b.card] {
+                if let Ok(card) = self.card(peer) {
+                    card.emit_card_decoupled();
+                }
+            }
+        }
+        self.emit_group_events(&outcome.events);
         let entry = self.imp().cards.borrow_mut().remove(id).ok_or_else(|| BoardError::UnknownCard(id.clone()))?;
         if let Some(body_id) = entry.body_id.get() {
             self.imp().sim.borrow_mut().remove(body_id);
@@ -397,6 +544,194 @@ impl FloatingBoard {
     /// All cards currently on the board, ordered by id.
     pub fn cards(&self) -> Vec<Card> {
         self.imp().cards.borrow().values().map(|entry| entry.card.clone()).collect()
+    }
+
+    /// Rigidly couples `slot_a` of card `a` to `slot_b` of card `b`.
+    ///
+    /// Card `a` - its whole group, if it has one - moves so both slot
+    /// anchors coincide and their outward normals stand antiparallel;
+    /// card `b` is the fixed side and does not move. The first link
+    /// between two cards forms a [`CardGroup`] (master = `b`), links
+    /// grow groups and two groups merge on contact. Emits `card-coupled`
+    /// on both endpoints plus `group-formed`/`group-merged` as needed.
+    ///
+    /// A link between already-connected cards is only accepted when the
+    /// slots already coincide - the cycle-closing edge - otherwise it is
+    /// rejected as [`CoupleError::CycleConflict`].
+    pub fn couple(&self, a: &CardId, slot_a: impl Into<SlotIndex>, b: &CardId, slot_b: impl Into<SlotIndex>) -> Result<LinkId, CoupleError> {
+        let (slot_a, slot_b) = (slot_a.into(), slot_b.into());
+        if a == b {
+            return Err(CoupleError::SelfLink(a.clone()));
+        }
+        let (sticky_a, sticky_b) = {
+            let cards = self.imp().cards.borrow();
+            let sticky_a = cards
+                .get(a)
+                .map(|entry| entry.sticky.get())
+                .ok_or_else(|| CoupleError::UnknownCard(a.clone()))?;
+            let sticky_b = cards
+                .get(b)
+                .map(|entry| entry.sticky.get())
+                .ok_or_else(|| CoupleError::UnknownCard(b.clone()))?;
+            (sticky_a, sticky_b)
+        };
+        if sticky_a != sticky_b {
+            return Err(CoupleError::MixedSticky(a.clone(), b.clone()));
+        }
+        if self.imp().couples.borrow().component_of(a).contains(b) {
+            // Cycle-closing edge: consistent only when the slots already
+            // coincide with antiparallel normals.
+            let anchor_a = self.slot_anchor(a, slot_a)?;
+            let anchor_b = self.slot_anchor(b, slot_b)?;
+            let coincident = anchor_a.0.distance_f64(&anchor_b.0) <= COUPLE_COINCIDENCE.as_f64();
+            let antiparallel = signed_arc(anchor_b.1 + RotationRad::HALF_TURN - anchor_a.1).as_f64().abs() <= COUPLE_ALIGNMENT.as_f64();
+            if !(coincident && antiparallel) {
+                return Err(CoupleError::CycleConflict(a.clone(), b.clone()));
+            }
+        } else {
+            self.apply_rigid_link(a, slot_a, b, slot_b)?;
+        }
+        let outcome = self.imp().couples.borrow_mut().couple(a, slot_a, b, slot_b, LinkKind::Rigid)?;
+        for card_id in [a, b] {
+            if let Ok(card) = self.card(card_id) {
+                card.emit_card_coupled();
+            }
+        }
+        self.emit_group_events(&outcome.events);
+        Ok(outcome.link)
+    }
+
+    /// Releases a link. When the endpoints disconnected, the group is
+    /// repartitioned and `group-split` fires once per resulting
+    /// component; `card-decoupled` fires on both endpoints.
+    pub fn decouple(&self, link: LinkId) -> Result<(), CoupleError> {
+        let outcome = self.imp().couples.borrow_mut().decouple(link)?;
+        for card_id in [outcome.link.a.card.clone(), outcome.link.b.card.clone()] {
+            if let Ok(card) = self.card(&card_id) {
+                card.emit_card_decoupled();
+            }
+        }
+        self.emit_group_events(&outcome.events);
+        Ok(())
+    }
+
+    /// All links `card` takes part in, ordered by link id.
+    pub fn links(&self, card: &CardId) -> Vec<Link> {
+        self.imp().couples.borrow().links_of(card)
+    }
+
+    /// The group `card` belongs to.
+    pub fn card_group(&self, card: &CardId) -> Option<CardGroupId> {
+        self.imp().couples.borrow().group_of(card).map(|group| group.id)
+    }
+
+    /// The group with the given id - members and master.
+    pub fn group(&self, id: CardGroupId) -> Option<CardGroup> {
+        self.imp().couples.borrow().group(id).cloned()
+    }
+
+    /// World-space anchor of `slot` on `card`: the point on the
+    /// silhouette plus its outward normal direction. The basis of the
+    /// rigid link transform and of slot visualizations.
+    pub fn slot_anchor(&self, card: &CardId, slot: impl Into<SlotIndex>) -> Result<(Vec2<Pixels>, RotationRad), CoupleError> {
+        let slot = slot.into();
+        let cards = self.imp().cards.borrow();
+        let entry = cards.get(card).ok_or_else(|| CoupleError::UnknownCard(card.clone()))?;
+        let (offset, normal) = self.slot_local_geometry(card, entry, slot)?;
+        let rotation = entry.rotation.get();
+        let anchor = Vec2::from(entry.position.get()) + rotate_vec(offset * entry.scale.get().value(), rotation);
+        Ok((anchor, (rotation + normal).normalized()))
+    }
+
+    /// Moves card `a`'s connected component so its slot anchor coincides
+    /// with `b`'s, normals antiparallel, then verifies no member of the
+    /// moved set overlaps the anchored side.
+    fn apply_rigid_link(&self, a: &CardId, slot_a: SlotIndex, b: &CardId, slot_b: SlotIndex) -> Result<(), CoupleError> {
+        let anchor_a = self.slot_anchor(a, slot_a)?;
+        let anchor_b = self.slot_anchor(b, slot_b)?;
+        let theta = signed_arc(anchor_b.1 + RotationRad::HALF_TURN - anchor_a.1);
+        let moving = self.imp().couples.borrow().component_of(a);
+        let anchored = self.imp().couples.borrow().component_of(b);
+        let mut targets: Vec<(CardId, CardGeometry)> = Vec::with_capacity(moving.len());
+        {
+            let cards = self.imp().cards.borrow();
+            for member in &moving {
+                let Some(entry) = cards.get(member) else {
+                    return Err(CoupleError::UnknownCard(member.clone()));
+                };
+                let geometry = self.entry_geometry(entry);
+                let moved = CardGeometry {
+                    position: CardPosition::from(anchor_b.0 + rotate_vec(Vec2::from(geometry.position) - anchor_a.0, theta)),
+                    rotation: Rotation::quantized((geometry.rotation.to_rotation_rad() + theta).normalized()),
+                    scale: geometry.scale,
+                };
+                for other in &anchored {
+                    let Some(other_entry) = cards.get(other) else {
+                        continue;
+                    };
+                    let overlap = self
+                        .couple_footprint(entry, &moved)
+                        .intersection(&self.couple_footprint(other_entry, &self.entry_geometry(other_entry)));
+                    if overlap.is_some_and(|rect| rect.width() > COUPLE_OVERLAP_EPSILON && rect.height() > COUPLE_OVERLAP_EPSILON) {
+                        return Err(CoupleError::MergeOverlap(member.clone(), other.clone()));
+                    }
+                }
+                targets.push((member.clone(), moved));
+            }
+        }
+        for (member, geometry) in &targets {
+            self.set_card_geometry(member, geometry);
+            if let Ok(card) = self.card(member) {
+                card.emit_card_moved();
+            }
+        }
+        Ok(())
+    }
+
+    /// Footprint rect of `entry` under a hypothetical `geometry` - the
+    /// settled silhouette at the geometry's scale and rotation, used by
+    /// the merge-overlap check.
+    fn couple_footprint(&self, entry: &CardEntry, geometry: &CardGeometry) -> Rect<Pixels> {
+        let size = (self.sim_settled_size(entry) * geometry.scale.value()).rotated_bounds(geometry.rotation.to_rotation_rad());
+        Rect::centered(geometry.position.into(), size)
+    }
+
+    /// The slot's anchor in the card's unscaled local frame (center
+    /// origin): placement resolved against the card's settled silhouette.
+    fn slot_local_geometry(&self, card: &CardId, entry: &CardEntry, slot: SlotIndex) -> Result<(Vec2<Pixels>, RotationRad), CoupleError> {
+        let config = entry
+            .config
+            .slots
+            .get(slot.get())
+            .ok_or_else(|| CoupleError::UnknownSlot { card: card.clone(), slot })?;
+        let bounds = Rect::centered(Vec2::ZERO, self.sim_settled_size(entry));
+        match config.placement {
+            SlotPlacement::Explicit { offset, normal } => Ok((offset, normal)),
+            SlotPlacement::Rim(angle) => {
+                rim_anchor(&entry.config.shape, &bounds, angle).ok_or_else(|| CoupleError::UnsupportedPlacement { card: card.clone(), slot })
+            }
+            SlotPlacement::Edge(index) => {
+                edge_anchor(&entry.config.shape, &bounds, index.into()).ok_or_else(|| CoupleError::UnsupportedPlacement { card: card.clone(), slot })
+            }
+        }
+    }
+
+    /// Maps graph events onto the board's `group-*` signals, each
+    /// carrying the affected group's master card.
+    fn emit_group_events(&self, events: &[GroupEvent]) {
+        for event in events {
+            let (signal, master) = match event {
+                GroupEvent::Formed(group_id) => (BoardSignal::GroupFormed, self.group(*group_id).map(|group| group.master)),
+                GroupEvent::Merged(group_id) => (BoardSignal::GroupMerged, self.group(*group_id).map(|group| group.master)),
+                GroupEvent::Split { master, .. } => (BoardSignal::GroupSplit, Some(master.clone())),
+            };
+            let Some(master) = master else {
+                continue;
+            };
+            if let Ok(card) = self.card(&master) {
+                self.emit_by_name::<()>(signal.name(), &[&card]);
+            }
+        }
     }
 
     /// The card's alignment state - model position vs stored layer

@@ -673,6 +673,18 @@ impl Card {
         self.emit_by_name::<()>(CardSignal::Settled.name(), &[]);
     }
 
+    /// Emits `card-coupled` (called by the board after `couple` linked
+    /// one of this card's slots).
+    pub(crate) fn emit_card_coupled(&self) {
+        self.emit_by_name::<()>(CardSignal::Coupled.name(), &[]);
+    }
+
+    /// Emits `card-decoupled` (called by the board after a link on this
+    /// card was released - `decouple` or `remove_card`).
+    pub(crate) fn emit_card_decoupled(&self) {
+        self.emit_by_name::<()>(CardSignal::Decoupled.name(), &[]);
+    }
+
     /// Widget acting as the bottom-right resize affordance, if built.
     pub(crate) fn resize_grip(&self) -> Option<Widget> {
         self.imp().resize_grip.get().cloned().map(|grip| grip.upcast())

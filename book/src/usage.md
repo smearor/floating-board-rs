@@ -420,9 +420,14 @@ card.connect_closure("card-moved", false,
 | `card-seat-changed` | `Card` | seat assignment changes (`set_seat`, pass to user) |
 | `card-bumped` | `Card` | sim reports a new contact on the card's body ([Physics](physics/signals.md)) |
 | `card-settled` | `Card` | the card's sim body came to rest ([Physics](physics/signals.md)) |
+| `card-coupled` | `Card` | `couple` linked a slot on this card (both endpoints) |
+| `card-decoupled` | `Card` | `decouple`/`remove_card` released a link on this card |
 | `card-added` / `card-removed` | `FloatingBoard` | card lifecycle (carries the `Card`) |
 | `card-visibility-changed` | `FloatingBoard` | `set_card_visible` toggles or `CardCloseAction::Hide` hides the card (carries the `Card`) |
 | `geometry-changed` | `FloatingBoard` | aggregate: any geometry mutation |
+| `group-formed` | `FloatingBoard` | `couple` created a group (carries the master's `Card`) |
+| `group-merged` | `FloatingBoard` | `couple` merged two groups (carries the surviving master's `Card`) |
+| `group-split` | `FloatingBoard` | `decouple`/`remove_card` partitioned a group — once per resulting component (carries its master's `Card`) |
 
 ## Styling
 

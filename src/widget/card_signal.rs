@@ -24,6 +24,12 @@ pub(crate) enum CardSignal {
     /// Emitted once when the card's body flips to resting - the
     /// persistence trigger (`rested()` edge, not every tick).
     Settled,
+    /// Emitted after `FloatingBoard::couple` linked a slot of this card -
+    /// fired on both endpoints.
+    Coupled,
+    /// Emitted after `decouple`/`remove_card` released a link on this
+    /// card - fired on both endpoints (once per released link).
+    Decoupled,
 }
 
 /// Every signal of the card, for `ObjectImpl::signals()`.
@@ -36,6 +42,8 @@ pub(crate) const CARD_SIGNALS: &[CardSignal] = &[
     CardSignal::SeatChanged,
     CardSignal::Bumped,
     CardSignal::Settled,
+    CardSignal::Coupled,
+    CardSignal::Decoupled,
 ];
 
 impl CardSignal {
@@ -50,6 +58,8 @@ impl CardSignal {
             Self::SeatChanged => "card-seat-changed",
             Self::Bumped => "card-bumped",
             Self::Settled => "card-settled",
+            Self::Coupled => "card-coupled",
+            Self::Decoupled => "card-decoupled",
         }
     }
 

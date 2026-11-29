@@ -4,6 +4,7 @@
 
 pub(crate) mod board;
 pub(crate) mod card;
+pub(crate) mod couple;
 pub(crate) mod satellite;
 
 pub use board::BoardError;
@@ -51,6 +52,25 @@ pub use card::octagon_content_for;
 pub use card::octagon_fill_extent;
 pub use card::octagon_fill_inradius_for;
 pub use card::octagon_inradius_for;
+pub use couple::CardGroup;
+pub use couple::CardGroupId;
+pub use couple::CoupleError;
+pub(crate) use couple::CoupleGraph;
+pub use couple::CoupleOps;
+pub(crate) use couple::CoupleOutcome;
+pub(crate) use couple::DecoupleOutcome;
+pub use couple::GroupEvent;
+pub use couple::Link;
+pub use couple::LinkId;
+pub use couple::LinkKind;
+pub use couple::OpScope;
+pub use couple::SlotConfig;
+pub use couple::SlotIndex;
+pub use couple::SlotPlacement;
+pub use couple::SlotPolarity;
+pub use couple::SlotRef;
+pub use couple::SnapConfig;
+pub(crate) use couple::UnregisterOutcome;
 pub use satellite::RadialConfig;
 pub use satellite::SatelliteCollisionMode;
 pub use satellite::SatelliteDistribution;

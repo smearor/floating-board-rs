@@ -1,4 +1,5 @@
 use crate::domain::CardId;
+use crate::domain::CoupleError;
 use crate::domain::SatelliteId;
 use smearor_commons_layout::LayoutError;
 use thiserror::Error;
@@ -26,6 +27,9 @@ pub enum BoardError {
         /// The satellite id.
         satellite: SatelliteId,
     },
+    /// A coupling operation failed (`couple`/`decouple`).
+    #[error(transparent)]
+    Couple(#[from] CoupleError),
     /// An FX snapshot or playback step failed (feature `fx` only).
     #[error("FX operation failed: {0}")]
     Fx(String),

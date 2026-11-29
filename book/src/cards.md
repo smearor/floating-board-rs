@@ -59,6 +59,7 @@ flowchart LR
 
 Signals: `card-moved`, `card-rotated`, `card-scaled`, `card-raised`,
 `card-folded`, `card-seat-changed`, plus the sim-driven `card-bumped`
-and `card-settled`. See [Usage](usage.md#signals) for the full table,
+and `card-settled` and the coupling pair `card-coupled`/`card-decoupled`.
+See [Usage](usage.md#signals) for the full table,
 [Gestures](gestures.md) for how user input turns into geometry and
 [Physics](physics.md) for the collision/rest events.

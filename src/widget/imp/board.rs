@@ -1,5 +1,6 @@
 use crate::SimConfig;
 use crate::domain::CardId;
+use crate::domain::CoupleGraph;
 use crate::domain::FrameStamp;
 use crate::domain::GenerationCounter;
 use crate::domain::SeatAnchor;
@@ -106,6 +107,9 @@ pub struct FloatingBoardImpl {
     /// Bounds the current walls were built around - `None` while no
     /// walls exist (degenerate or `Infinite` workspace).
     pub sim_wall_bounds: Cell<Option<Rect<Pixels>>>,
+    /// The coupling graph: cards' slots, links and the groups they form.
+    /// Pure data - the board owns the geometry and signals.
+    pub(crate) couples: RefCell<CoupleGraph>,
 }
 
 impl Default for FloatingBoardImpl {
@@ -131,6 +135,7 @@ impl Default for FloatingBoardImpl {
             sim_last_frame: Cell::new(FrameStamp::ZERO),
             sim_walls: RefCell::new(Vec::new()),
             sim_wall_bounds: Cell::new(None),
+            couples: RefCell::new(CoupleGraph::default()),
         }
     }
 }

@@ -16,6 +16,15 @@ pub(crate) enum BoardSignal {
     CardVisibilityChanged,
     /// Emitted when any card's position, rotation, scale or z-order changed.
     GeometryChanged,
+    /// Emitted with the group's master `Card` when `couple` created a group.
+    GroupFormed,
+    /// Emitted with the surviving group's master `Card` when `couple`
+    /// merged two groups.
+    GroupMerged,
+    /// Emitted once per resulting component when `decouple`/`remove_card`
+    /// partitioned a group - with that component's master `Card` (its
+    /// group master, or the card itself for a singleton).
+    GroupSplit,
 }
 
 /// Every signal of the board, for `ObjectImpl::signals()`.
@@ -24,6 +33,9 @@ pub(crate) const BOARD_SIGNALS: &[BoardSignal] = &[
     BoardSignal::CardRemoved,
     BoardSignal::CardVisibilityChanged,
     BoardSignal::GeometryChanged,
+    BoardSignal::GroupFormed,
+    BoardSignal::GroupMerged,
+    BoardSignal::GroupSplit,
 ];
 
 impl BoardSignal {
@@ -34,6 +46,9 @@ impl BoardSignal {
             Self::CardRemoved => "card-removed",
             Self::CardVisibilityChanged => "card-visibility-changed",
             Self::GeometryChanged => "geometry-changed",
+            Self::GroupFormed => "group-formed",
+            Self::GroupMerged => "group-merged",
+            Self::GroupSplit => "group-split",
         }
     }
 
@@ -42,7 +57,9 @@ impl BoardSignal {
     pub(crate) fn signal(self) -> Signal {
         match self {
             Self::GeometryChanged => Signal::builder(self.name()).build(),
-            Self::CardAdded | Self::CardRemoved | Self::CardVisibilityChanged => Signal::builder(self.name()).param_types([Card::static_type()]).build(),
+            Self::CardAdded | Self::CardRemoved | Self::CardVisibilityChanged | Self::GroupFormed | Self::GroupMerged | Self::GroupSplit => {
+                Signal::builder(self.name()).param_types([Card::static_type()]).build()
+            }
         }
     }
 }

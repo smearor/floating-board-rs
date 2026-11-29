@@ -10,9 +10,11 @@ use crate::domain::ChromeElement;
 use crate::domain::ChromePlacement;
 use crate::domain::ChromeSlot;
 use crate::domain::ChromeStyle;
+use crate::domain::CoupleOps;
 use crate::domain::DragHandle;
 use crate::domain::MinVisible;
 use crate::domain::ScaleBounds;
+use crate::domain::SlotConfig;
 use crate::widget::card_close_action::CardCloseAction;
 use crate::widget::card_satellites::CardSatellites;
 use crate::widget::satellite_config::SatelliteConfig;
@@ -239,6 +241,15 @@ pub struct CardConfig {
     /// `CardSatellites` defaults (sidebar below the card).
     #[cfg_attr(feature = "serde", serde(default))]
     pub satellites: Option<CardSatellites>,
+    /// Couplable anchor points on the card's silhouette
+    /// (`FloatingBoard::couple`). `Empty` (default) means the card
+    /// offers no slots; shape-based defaults are planned.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub slots: Vec<SlotConfig>,
+    /// Which operations on a coupled card act on the member and which on
+    /// its group (`CoupleOps`); the defaults follow "group = entity".
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub couple_ops: CoupleOps,
 }
 
 impl Default for CardConfig {
@@ -282,6 +293,8 @@ impl Default for CardConfig {
             chrome: None,
             chrome_style: ChromeStyle::default(),
             satellites: None,
+            slots: Vec::new(),
+            couple_ops: CoupleOps::default(),
         }
     }
 }
