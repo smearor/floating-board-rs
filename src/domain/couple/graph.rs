@@ -127,6 +127,7 @@ impl CoupleGraph {
                         id: group_id,
                         master: b.clone(),
                         members: BTreeSet::from([a.clone(), b.clone()]),
+                        locked: false,
                     },
                 );
                 vec![GroupEvent::Formed(group_id)]
@@ -146,9 +147,11 @@ impl CoupleGraph {
             (Some(group_a), Some(group_b)) if group_a == group_b => Vec::new(),
             (Some(moved), Some(surviving)) => {
                 // The anchored side keeps its group and its master.
-                let moved_members = self.groups.remove(&moved).map(|group| group.members).unwrap_or_default();
+                let (moved_members, moved_locked) = self.groups.remove(&moved).map(|group| (group.members, group.locked)).unwrap_or_default();
                 if let Some(group) = self.groups.get_mut(&surviving) {
                     group.members.extend(moved_members);
+                    // Either side's lock survives the merge.
+                    group.locked |= moved_locked;
                 }
                 vec![GroupEvent::Merged(surviving)]
             }
@@ -217,6 +220,19 @@ impl CoupleGraph {
     /// The group with the given id.
     pub(crate) fn group(&self, id: CardGroupId) -> Option<&CardGroup> {
         self.groups.get(&id)
+    }
+
+    /// Locks or unlocks a group: a locked component can never tear -
+    /// no pull releases its links, however hard.
+    pub(crate) fn set_locked(&mut self, group: CardGroupId, locked: bool) -> Result<(), CoupleError> {
+        self.groups.get_mut(&group).ok_or(CoupleError::UnknownGroup(group))?.locked = locked;
+        Ok(())
+    }
+
+    /// Whether the card's component group is locked (`false` without
+    /// a group).
+    pub(crate) fn group_locked(&self, card: &CardId) -> bool {
+        self.group_of(card).is_some_and(|group| group.locked)
     }
 
     /// Reassigns a group's master to one of its members.
@@ -304,6 +320,8 @@ impl CoupleGraph {
                             id: group_id,
                             master: master.clone(),
                             members: component.clone(),
+                            // A split locked group's fragments stay locked.
+                            locked: old.as_ref().map(|group| group.locked).unwrap_or(false),
                         },
                     );
                     (Some(group_id), master)

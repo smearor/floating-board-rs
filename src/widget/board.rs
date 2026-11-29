@@ -191,6 +191,27 @@ const COUPLE_OVERLAP_EPSILON: f64 = 1.0;
 /// the slot pair stretches, and `tear_off_radius` rips it.
 const COUPLE_FOLLOW_SPEED: f64 = 2400.0;
 
+/// Acceleration bound of the compliant follow (px/s^2): the formation
+/// speeds up toward the drag's pace at this rate, not at a speed cap.
+/// A smoothly ramped-up drag is tracked at any speed - the slot pair
+/// stays closed - while a sudden yank outruns the follow, opens the
+/// stretch and rips the link at `tear_off_radius`. The distance metric
+/// stays the same; the bounded acceleration makes it rate-sensitive.
+const COUPLE_FOLLOW_ACCEL: f64 = 48000.0;
+/// Hard ceiling on the follow speed the acceleration bound may build
+/// up to - stability bound, not a tear threshold.
+const COUPLE_FOLLOW_MAX_SPEED: f64 = 12000.0;
+/// Tear slack per unit of formation momentum (s): the effective tear
+/// radius grows with how fast the group actually travels -
+/// `radius + momentum * GAIN`. A settled pull at speed is hard to rip
+/// (the group is up to pace), a yank against a resting group rips at
+/// the base radius - "the more you pull, the more force it takes".
+const TEAR_SLACK_GAIN: f64 = 0.03;
+/// Tear window: ripping is decided at the start of a drag - once the
+/// formation has been underway this long, the links are committed and
+/// no stretch releases them (a fresh grab opens a fresh window).
+const TEAR_LOCK_AFTER: Duration = Duration::from_millis(1000);
+
 /// Approach speed per unit gap of the magnetic attraction (1/s): the
 /// servo drives the candidate body's slot-point velocity toward
 /// `gap * FREQ` - proportional pull-in that eases to a stop at
@@ -784,6 +805,33 @@ impl FloatingBoard {
         self.imp().couples.borrow().group_of(card).is_some_and(|group| group.master == *card)
     }
 
+    /// Locks or unlocks a group: a locked component can never tear -
+    /// any pull, however hard, keeps every link (`tear_off` still
+    /// decides whether the group's links are tearable at all; the
+    /// lock simply refuses the release while it holds). Emits
+    /// `group-lock-changed` once per member so member chrome can
+    /// reflect the new state.
+    pub fn set_group_locked(&self, group: CardGroupId, locked: bool) -> Result<(), CoupleError> {
+        let members = {
+            let mut couples = self.imp().couples.borrow_mut();
+            couples.set_locked(group, locked)?;
+            couples.group(group).map(|group| group.members.clone()).unwrap_or_default()
+        };
+        let cards = self.imp().cards.borrow();
+        for member in &members {
+            if let Some(entry) = cards.get(member) {
+                self.emit_by_name::<()>(BoardSignal::GroupLockChanged.name(), &[&entry.card]);
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether the card's group is locked - the `is_group_locked`
+    /// context flag for chrome and satellites. `false` without a group.
+    pub fn card_is_group_locked(&self, card: &CardId) -> bool {
+        self.imp().couples.borrow().group_locked(card)
+    }
+
     /// World-space anchor of `slot` on `card`: the point on the
     /// silhouette plus its outward normal direction. The basis of the
     /// rigid link transform and of slot visualizations.
@@ -1077,29 +1125,57 @@ impl FloatingBoard {
             dt
         };
         let links = self.imp().couples.borrow().links_of(id);
-        let torn = self.imp().snap_drag.borrow().as_ref().is_some_and(|drag| drag.torn);
+        // `group_locked` is the explicit group flag - it changes move
+        // semantics (rigid group, pinned member). `tear_locked` is the
+        // drag's own elapsed window - it only closes the tear check:
+        // ripping is decided at the start, a formation underway
+        // `TEAR_LOCK_AFTER` is committed.
+        let (torn, group_locked, tear_locked) = self
+            .imp()
+            .snap_drag
+            .borrow()
+            .as_ref()
+            .map(|drag| (drag.torn, drag.locked, drag.grabbed.elapsed() >= TEAR_LOCK_AFTER))
+            .unwrap_or((false, false, false));
         if !links.is_empty() && !torn {
             let ops = entry.config.couple_ops;
             let pull = Vec2::from(*position) - Vec2::from(entry.position.get());
             // A link is compliant, not rigid: the formation follows
-            // the pull at bounded speed while the card tracks the
-            // pointer. A slow drag keeps every slot pair closed - the
-            // group moves 1:1, unbounded. A pull that outruns the
-            // follow stretches the slot pair, and a stretch beyond
-            // `tear_off_radius` rips the card free (deferred to
-            // `torn_links` - `decouple` mutates the graph and emits
-            // signals).
-            let magnitude = pull.magnitude().as_f64();
+            // the pull at bounded *acceleration* while the card tracks
+            // the pointer. A smoothly ramped drag keeps every slot
+            // pair closed at any speed - the group moves 1:1 - while a
+            // pull that outruns the follow stretches the slot pair,
+            // and a stretch beyond `tear_off_radius` rips the card
+            // free (deferred to `torn_links` - `decouple` mutates the
+            // graph and emits signals). A locked group never tears.
             let member_step = match (ops.move_scope, ops.tear_off) {
                 // With the sim on the members stay dynamic and the
                 // link constraint carries them - no kinematic step.
                 _ if self.sim_config().enabled => Vec2::ZERO,
+                // Locked or tear-free: the formation is rigid.
+                _ if group_locked && ops.move_scope == OpScope::Group => pull,
                 (OpScope::Group, false) => pull,
                 (OpScope::Group, true) => {
-                    let allowed = COUPLE_FOLLOW_SPEED * dt;
-                    match magnitude > allowed && magnitude > f64::EPSILON {
-                        true => pull * (allowed / magnitude),
-                        false => pull,
+                    let mut guard = self.imp().snap_drag.borrow_mut();
+                    match guard.as_mut().filter(|drag| drag.dragged == *id && dt > f64::EPSILON) {
+                        Some(drag) => {
+                            // Integrate the follow velocity toward the
+                            // pace the pull needs, acceleration-bounded.
+                            let needed = pull * (1.0 / dt);
+                            let dv = needed - drag.follow_velocity;
+                            let allowed = COUPLE_FOLLOW_ACCEL * dt;
+                            let dv_magnitude = dv.magnitude().as_f64();
+                            drag.follow_velocity += match dv_magnitude > allowed && dv_magnitude > f64::EPSILON {
+                                true => dv * (allowed / dv_magnitude),
+                                false => dv,
+                            };
+                            let speed = drag.follow_velocity.magnitude().as_f64();
+                            if speed > COUPLE_FOLLOW_MAX_SPEED {
+                                drag.follow_velocity = drag.follow_velocity * (COUPLE_FOLLOW_MAX_SPEED / speed);
+                            }
+                            drag.follow_velocity * dt
+                        }
+                        None => pull,
                     }
                 }
                 (OpScope::Member, _) => Vec2::ZERO,
@@ -1115,18 +1191,43 @@ impl FloatingBoard {
                 }
             }
             // `Member` without tear-off is fully rigid: the card itself
-            // stays pinned, its links never let it move.
-            if matches!((ops.move_scope, ops.tear_off), (OpScope::Member, false)) {
+            // stays pinned, its links never let it move. A locked group
+            // pins the same way - the card can never escape the lock.
+            if ops.move_scope == OpScope::Member && (!ops.tear_off || group_locked) {
                 *position = entry.position.get();
             }
             // The stretch the pull leaves: the card's slot anchor at
             // the pointer pose versus each partner's anchor after the
-            // follow step - beyond `tear_off_radius` the link rips.
-            if ops.tear_off {
+            // follow step - beyond the *effective* tear radius the link
+            // rips. The radius is momentum-adaptive: it grows with how
+            // fast the formation actually travels (kinematic: the
+            // integrated `follow_velocity`, sim: the peer bodies' real
+            // speed), so a pull worked up to pace survives jitter that
+            // would rip a resting group. A locked group's stretch may
+            // grow without bound; its links never release. The
+            // tear-lock window closes the same check for committed
+            // drags.
+            if ops.tear_off && !group_locked && !tear_locked {
                 let target = Vec2::from(*position);
                 let rotation = entry.rotation.get();
                 let scale = entry.scale.get().value();
                 let cards = self.imp().cards.borrow();
+                let sim = self.imp().sim.borrow();
+                let momentum = {
+                    let guard = self.imp().snap_drag.borrow();
+                    match (self.sim_config().enabled, guard.as_ref()) {
+                        (true, Some(drag)) => drag
+                            .peers
+                            .iter()
+                            .filter_map(|peer| cards.get(peer).and_then(|entry| entry.body_id.get()))
+                            .filter_map(|body_id| sim.body(body_id))
+                            .map(|body| body.velocity.magnitude_f64())
+                            .fold(0.0, f64::max),
+                        (_, Some(drag)) => drag.follow_velocity.magnitude().as_f64(),
+                        _ => 0.0,
+                    }
+                };
+                let radius = ops.tear_off_radius.as_f64() + momentum * TEAR_SLACK_GAIN;
                 let stretched = links.iter().any(|link| {
                     let (mine, theirs) = match link.a.card == *id {
                         true => (&link.a, &link.b),
@@ -1144,7 +1245,7 @@ impl FloatingBoard {
                     let anchor_mine = target + rotate_vec(offset_mine * scale, rotation);
                     let anchor_theirs =
                         Vec2::from(partner_entry.position.get()) + rotate_vec(offset_theirs * partner_entry.scale.get().value(), partner_entry.rotation.get());
-                    anchor_mine.distance_f64(&anchor_theirs) > ops.tear_off_radius.as_f64()
+                    anchor_mine.distance_f64(&anchor_theirs) > radius
                 });
                 if stretched {
                     if let Some(drag) = self.imp().snap_drag.borrow_mut().as_mut() {
@@ -3044,6 +3145,10 @@ impl FloatingBoard {
                     torn: false,
                     peers,
                     last: Instant::now(),
+                    grabbed: Instant::now(),
+                    locked: self.imp().couples.borrow().group_locked(id),
+                    follow_velocity: Vec2::ZERO,
+                    follow_budget: LINK_CONSTRAINT_MAX_SPEED * 0.2,
                 }));
                 self.queue_slot_overlay();
             }
@@ -4451,7 +4556,7 @@ impl FloatingBoard {
             self.sim_sync_walls(&mut sim);
             if dt > Duration::ZERO {
                 self.sim_snap_attraction(&mut sim, &cards);
-                self.sim_link_constraints(&mut sim, &cards);
+                self.sim_link_constraints(&mut sim, &cards, dt);
                 sim.step(dt);
             }
 
@@ -4633,19 +4738,44 @@ impl FloatingBoard {
     /// follow enforces with the sim off, plus real force propagation
     /// through a component (pulling one member carries its group)
     /// and a permanently snug fit across multi-link pockets.
-    fn sim_link_constraints(&self, sim: &mut World<Pixels>, cards: &std::cell::Ref<'_, std::collections::BTreeMap<CardId, CardEntry>>) {
+    fn sim_link_constraints(&self, sim: &mut World<Pixels>, cards: &std::cell::Ref<'_, std::collections::BTreeMap<CardId, CardEntry>>, dt: Duration) {
         // Under a `Member`-scope drag the dragged (kinematic) card
         // resists its links instead of carrying the component: skip
         // its links so the servo does not fake a group move - the
-        // peers stay, the stretch grows, the link tears.
-        let member_drag = self
-            .imp()
-            .snap_drag
-            .borrow()
-            .as_ref()
-            .filter(|drag| !drag.torn)
-            .map(|drag| drag.dragged.clone())
-            .filter(|dragged| cards.get(dragged).is_some_and(|entry| entry.config.couple_ops.move_scope == OpScope::Member));
+        // peers stay, the stretch grows, the link tears. A locked
+        // group's links are never skipped - it is carried, always.
+        // Under a `Group`-scope drag the component's links get a
+        // follow budget grown at bounded acceleration (`follow_budget`
+        // ramps at `COUPLE_FOLLOW_ACCEL`): a smoothly accelerating
+        // drag is tracked at any speed while a yank outruns the
+        // budget, opens the stretch and tears - the rate-sensitive
+        // counterpart of the kinematic `follow_velocity`.
+        let (member_drag, follow) = {
+            let mut guard = self.imp().snap_drag.borrow_mut();
+            let member = guard
+                .as_ref()
+                .filter(|drag| !drag.torn)
+                .map(|drag| (drag.dragged.clone(), drag.locked))
+                .filter(|(dragged, locked)| {
+                    cards
+                        .get(dragged)
+                        .is_some_and(|entry| entry.config.couple_ops.move_scope == OpScope::Member && !*locked)
+                })
+                .map(|(dragged, _)| dragged);
+            let follow = guard
+                .as_mut()
+                .filter(|drag| !drag.torn)
+                .filter(|drag| {
+                    cards
+                        .get(&drag.dragged)
+                        .is_some_and(|entry| entry.config.couple_ops.move_scope == OpScope::Group)
+                })
+                .map(|drag| {
+                    drag.follow_budget = (drag.follow_budget + COUPLE_FOLLOW_ACCEL * dt.as_secs_f64()).min(COUPLE_FOLLOW_MAX_SPEED);
+                    (self.imp().couples.borrow().component_of(&drag.dragged), drag.follow_budget)
+                });
+            (member, follow)
+        };
         let links: Vec<Link> = self.imp().couples.borrow().links().cloned().collect();
         for link in links {
             if member_drag.as_ref().is_some_and(|dragged| link.a.card == *dragged || link.b.card == *dragged) {
@@ -4672,6 +4802,11 @@ impl FloatingBoard {
             // half the gap and half the misalignment, a single
             // dynamic side carries the full one - full-rate on both
             // sides would overshoot and oscillate around coincidence.
+            let cap_speed = follow
+                .as_ref()
+                .filter(|(component, _)| component.contains(&link.a.card))
+                .map(|(_, budget)| *budget)
+                .unwrap_or(LINK_CONSTRAINT_MAX_SPEED);
             let share_a = self.sim_dynamic_share(sim, entry_b.body_id.get());
             let share_b = self.sim_dynamic_share(sim, entry_a.body_id.get());
             for (body_id, share, mine, theirs, my_normal, other_normal) in [
@@ -4702,8 +4837,8 @@ impl FloatingBoard {
                         true => gap * (LINK_CONSTRAINT_FREQ * share),
                         false => Vec2::ZERO,
                     };
-                    if desired.magnitude().as_f64() > LINK_CONSTRAINT_MAX_SPEED {
-                        desired = desired * (LINK_CONSTRAINT_MAX_SPEED / desired.magnitude().as_f64());
+                    if desired.magnitude().as_f64() > cap_speed {
+                        desired = desired * (cap_speed / desired.magnitude().as_f64());
                     }
                     let misalign = signed_arc(other_normal + RotationRad::HALF_TURN - my_normal).as_f64();
                     let desired_omega = match misalign.abs() > LINK_CONSTRAINT_ANG_DEAD_ZONE {
@@ -4718,7 +4853,7 @@ impl FloatingBoard {
                     // spinning up on anchor torque) would otherwise
                     // amplify into a runaway kick every tick.
                     let impulse = (desired - point_velocity) * mass.as_f64() * LINK_CONSTRAINT_GAIN;
-                    let cap = mass.as_f64() * LINK_CONSTRAINT_MAX_SPEED * LINK_CONSTRAINT_GAIN;
+                    let cap = mass.as_f64() * cap_speed * LINK_CONSTRAINT_GAIN;
                     let magnitude = impulse.magnitude().as_f64();
                     Some(match magnitude > cap {
                         true => impulse * (cap / magnitude),

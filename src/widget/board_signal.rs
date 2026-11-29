@@ -21,6 +21,9 @@ pub(crate) enum BoardSignal {
     /// Emitted with the surviving group's master `Card` when `couple`
     /// merged two groups.
     GroupMerged,
+    /// Emitted once per member `Card` when `set_group_locked` toggled a
+    /// group's lock - locked groups never tear.
+    GroupLockChanged,
     /// Emitted once per resulting component when `decouple`/`remove_card`
     /// partitioned a group - with that component's master `Card` (its
     /// group master, or the card itself for a singleton).
@@ -35,6 +38,7 @@ pub(crate) const BOARD_SIGNALS: &[BoardSignal] = &[
     BoardSignal::GeometryChanged,
     BoardSignal::GroupFormed,
     BoardSignal::GroupMerged,
+    BoardSignal::GroupLockChanged,
     BoardSignal::GroupSplit,
 ];
 
@@ -48,6 +52,7 @@ impl BoardSignal {
             Self::GeometryChanged => "geometry-changed",
             Self::GroupFormed => "group-formed",
             Self::GroupMerged => "group-merged",
+            Self::GroupLockChanged => "group-lock-changed",
             Self::GroupSplit => "group-split",
         }
     }
@@ -57,9 +62,13 @@ impl BoardSignal {
     pub(crate) fn signal(self) -> Signal {
         match self {
             Self::GeometryChanged => Signal::builder(self.name()).build(),
-            Self::CardAdded | Self::CardRemoved | Self::CardVisibilityChanged | Self::GroupFormed | Self::GroupMerged | Self::GroupSplit => {
-                Signal::builder(self.name()).param_types([Card::static_type()]).build()
-            }
+            Self::CardAdded
+            | Self::CardRemoved
+            | Self::CardVisibilityChanged
+            | Self::GroupFormed
+            | Self::GroupMerged
+            | Self::GroupLockChanged
+            | Self::GroupSplit => Signal::builder(self.name()).param_types([Card::static_type()]).build(),
         }
     }
 }

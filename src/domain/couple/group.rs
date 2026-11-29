@@ -19,6 +19,11 @@ pub struct CardGroup {
     pub master: CardId,
     /// Member card ids of the component (always two or more).
     pub members: BTreeSet<CardId>,
+    /// A locked group can never tear: no pull, however hard, releases
+    /// any of its links. Merges propagate the flag (either side keeps
+    /// it), splits inherit it to every resulting component.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub locked: bool,
 }
 
 impl CardGroup {

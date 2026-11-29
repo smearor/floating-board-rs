@@ -50,7 +50,7 @@ impl Default for CoupleOps {
             fold_scope: OpScope::Member,
             raise_scope: OpScope::Group,
             tear_off: true,
-            tear_off_radius: Pixels::new(64.0),
+            tear_off_radius: Pixels::new(128.0),
             snap: SnapConfig::default(),
         }
     }

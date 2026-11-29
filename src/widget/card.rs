@@ -430,6 +430,13 @@ impl Card {
         self.board().is_some_and(|board| board.card_is_group_master(&self.id()))
     }
 
+    /// Whether the card's group is locked - the `is_group_locked`
+    /// context flag: a locked group can never tear, no pull releases
+    /// its links. `false` without a group.
+    pub fn is_group_locked(&self) -> bool {
+        self.board().is_some_and(|board| board.card_is_group_locked(&self.id()))
+    }
+
     /// The card's group, when it takes part in a link component.
     pub fn group(&self) -> Option<CardGroup> {
         let board = self.board()?;
