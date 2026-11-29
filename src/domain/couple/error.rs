@@ -1,5 +1,6 @@
 use thiserror::Error;
 
+use crate::domain::CardGroupId;
 use crate::domain::CardId;
 use crate::domain::LinkId;
 use crate::domain::SlotIndex;
@@ -64,4 +65,15 @@ pub enum CoupleError {
     /// The given link id does not exist.
     #[error("Unknown link: {0}")]
     UnknownLink(LinkId),
+    /// The given group id does not exist.
+    #[error("Unknown group: {0}")]
+    UnknownGroup(CardGroupId),
+    /// The card is not a member of the group.
+    #[error("Card {card} is not a member of group {group}")]
+    NotGroupMember {
+        /// The card id.
+        card: CardId,
+        /// The group id.
+        group: CardGroupId,
+    },
 }

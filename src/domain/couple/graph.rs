@@ -219,6 +219,16 @@ impl CoupleGraph {
         self.groups.get(&id)
     }
 
+    /// Reassigns a group's master to one of its members.
+    pub(crate) fn set_master(&mut self, group: CardGroupId, member: &CardId) -> Result<(), CoupleError> {
+        let group_ref = self.groups.get_mut(&group).ok_or(CoupleError::UnknownGroup(group))?;
+        if !group_ref.members.contains(member) {
+            return Err(CoupleError::NotGroupMember { card: member.clone(), group });
+        }
+        group_ref.master = member.clone();
+        Ok(())
+    }
+
     /// Whether `slot` on `card` already takes part in a link.
     pub(crate) fn slot_occupied(&self, card: &CardId, slot: SlotIndex) -> bool {
         self.card_links

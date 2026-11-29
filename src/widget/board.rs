@@ -41,6 +41,7 @@ use crate::widget::imp::board::FloatingBoardImpl;
 use crate::widget::imp::card_entry::CardEntry;
 use crate::widget::imp::fold_animation::FoldAnimation;
 use crate::widget::imp::quad_baseline::QuadBaseline;
+use crate::widget::imp::quad_baseline::QuadMemberBaseline;
 use crate::widget::imp::snap_drag::SnapCandidate;
 use crate::widget::imp::snap_drag::SnapDrag;
 use crate::widget::imp::tracked_touch::TrackedTouch;
@@ -761,6 +762,24 @@ impl FloatingBoard {
         self.imp().couples.borrow().group(id).cloned()
     }
 
+    /// Reassigns a group's master to one of its members - the
+    /// explicit arm of the merge-master rule.
+    pub fn set_group_master(&self, group: CardGroupId, card: &CardId) -> Result<(), CoupleError> {
+        self.imp().couples.borrow_mut().set_master(group, card)
+    }
+
+    /// Whether the card belongs to a link component of two or more -
+    /// the `in_group` context flag for chrome and satellites.
+    pub fn card_in_group(&self, card: &CardId) -> bool {
+        self.imp().couples.borrow().component_of(card).len() > 1
+    }
+
+    /// Whether the card is its group's master - the
+    /// `is_group_master` context flag for chrome and satellites.
+    pub fn card_is_group_master(&self, card: &CardId) -> bool {
+        self.imp().couples.borrow().group_of(card).is_some_and(|group| group.master == *card)
+    }
+
     /// World-space anchor of `slot` on `card`: the point on the
     /// silhouette plus its outward normal direction. The basis of the
     /// rigid link transform and of slot visualizations.
@@ -852,6 +871,134 @@ impl FloatingBoard {
     }
 
     /// Maps graph events onto the board's `group-*` signals, each
+    /// The cards a scoped op fans out to: the card's whole component
+    /// when the scope resolves to `Group` and the card is linked,
+    /// otherwise just the card itself.
+    fn scoped_members(&self, id: &CardId, scope: OpScope) -> Vec<CardId> {
+        match scope {
+            OpScope::Group => self.imp().couples.borrow().component_of(id).into_iter().collect(),
+            OpScope::Member => vec![id.clone()],
+        }
+    }
+
+    /// Position centroid of the given members - the pivot group
+    /// rotations and scales orbit around.
+    fn component_centroid(&self, members: &[CardId], cards: &std::cell::Ref<'_, std::collections::BTreeMap<CardId, CardEntry>>) -> Option<Vec2<Pixels>> {
+        let mut centroid = Vec2::ZERO;
+        let mut count = 0usize;
+        for member in members {
+            if let Some(entry) = cards.get(member) {
+                centroid += Vec2::from(entry.position.get());
+                count += 1;
+            }
+        }
+        (count > 0).then(|| centroid / count as f64)
+    }
+
+    /// Rotates the card's whole component around its centroid by the
+    /// delta to `target` - the `Group` arm of `rotate_scope`: every
+    /// member orbits the pivot and turns by the same delta, so the
+    /// rigid formation keeps its slot anchors coincident (the link
+    /// constraint sees no gap to fight). `animated` glides the
+    /// geometry on the frame clock; otherwise it applies instantly.
+    /// Returns `false` when the op does not fan out so callers fall
+    /// back to the single-card path.
+    fn rotate_component(&self, id: &CardId, target: RotationRad, animated: bool) -> bool {
+        let cards = self.imp().cards.borrow();
+        let Some(entry) = cards.get(id) else {
+            return false;
+        };
+        if entry.config.couple_ops.rotate_scope != OpScope::Group {
+            return false;
+        }
+        let members: Vec<CardId> = self.imp().couples.borrow().component_of(id).into_iter().collect();
+        if members.len() < 2 {
+            return false;
+        }
+        let delta = signed_arc(target - entry.rotation.get());
+        if delta.as_f64().abs() <= f64::EPSILON {
+            return true;
+        }
+        let Some(centroid) = self.component_centroid(&members, &cards) else {
+            return false;
+        };
+        let targets: Vec<(CardId, CardGeometry)> = members
+            .iter()
+            .filter_map(|member| {
+                let member_entry = cards.get(member)?;
+                let rel = Vec2::from(member_entry.position.get()) - centroid;
+                Some((
+                    member.clone(),
+                    CardGeometry {
+                        position: CardPosition::from(centroid + rel.rotated(delta)),
+                        rotation: Rotation::quantized(member_entry.rotation.get() + delta),
+                        scale: member_entry.scale.get(),
+                    },
+                ))
+            })
+            .collect();
+        drop(cards);
+        for (member, geometry) in targets {
+            match animated {
+                true => {
+                    let _ = self.glide_card_geometry(&member, geometry);
+                }
+                false => self.set_card_geometry(&member, &geometry),
+            }
+        }
+        true
+    }
+
+    /// Scales the card's whole component around its centroid - the
+    /// `Group` arm of `scale_scope`: every member grows by the same
+    /// ratio (clamped to its own `scale_limits`) and orbits the pivot
+    /// by that ratio. Returns `false` without a group to fan out to.
+    fn scale_component(&self, id: &CardId, scale: ScaleFactor) -> bool {
+        let cards = self.imp().cards.borrow();
+        let Some(entry) = cards.get(id) else {
+            return false;
+        };
+        if entry.config.couple_ops.scale_scope != OpScope::Group {
+            return false;
+        }
+        let members: Vec<CardId> = self.imp().couples.borrow().component_of(id).into_iter().collect();
+        if members.len() < 2 {
+            return false;
+        }
+        let target = scale.clamped(&entry.config.scale_limits);
+        let ratio = target.value() / entry.scale.get().value();
+        let Some(centroid) = self.component_centroid(&members, &cards) else {
+            return false;
+        };
+        let updates: Vec<(CardId, CardPosition, ScaleFactor)> = members
+            .iter()
+            .filter_map(|member| {
+                let member_entry = cards.get(member)?;
+                let member_scale = ScaleFactor::new(member_entry.scale.get().value() * ratio).clamped(&member_entry.config.scale_limits);
+                let rel = Vec2::from(member_entry.position.get()) - centroid;
+                Some((member.clone(), CardPosition::from(centroid + rel * ratio), member_scale))
+            })
+            .collect();
+        drop(cards);
+        for (member, position, member_scale) in updates {
+            let card = {
+                let cards = self.imp().cards.borrow();
+                let Some(member_entry) = cards.get(&member) else {
+                    continue;
+                };
+                member_entry.position.set(position);
+                member_entry.scale.set(member_scale);
+                member_entry.scaling.set_scale(member_scale.value() * self.card_view_zoom(member_entry));
+                self.apply_position(member_entry);
+                self.clamp_entry(member_entry);
+                member_entry.card.clone()
+            };
+            card.emit_card_scaled();
+        }
+        self.emit_geometry_changed();
+        true
+    }
+
     /// carrying the affected group's master card.
     fn emit_group_events(&self, events: &[GroupEvent]) {
         for event in events {
@@ -1643,6 +1790,9 @@ impl FloatingBoard {
 
     /// Sets the card rotation immediately (no animation).
     pub(crate) fn set_card_rotation(&self, id: &CardId, rotation: Rotation) {
+        if self.rotate_component(id, rotation.to_rotation_rad(), false) {
+            return;
+        }
         let cards = self.imp().cards.borrow();
         if let Some(entry) = cards.get(id) {
             // The notify::rotation handler performs re-centering, clamping and
@@ -1656,6 +1806,9 @@ impl FloatingBoard {
 
     /// Sets the card rotation with the zoom-snap animation.
     pub(crate) fn set_card_rotation_animated(&self, id: &CardId, rotation: Rotation) {
+        if self.rotate_component(id, rotation.to_rotation_rad(), true) {
+            return;
+        }
         let cards = self.imp().cards.borrow();
         if let Some(entry) = cards.get(id) {
             let rendered = rotation.to_rotation_rad() + self.card_view(entry).rotation;
@@ -1665,6 +1818,9 @@ impl FloatingBoard {
 
     /// Sets the card scale, clamped to its `scale_limits`.
     pub(crate) fn set_card_scale(&self, id: &CardId, scale: ScaleFactor) {
+        if self.scale_component(id, scale) {
+            return;
+        }
         let card = {
             let cards = self.imp().cards.borrow();
             let Some(entry) = cards.get(id) else {
@@ -1734,9 +1890,11 @@ impl FloatingBoard {
         Ok(())
     }
 
-    /// Moves the card to the top of the card layer.
+    /// Moves the card to the top of the card layer. `raise_scope =
+    /// Group` lifts the whole component as a block: the members keep
+    /// their relative stacking order and land on top together.
     pub(crate) fn raise_card(&self, id: &CardId) {
-        let card = {
+        let raised = {
             let cards = self.imp().cards.borrow();
             let Some(layer) = self.card_layer() else {
                 return;
@@ -1744,13 +1902,32 @@ impl FloatingBoard {
             let Some(entry) = cards.get(id) else {
                 return;
             };
-            let top_left = self.stack_top_left(entry);
-            layer.remove(&entry.scaling);
-            layer.put(&entry.scaling, top_left.x, top_left.y);
-            self.restack_satellites(entry, &layer);
-            entry.card.clone()
+            let members = self.scoped_members(id, entry.config.couple_ops.raise_scope);
+            // Current stacking order across the members: the layer's
+            // child order, later sibling = above.
+            let mut ordered = Vec::new();
+            let mut child = layer.first_child();
+            while let Some(widget) = child {
+                if let Some(member) = members.iter().find(|member| cards.get(*member).is_some_and(|entry| entry.scaling == widget)) {
+                    ordered.push(member.clone());
+                }
+                child = widget.next_sibling();
+            }
+            ordered
+                .iter()
+                .filter_map(|member| {
+                    let entry = cards.get(member)?;
+                    let top_left = self.stack_top_left(entry);
+                    layer.remove(&entry.scaling);
+                    layer.put(&entry.scaling, top_left.x, top_left.y);
+                    self.restack_satellites(entry, &layer);
+                    Some(entry.card.clone())
+                })
+                .collect::<Vec<Card>>()
         };
-        card.emit_card_raised();
+        for card in raised {
+            card.emit_card_raised();
+        }
     }
 
     /// Re-centers the card on its stored position and re-clamps it (called
@@ -1769,7 +1946,23 @@ impl FloatingBoard {
     /// target presentation. Falls back to the atomic swap when
     /// animations are off; when the satellite close choreography
     /// diverts the fold, the pending morph replays in `finish_fold`.
+    /// `fold_scope = Group` fans the fold out to the whole component.
     pub(crate) fn set_card_folded_animated(&self, id: &CardId, folded: bool) {
+        let members = {
+            let cards = self.imp().cards.borrow();
+            match cards.get(id) {
+                Some(entry) => self.scoped_members(id, entry.config.couple_ops.fold_scope),
+                None => return,
+            }
+        };
+        for member in members {
+            self.fold_member_animated(&member, folded);
+        }
+    }
+
+    /// The per-card arm of [`Self::set_card_folded_animated`], without
+    /// the `fold_scope` fan-out.
+    fn fold_member_animated(&self, id: &CardId, folded: bool) {
         let (animated, card, start_size) = {
             let cards = self.imp().cards.borrow();
             let Some(entry) = cards.get(id) else {
@@ -2091,18 +2284,30 @@ impl FloatingBoard {
     /// `None`). Emits `card-seat-changed` on the card when the
     /// assignment differs; position and rotation are untouched.
     pub fn set_card_seat(&self, id: &CardId, seat: Option<Seat>) -> Result<(), BoardError> {
-        let card = {
+        let members = {
             let cards = self.imp().cards.borrow();
             let Some(entry) = cards.get(id) else {
                 return Err(BoardError::UnknownCard(id.clone()));
             };
-            if entry.seat.get() == seat {
-                return Ok(());
-            }
-            entry.seat.set(seat);
-            entry.card.clone()
+            // `seat_scope = Group` assigns the whole component - a
+            // seated cluster belongs to the one seat.
+            self.scoped_members(id, entry.config.couple_ops.seat_scope)
         };
-        card.emit_card_seat_changed();
+        let mut changed = Vec::new();
+        {
+            let cards = self.imp().cards.borrow();
+            for member in &members {
+                if let Some(entry) = cards.get(member)
+                    && entry.seat.get() != seat
+                {
+                    entry.seat.set(seat);
+                    changed.push(entry.card.clone());
+                }
+            }
+        }
+        for card in changed {
+            card.emit_card_seat_changed();
+        }
         Ok(())
     }
 
@@ -2444,8 +2649,8 @@ impl FloatingBoard {
                 info!(card = %id, pruned, "quad touches pruned (claimed or stale)");
                 if entry.quad_touches.borrow().len() >= QUAD_MIN_POINTS {
                     self.refresh_quad_baseline(entry);
-                } else {
-                    entry.quad_baseline.borrow_mut().take();
+                } else if let Some(baseline) = entry.quad_baseline.borrow_mut().take() {
+                    self.unpin_quad_members(&baseline);
                 }
             }
             pruned
@@ -2567,15 +2772,29 @@ impl FloatingBoard {
 
     /// Takes a fresh baseline: current geometry plus the live quad points.
     /// Called on activation and whenever the point count changes, so adding
-    /// or lifting fingers never produces a jump.
+    /// or lifting fingers never produces a jump. A linked card under at
+    /// least one `Group` scope snapshots the component members too -
+    /// the quad then fans the similarity out to the whole formation.
     fn refresh_quad_baseline(&self, entry: &CardEntry) {
         let points: Vec<Vec2<Pixels>> = entry.quad_touches.borrow().iter().map(|touch| touch.point).collect();
         let previous = entry.quad_baseline.borrow_mut().take();
         if points.len() < QUAD_MIN_POINTS {
+            if let Some(previous) = &previous {
+                self.unpin_quad_members(previous);
+            }
             return;
         }
-        let (moved, rotated, scaled) = previous.map(|b| (b.moved, b.rotated, b.scaled)).unwrap_or_default();
+        let (moved, rotated, scaled) = previous.as_ref().map(|b| (b.moved, b.rotated, b.scaled)).unwrap_or_default();
         info!(points = ?points, position = ?entry.position.get(), scale = entry.scale.get().value(), rotation_deg = entry.rotation.get().to_degrees(), "quad baseline snapshot");
+        let members = self.quad_members(entry, previous.as_ref());
+        if let Some(previous) = &previous {
+            // Members that dropped out of the snapshot release their pin.
+            for stale in previous.members.iter().filter(|stale| !members.iter().any(|member| member.card == stale.card)) {
+                if let Some(stale_entry) = self.imp().cards.borrow().get(&stale.card) {
+                    stale_entry.pose_owners.set(stale_entry.pose_owners.get().saturating_sub(1));
+                }
+            }
+        }
         entry.quad_baseline.replace(Some(QuadBaseline {
             position: entry.position.get(),
             scale: entry.scale.get(),
@@ -2585,7 +2804,62 @@ impl FloatingBoard {
             rotated,
             scaled,
             applied_angle: RotationRad::ZERO,
+            members,
         }));
+    }
+
+    /// The linked members a quad transform fans out to: empty unless
+    /// the card is linked and at least one of move/rotate/scale is
+    /// `Group`-scoped. New members get pinned pose-owned so a running
+    /// sim follows their poses instead of writing back; change flags
+    /// carry over from the previous baseline.
+    fn quad_members(&self, entry: &CardEntry, previous: Option<&QuadBaseline>) -> Vec<QuadMemberBaseline> {
+        let ops = entry.config.couple_ops;
+        let grouped = ops.move_scope == OpScope::Group || ops.rotate_scope == OpScope::Group || ops.scale_scope == OpScope::Group;
+        if !grouped {
+            return Vec::new();
+        }
+        let component = self.imp().couples.borrow().component_of(&entry.card.id());
+        if component.len() < 2 {
+            return Vec::new();
+        }
+        let sim_on = self.sim_config().enabled;
+        let cards = self.imp().cards.borrow();
+        component
+            .iter()
+            .filter(|member| **member != entry.card.id())
+            .filter_map(|member| {
+                let member_entry = cards.get(member)?;
+                let carried = previous.and_then(|previous| previous.members.iter().find(|pm| pm.card == *member));
+                if carried.is_none() && sim_on {
+                    member_entry.pose_owners.set(member_entry.pose_owners.get() + 1);
+                }
+                let (moved, rotated, scaled) = carried.map(|pm| (pm.moved, pm.rotated, pm.scaled)).unwrap_or_default();
+                Some(QuadMemberBaseline {
+                    card: member.clone(),
+                    position: member_entry.position.get(),
+                    scale: member_entry.scale.get(),
+                    rotation: member_entry.rotation.get(),
+                    moved,
+                    rotated,
+                    scaled,
+                })
+            })
+            .collect()
+    }
+
+    /// Releases the pose-owner pins a dropped quad baseline held on
+    /// linked members.
+    fn unpin_quad_members(&self, baseline: &QuadBaseline) {
+        if baseline.members.is_empty() {
+            return;
+        }
+        let cards = self.imp().cards.borrow();
+        for member in &baseline.members {
+            if let Some(entry) = cards.get(&member.card) {
+                entry.pose_owners.set(entry.pose_owners.get().saturating_sub(1));
+            }
+        }
     }
 
     /// Applies the similarity transform fitted between the baseline point
@@ -2646,10 +2920,62 @@ impl FloatingBoard {
             entry.scale.set(scale);
             entry.scaling.set_scale(scale.value() * self.card_view_zoom(entry));
         }
+        // Group-scoped dimensions fan the same similarity out to the
+        // linked members: angle and ratio gated by their scopes, the
+        // orbit around the fitted centroid.
+        let ops = entry.config.couple_ops;
+        let group_angle = match entry.config.rotatable && ops.rotate_scope == OpScope::Group {
+            true => angle,
+            false => RotationRad::ZERO,
+        };
+        let group_ratio = match entry.config.scalable && ops.scale_scope == OpScope::Group {
+            true => f64::from(applied_ratio),
+            false => 1.0,
+        };
+        let member_updates: Vec<(CardId, CardPosition, RotationRad, ScaleFactor)> =
+            match ops.move_scope == OpScope::Group || group_angle != RotationRad::ZERO || group_ratio != 1.0 {
+                false => Vec::new(),
+                true => baseline
+                    .members
+                    .iter()
+                    .map(|member| {
+                        let rel = Vec2::from(member.position) - fit.baseline_centroid;
+                        (
+                            member.card.clone(),
+                            CardPosition::from(fit.current_centroid + rel.rotated(group_angle) * group_ratio),
+                            member.rotation + group_angle,
+                            ScaleFactor::new(member.scale.value() * group_ratio),
+                        )
+                    })
+                    .collect(),
+            };
+        for member in baseline.members.iter_mut() {
+            if member_updates.iter().any(|(id, ..)| id == &member.card) {
+                member.moved = true;
+                member.rotated |= group_angle != RotationRad::ZERO;
+                member.scaled |= group_ratio != 1.0;
+            }
+        }
         drop(baseline_ref);
         self.apply_position(entry);
         if entry.config.bounds_mode == BoundsMode::Contained {
             self.clamp_entry(entry);
+        }
+        for (member_id, position, rotation, scale) in member_updates {
+            let cards = self.imp().cards.borrow();
+            let Some(member_entry) = cards.get(&member_id) else {
+                continue;
+            };
+            member_entry.position.set(position);
+            let scale = scale.clamped(&member_entry.config.scale_limits);
+            member_entry.scale.set(scale);
+            member_entry.scaling.set_scale(scale.value() * self.card_view_zoom(member_entry));
+            let rendered = rotation + self.card_view(member_entry).rotation;
+            member_entry.rotation_widget.set_rotation(SmearorRotation::from(rendered));
+            self.apply_position(member_entry);
+            if member_entry.config.bounds_mode == BoundsMode::Contained {
+                self.clamp_entry(member_entry);
+            }
         }
     }
 
@@ -2894,7 +3220,7 @@ impl FloatingBoard {
     /// step runs per drag - further swiping in the same gesture is
     /// ignored, the zoom-snap animation carries the card to the target.
     fn on_card_rotate_update(&self, id: &CardId, gesture: &GestureDrag) {
-        let (rotation_widget, target) = {
+        let (rotation_widget, rendered_target, target) = {
             let cards = self.imp().cards.borrow();
             let Some(entry) = cards.get(id) else {
                 return;
@@ -2907,9 +3233,14 @@ impl FloatingBoard {
             };
             entry.rotate_stepped.set(true);
             debug!(card = %id, target_deg = target.to_degrees(), "rotate step");
-            (entry.rotation_widget.clone(), target + self.card_view(entry).rotation)
+            (entry.rotation_widget.clone(), target + self.card_view(entry).rotation, target)
         };
-        rotation_widget.set_rotation_with_animation(target);
+        // A `Group`-scoped rotate orbits the whole component around
+        // its centroid - the dragged card included.
+        if self.rotate_component(id, target, true) {
+            return;
+        }
+        rotation_widget.set_rotation_with_animation(rendered_target);
     }
 
     fn on_card_rotate_end(&self, id: &CardId, _gesture: &GestureDrag) {
@@ -4855,6 +5186,48 @@ impl FloatingBoard {
             },
             scale: geometry.scale,
         };
+
+        // `pass_scope = Group`: the whole component moves as a rigid
+        // block - every member glides by the same position delta and
+        // turns by the same rotation delta around the passed card's
+        // target center, keeping the formation intact.
+        let group_members = {
+            let cards = self.imp().cards.borrow();
+            match cards.get(id) {
+                Some(entry) => self.scoped_members(id, entry.config.couple_ops.pass_scope),
+                None => Vec::new(),
+            }
+        };
+        if group_members.len() > 1 {
+            let delta_rotation = target.rotation.to_rotation_rad() - geometry.rotation.to_rotation_rad();
+            let members: Vec<(CardId, CardGeometry)> = {
+                let cards = self.imp().cards.borrow();
+                group_members
+                    .iter()
+                    .filter(|member| *member != id)
+                    .filter_map(|member| {
+                        let entry = cards.get(member)?;
+                        let rel = Vec2::from(entry.position.get()) - Vec2::from(geometry.position);
+                        Some((
+                            member.clone(),
+                            CardGeometry {
+                                position: CardPosition::from(Vec2::from(target.position) + rel.rotated(delta_rotation)),
+                                rotation: Rotation::quantized(entry.rotation.get() + delta_rotation),
+                                scale: entry.scale.get(),
+                            },
+                        ))
+                    })
+                    .collect()
+            };
+            if had_seat || assign_seat {
+                for member in &members {
+                    let _ = self.set_card_seat(&member.0, Some(target_seat));
+                }
+            }
+            for (member, member_target) in members {
+                let _ = self.glide_card_geometry(&member, member_target);
+            }
+        }
 
         self.glide_card_geometry(id, target)
     }

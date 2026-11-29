@@ -1,6 +1,7 @@
 use crate::domain::BoardError;
 use crate::domain::CardContent;
 use crate::domain::CardGeometry;
+use crate::domain::CardGroup;
 use crate::domain::CardId;
 use crate::domain::CardPalette;
 use crate::domain::CardPosition;
@@ -411,6 +412,28 @@ impl Card {
         if let Some(board) = self.board() {
             let _ = board.reset_card(&self.id());
         }
+    }
+
+    /// Whether the card belongs to a link component of two or more -
+    /// the `in_group` context flag consumers gate member chrome and
+    /// satellites on (a decouple affordance only makes sense on a
+    /// linked card). Re-evaluate from `card-coupled`/`card-decoupled`
+    /// or the board's `group-*` signals.
+    pub fn in_group(&self) -> bool {
+        self.board().is_some_and(|board| board.card_in_group(&self.id()))
+    }
+
+    /// Whether the card is its group's master - the
+    /// `is_group_master` context flag for master chrome and group
+    /// satellites. `false` without a group.
+    pub fn is_group_master(&self) -> bool {
+        self.board().is_some_and(|board| board.card_is_group_master(&self.id()))
+    }
+
+    /// The card's group, when it takes part in a link component.
+    pub fn group(&self) -> Option<CardGroup> {
+        let board = self.board()?;
+        board.card_group(&self.id()).and_then(|id| board.group(id))
     }
 
     /// Toggles the folded state, animated per
