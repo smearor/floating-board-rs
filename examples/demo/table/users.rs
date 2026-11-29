@@ -50,7 +50,7 @@ pub(crate) fn next_user(users: &[DemoUser]) -> Option<(&'static str, Color<u8>)>
 pub(crate) fn least_crowded_side(users: &[DemoUser]) -> TableSide {
     TableSide::ALL
         .into_iter()
-        .min_by_key(|side| users.iter().filter(|user| user.0.side == *side).count())
+        .min_by_key(|side| users.iter().filter(|user| user.0.side() == Some(*side)).count())
         .unwrap_or(TableSide::Bottom)
 }
 
@@ -60,7 +60,7 @@ pub(crate) fn free_edge_offset(users: &[DemoUser], side: TableSide) -> Fraction 
     const SPREAD: [f64; 9] = [0.5, 0.25, 0.75, 0.125, 0.375, 0.625, 0.875, 0.0625, 0.9375];
     let used: Vec<f64> = users
         .iter()
-        .filter(|user| user.0.side == side)
+        .filter(|user| user.0.side() == Some(side))
         .map(|user| user.0.offset.unwrap_or(Fraction::HALF).as_f64())
         .collect();
     let offset = SPREAD

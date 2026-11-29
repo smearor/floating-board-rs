@@ -85,7 +85,6 @@ use smearor_commons_layout::LayoutStrategy;
 use smearor_commons_layout::Seat;
 use smearor_commons_layout::View;
 use smearor_commons_layout::WorkspaceSize;
-use smearor_commons_layout::footprint_for;
 use smearor_wrot_rotation::RotationControlHandler;
 use smearor_wrot_rotation::RotationWidget;
 use smearor_wrot_rotation::SmearorRotation;
@@ -2974,11 +2973,19 @@ impl FloatingBoard {
             // The footprint is expressed at the target orientation, so
             // the placement centers the *rotated* bounding box. `View`
             // works in screen space: the rendered size at the rendered
-            // current rotation, the screen-pixel margin.
-            let turn = target_seat.side.to_quarter_turn();
+            // current rotation, the screen-pixel margin. `footprint_for`
+            // covers quarter turns only - the canonical extent
+            // re-rotated to the target covers corner diagonals too.
+            let target_rad = target_seat.anchor.rotation().to_rotation_rad();
+            let canonical = |size: Vec2<Pixels>, rotation: Rotation| match rotation {
+                Rotation::QuarterTurn(turn) if turn.swaps_axes() => Vec2::new(size.y, size.x),
+                _ => size,
+            };
             let footprint = match anchor {
-                SeatAnchor::View => footprint_for(self.rendered_size(entry), Rotation::quantized(entry.rotation.get() + view.rotation), turn),
-                SeatAnchor::Workspace => footprint_for(self.workspace_card_size(entry), geometry.rotation, turn),
+                SeatAnchor::View => {
+                    canonical(self.rendered_size(entry), Rotation::quantized(entry.rotation.get() + view.rotation)).rotated_bounds(target_rad)
+                }
+                SeatAnchor::Workspace => canonical(self.workspace_card_size(entry), geometry.rotation).rotated_bounds(target_rad),
             };
             (
                 geometry,
