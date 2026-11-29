@@ -5,10 +5,12 @@ use floating_board::Card;
 use floating_board::CardAnchor;
 use floating_board::CardColor;
 use floating_board::CardConfig;
+use floating_board::CardFoldAnimation;
 use floating_board::CardId;
 use floating_board::CardPalette;
 use floating_board::CardPosition;
 use floating_board::CardSatellites;
+use floating_board::CardShape;
 use floating_board::ChromeElement;
 use floating_board::ChromeSlot;
 use floating_board::ChromeStyle;
@@ -33,11 +35,27 @@ use gtk4::Switch;
 use gtk4::glib::closure_local;
 use gtk4::prelude::*;
 use smearor_commons_color::Color;
+use smearor_commons_drawing::DrawPrimitiveOps;
+use smearor_commons_drawing::FillCircle;
+use smearor_commons_drawing::FillPolygon;
+use smearor_commons_drawing::FillSector;
+use smearor_commons_drawing::StrokeCircle;
+use smearor_commons_drawing::StrokePolygon;
+use smearor_commons_drawing::StrokeSector;
+use smearor_commons_drawing::gtk::drawing_target;
+use smearor_commons_geometry::Annulus;
+use smearor_commons_geometry::Arc;
+use smearor_commons_geometry::Circle;
 use smearor_commons_geometry::Fraction;
+use smearor_commons_geometry::Hexagon;
+use smearor_commons_geometry::Octagon;
 use smearor_commons_geometry::Pixels;
+use smearor_commons_geometry::PolygonOrientation;
+use smearor_commons_geometry::Rect;
 use smearor_commons_geometry::Rotation;
 use smearor_commons_geometry::RotationRad;
 use smearor_commons_geometry::ScaleFactor;
+use smearor_commons_geometry::Size;
 use smearor_commons_geometry::Vec2;
 use smearor_commons_geometry::WidgetSizeExt;
 use smearor_commons_layout::AnchorWeights;
@@ -104,7 +122,11 @@ fn build_ui(application: &gtk4::Application) {
     // moves.
 
     let content_button = Button::with_label("Content button (click-through)");
-    let add_button = Button::with_label("Add card");
+    let add_button = Button::with_label("Add Card");
+    let add_circle_button = Button::with_label("Add Circle Card");
+    let add_annulus_button = Button::with_label("Add Annulus Card");
+    let add_hexagon_button = Button::with_label("Add Hexagon Card");
+    let add_octagon_button = Button::with_label("Add Octagon Card");
     let pass_left_button = Button::with_label("← Pass card");
     let pass_right_button = Button::with_label("Pass card →");
     let goto_controls_button = Button::with_label("Goto Controls");
@@ -252,10 +274,12 @@ fn build_ui(application: &gtk4::Application) {
     let session_card = gtk4::Box::new(Orientation::Vertical, 4);
     let session_tabs = gtk4::Notebook::new();
     session_card.append(&session_tabs);
-    add_button.set_halign(Align::Start);
     let cards_page = gtk4::Box::new(Orientation::Vertical, 4);
-    cards_page.append(&add_button);
-    cards_page.append(&explain("Add card: spawn a dynamic card (pass/goto/sticky\nbuttons inside)."));
+    for button in [&add_button, &add_circle_button, &add_annulus_button, &add_hexagon_button, &add_octagon_button] {
+        button.set_halign(Align::Start);
+        cards_page.append(button);
+    }
+    cards_page.append(&explain("Adds a dynamic card in the given shape\n(pass/goto/sticky buttons inside)."));
     session_tabs.append_page(&cards_page, Some(&Label::new(Some("Cards"))));
     let user_page = gtk4::Box::new(Orientation::Vertical, 4);
     let user_row = gtk4::Box::new(Orientation::Horizontal, 4);
@@ -718,67 +742,170 @@ minimize docked below, star = custom
 
     // --- Dynamic cards ------------------------------------------------------
     let counter = Cell::new(0_u32);
-    {
+    let add_dynamic_card = {
         let board = board.clone();
         let pass_card = pass_card.clone();
         let goto_card = goto_card.clone();
         let users = users.clone();
-        add_button.connect_clicked(move |_| {
+        Rc::new(move |shape: CardShape| {
             let number = counter.get() + 1;
             counter.set(number);
+            // Shaped cards use their edge bands for chrome - pass and
+            // rotate live on the bottom band, so the content only
+            // carries label, goto and sticky. `Annulus` is the
+            // exception: centered content would vanish into the
+            // see-through hole, so its label rides the upper rim band
+            // and goto/sticky orbit as satellites instead.
+            let centered = matches!(shape, CardShape::Hexagon | CardShape::Octagon | CardShape::Circle);
+            let annulus = matches!(shape, CardShape::Annulus);
             let body = gtk4::Box::new(Orientation::Vertical, 4);
-            body.append(&Label::new(Some(&format!("Dynamic card {number}"))));
-            let row = gtk4::Box::new(Orientation::Horizontal, 4);
-            row.set_halign(Align::Center);
-            let prev_button = Button::with_label("Prev →");
-            let next_button = Button::with_label("← Next");
+            let label = Label::new(Some(&format!("Dynamic {shape:?} card {number}")));
+            if centered {
+                label.set_vexpand(true);
+                label.set_halign(Align::Center);
+                label.set_valign(Align::Center);
+            } else if annulus {
+                label.set_halign(Align::Center);
+                label.set_valign(Align::Start);
+            }
+            body.append(&label);
             let goto_button = Button::with_label("Goto");
             let sticky_button = CheckButton::with_label("Sticky");
             sticky_button.set_tooltip_text(Some("Pin to the screen - stays put while the view moves"));
-            let badge = Label::new(None);
-            row.append(&next_button);
-            row.append(&prev_button);
-            row.append(&goto_button);
-            row.append(&sticky_button);
-            row.append(&badge);
-            body.append(&row);
+            let shaped = matches!(shape, CardShape::Circle | CardShape::Annulus | CardShape::Hexagon | CardShape::Octagon);
+            let prev_button = (!shaped).then(|| Button::with_label("Prev →"));
+            let next_button = (!shaped).then(|| Button::with_label("← Next"));
+            let badge = (!shaped).then(|| Label::new(None));
+            if !annulus {
+                let row = gtk4::Box::new(Orientation::Horizontal, 4);
+                row.set_halign(Align::Center);
+                if let (Some(next_button), Some(prev_button)) = (&next_button, &prev_button) {
+                    row.append(next_button);
+                    row.append(prev_button);
+                }
+                row.append(&goto_button);
+                row.append(&sticky_button);
+                if let Some(badge) = &badge {
+                    row.append(badge);
+                }
+                body.append(&row);
+            }
+            // Shaped cards fold into a mini of their own silhouette
+            // (tile-look face + rim) - the click-unfold affordance
+            // comes from `unfold_on_click`.
+            let folded_mini = shaped.then(|| {
+                drawing_target(Some(Size::new(64, 64)), move |target| {
+                    let size = target.size().to_f64().with_unit::<Pixels>();
+                    let bounds = Rect::<Pixels>::from_size(size).inset(Pixels::new(3.0));
+                    let face = Color::<f64>::new(0.85, 0.71, 0.40);
+                    let rim = Color::<f64>::new(0.42, 0.30, 0.12);
+                    match shape {
+                        CardShape::Circle => {
+                            let radius = bounds.size.x.min(bounds.size.y) / 2.0;
+                            let disc = Circle::new(bounds.center(), radius);
+                            let _ = target.fill_circle(FillCircle::new(disc, face, 1.0));
+                            let _ = target.stroke_circle(StrokeCircle::new(disc, rim, Pixels::new(3.0), 1.0));
+                        }
+                        CardShape::Annulus => {
+                            let radius = bounds.size.x.min(bounds.size.y) / 2.0;
+                            let ring = Annulus::new(bounds.center(), radius * 0.5, radius);
+                            let _ = target.fill_sector(FillSector::new(ring, Arc::FULL, face, 1.0));
+                            let _ = target.stroke_sector(StrokeSector::new(ring, Arc::FULL, rim, Pixels::new(3.0), 1.0));
+                        }
+                        _ => {
+                            let polygon = if matches!(shape, CardShape::Octagon) {
+                                Octagon::inscribed_in(&bounds, PolygonOrientation::FlatTop).to_polygon()
+                            } else {
+                                Hexagon::inscribed_in(&bounds, PolygonOrientation::FlatTop).to_polygon()
+                            };
+                            let _ = target.fill_polygon(FillPolygon::new(polygon.clone(), face, 1.0));
+                            let _ = target.stroke_polygon(StrokePolygon::new(polygon, rim, Pixels::new(3.0), 1.0));
+                        }
+                    }
+                })
+                .upcast::<gtk4::Widget>()
+            });
             let id = board.add_card(
                 &body,
                 CardConfig {
-                    title: Some(format!("Card {number}")),
+                    title: Some(format!("{shape:?} card {number}")),
                     position: CardAnchor::Center,
+                    shape,
                     chrome_style: ChromeStyle::Adwaita,
                     // Explicit chrome replaces the foldable/closable
-                    // flags: the quarter-step rotate actions flank the
-                    // titlebar ends (CCW left, CW right).
-                    chrome: Some(vec![
-                        ChromeSlot::inline_start(ChromeElement::RotateCounterClockwise),
-                        ChromeSlot::inline(ChromeElement::Title),
-                        ChromeSlot::inline(ChromeElement::Minimize),
-                        ChromeSlot::inline(ChromeElement::Close),
-                        ChromeSlot::inline_end(ChromeElement::RotateClockwise),
-                    ]),
+                    // flags. Shaped cards put title + end-packed
+                    // minimize/close on the top band (straight bar on
+                    // Hexagon/Octagon, arc band on Circle/Annulus) and
+                    // rotate/pass on the bottom band - `BarStart`
+                    // packs from screen-right inward, `BarEnd` from
+                    // screen-left, so the end zone carries the left
+                    // pair (CW, Next) and the start zone the right
+                    // pair (CCW, Prev). Rectangles use the titlebar
+                    // row with the quarter-step rotate actions at the
+                    // ends (CCW left, CW right).
+                    chrome: Some(match shape {
+                        CardShape::Circle | CardShape::Annulus => vec![
+                            ChromeSlot::arc_top_start(ChromeElement::Minimize),
+                            ChromeSlot::arc_top(ChromeElement::Title),
+                            ChromeSlot::arc_top_end(ChromeElement::Close),
+                            ChromeSlot::bar_end(ChromeElement::RotateClockwise),
+                            ChromeSlot::bar_end(ChromeElement::NextSeat),
+                            ChromeSlot::bar_start(ChromeElement::RotateCounterClockwise),
+                            ChromeSlot::bar_start(ChromeElement::PreviousSeat),
+                        ],
+                        CardShape::Hexagon | CardShape::Octagon => vec![
+                            ChromeSlot::inline_start(ChromeElement::Minimize),
+                            ChromeSlot::inline(ChromeElement::Title),
+                            ChromeSlot::inline_end(ChromeElement::Close),
+                            ChromeSlot::bar_end(ChromeElement::RotateClockwise),
+                            ChromeSlot::bar_end(ChromeElement::NextSeat),
+                            ChromeSlot::bar_start(ChromeElement::RotateCounterClockwise),
+                            ChromeSlot::bar_start(ChromeElement::PreviousSeat),
+                        ],
+                        _ => vec![
+                            ChromeSlot::inline_start(ChromeElement::RotateCounterClockwise),
+                            ChromeSlot::inline(ChromeElement::Title),
+                            ChromeSlot::inline(ChromeElement::Minimize),
+                            ChromeSlot::inline(ChromeElement::Close),
+                            ChromeSlot::inline_end(ChromeElement::RotateClockwise),
+                        ],
+                    }),
+                    // The ring's controls cannot sit in the content
+                    // (display-only and over the hole) - they orbit
+                    // the card as custom satellites instead.
+                    satellites: annulus.then(|| CardSatellites {
+                        satellites: vec![
+                            SatelliteConfig::custom("goto", goto_button.clone()),
+                            SatelliteConfig::custom("sticky", sticky_button.clone()),
+                        ],
+                        ..Default::default()
+                    }),
+                    folded_content: folded_mini,
+                    unfold_on_click: shaped,
+                    fold_animation: if shaped { CardFoldAnimation::Shrink } else { CardFoldAnimation::default() },
                     ..Default::default()
                 },
             );
-            badge.set_markup(&seat_badge_markup(None, &users.borrow()));
-            if let Ok(card) = board.card(&id) {
-                let badge = badge.clone();
-                let users = users.clone();
-                card.connect_closure(
-                    "card-seat-changed",
-                    false,
-                    closure_local!(move |card: Card| {
-                        badge.set_markup(&seat_badge_markup(card.seat(), &users.borrow()));
-                    }),
-                );
+            if let Some(badge) = &badge {
+                badge.set_markup(&seat_badge_markup(None, &users.borrow()));
+                if let Ok(card) = board.card(&id) {
+                    let badge = badge.clone();
+                    let users = users.clone();
+                    card.connect_closure(
+                        "card-seat-changed",
+                        false,
+                        closure_local!(move |card: Card| {
+                            badge.set_markup(&seat_badge_markup(card.seat(), &users.borrow()));
+                        }),
+                    );
+                }
             }
-            {
+            if let Some(prev_button) = &prev_button {
                 let pass_card = pass_card.clone();
                 let id = id.clone();
                 prev_button.connect_clicked(move |_| pass_card(&id, TurnDirection::CounterClockwise));
             }
-            {
+            if let Some(next_button) = &next_button {
                 let pass_card = pass_card.clone();
                 let id = id.clone();
                 next_button.connect_clicked(move |_| pass_card(&id, TurnDirection::Clockwise));
@@ -795,8 +922,18 @@ minimize docked below, star = custom
                     let _ = board.set_card_sticky(&id, button.is_active());
                 });
             }
-            info!(card = %id, "dynamic card added");
-        });
+            info!(card = %id, shape = ?shape, "dynamic card added");
+        }) as Rc<dyn Fn(CardShape)>
+    };
+    for (button, shape) in [
+        (&add_button, CardShape::Rectangle),
+        (&add_circle_button, CardShape::Circle),
+        (&add_annulus_button, CardShape::Annulus),
+        (&add_hexagon_button, CardShape::Hexagon),
+        (&add_octagon_button, CardShape::Octagon),
+    ] {
+        let add_dynamic_card = add_dynamic_card.clone();
+        button.connect_clicked(move |_| add_dynamic_card(shape));
     }
 
     // Rotates every card by ±90 degrees or back upright with the

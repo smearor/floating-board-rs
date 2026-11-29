@@ -38,6 +38,7 @@ use gtk4::glib;
 use gtk4::prelude::BoxExt;
 use gtk4::prelude::ButtonExt;
 use gtk4::prelude::FixedExt;
+use gtk4::prelude::LayoutManagerExt;
 use gtk4::prelude::WidgetExt;
 use gtk4::subclass::prelude::ObjectSubclassIsExt;
 use smearor_commons_geometry::Fraction;
@@ -477,7 +478,7 @@ impl Card {
                 // the content the natural width shrinks and the fold
                 // button would end up outside the shrunken header. A
                 // collapsed card is meant to shrink instead.
-                let (_, natural) = self.measure_size();
+                let natural = self.natural_via_layout().to_i32_round().with_unit::<()>();
                 // A folded card collapses onto its shape's silhouette:
                 // the circle keeps its ring, the dome its 2r x r
                 // proportion - `collapsed_extent` decides per shape.
@@ -584,10 +585,39 @@ impl Card {
     /// footprint *before* the real swap when an `Overlap` morph starts
     /// mid-close.
     pub(crate) fn folded_natural_size(&self) -> Vec2<Pixels> {
+        let folded = self.folded();
         self.apply_folded_presentation(true);
-        let (_, folded_natural) = self.measure_size();
+        let folded_natural = self.natural_via_layout();
+        self.apply_folded_presentation(folded);
+        folded_natural
+    }
+
+    /// The card's natural size in its unfolded presentation - the
+    /// `folded_natural_size` counterpart. Needed while a fold morph
+    /// still pins `morph_measure` to the folded footprint: the sim
+    /// derives collider and mass from the target presentation, not
+    /// the in-flight interpolation.
+    pub(crate) fn unfolded_natural_size(&self) -> Vec2<Pixels> {
+        let folded = self.folded();
         self.apply_folded_presentation(false);
-        folded_natural.to_f64().with_unit::<Pixels>()
+        let unfolded_natural = self.natural_via_layout();
+        self.apply_folded_presentation(folded);
+        unfolded_natural
+    }
+
+    /// The card's natural size measured through its own layout
+    /// manager. Unlike `Widget::measure` - which may answer a pinned
+    /// `size_request` or a stale value while a fold morph is in
+    /// flight - the layout measure always re-runs the
+    /// `CardShapeLayout` vfunc and re-reads the currently visible
+    /// pane, so the fold helpers can trust it mid-transition.
+    fn natural_via_layout(&self) -> Vec2<Pixels> {
+        let Some(layout) = self.layout_manager() else {
+            return self.measure_size().1.to_f64().with_unit::<Pixels>();
+        };
+        let (_, natural_width, ..) = layout.measure(self, gtk4::Orientation::Horizontal, -1);
+        let (_, natural_height, ..) = layout.measure(self, gtk4::Orientation::Vertical, -1);
+        Vec2::<(), f64>::new(f64::from(natural_width), f64::from(natural_height)).with_unit::<Pixels>()
     }
 
     /// Rotated footprint of the card in widget (rendered) coordinates.

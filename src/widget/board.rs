@@ -3221,6 +3221,20 @@ impl FloatingBoard {
         }
     }
 
+    /// The card's natural footprint in its *settled* folded or
+    /// unfolded presentation. `Widget::measure` answers the pinned
+    /// `size_request` / a stale value while a fold morph runs - a
+    /// collider built from it stays pinned to the pre-transition
+    /// shape one state behind, because `sim_synced_folded` already
+    /// advanced. The helpers measure through the card's layout
+    /// manager, which always re-runs the shape measure vfunc.
+    fn sim_settled_size(&self, entry: &CardEntry) -> Vec2<Pixels> {
+        match entry.card.folded() {
+            true => entry.card.folded_natural_size(),
+            false => entry.card.unfolded_natural_size(),
+        }
+    }
+
     /// The collider matching the card's shape and live scale:
     /// `Rectangle` -> `Obb`, `Circle` -> `Circle`, the flat-top
     /// polygons -> `Convex` of their inscribed vertices, `Semicircle`
@@ -3230,8 +3244,7 @@ impl FloatingBoard {
     /// body pose anchors the collider.
     /// `None` while the card measures degenerate (not yet realized).
     fn card_collider(&self, entry: &CardEntry) -> Option<Collider<Pixels>> {
-        let (_, natural) = entry.card.measure_size();
-        let size = natural.to_f64().with_unit::<Pixels>() * entry.scale.get().value();
+        let size = self.sim_settled_size(entry) * entry.scale.get().value();
         if size.x <= 0.0 || size.y <= 0.0 {
             return None;
         }
@@ -3272,8 +3285,7 @@ impl FloatingBoard {
     /// tracks footprint area so bigger cards feel heavier; inertia
     /// uses the box or disk formula matching the collider family.
     fn card_mass_inertia(&self, entry: &CardEntry) -> (Mass, MomentOfInertia) {
-        let (_, natural) = entry.card.measure_size();
-        let size = natural.to_f64().with_unit::<Pixels>() * entry.scale.get().value();
+        let size = self.sim_settled_size(entry) * entry.scale.get().value();
         let mass = (size.x * size.y).max(1.0);
         let inertia = match entry.config.shape {
             CardShape::Rectangle => mass * (size.x * size.x + size.y * size.y) / 12.0,
