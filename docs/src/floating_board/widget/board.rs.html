@@ -3015,615 +3015,658 @@
 <a href=#3015 id=3015 data-nosnippet>3015</a>        };
 <a href=#3016 id=3016 data-nosnippet>3016</a>        <span class="kw">let </span><span class="kw-2">mut </span>sim = <span class="self">self</span>.imp().sim.borrow_mut();
 <a href=#3017 id=3017 data-nosnippet>3017</a>        <span class="kw">let </span><span class="kw-2">mut </span>changed = <span class="bool-val">false</span>;
-<a href=#3018 id=3018 data-nosnippet>3018</a>        {
-<a href=#3019 id=3019 data-nosnippet>3019</a>            <span class="kw">let </span>cards = <span class="self">self</span>.imp().cards.borrow();
-<a href=#3020 id=3020 data-nosnippet>3020</a>            <span class="kw">for </span>entry <span class="kw">in </span>cards.values() {
-<a href=#3021 id=3021 data-nosnippet>3021</a>                <span class="self">self</span>.sim_reconcile(<span class="kw-2">&amp;mut </span>sim, entry);
-<a href=#3022 id=3022 data-nosnippet>3022</a>            }
-<a href=#3023 id=3023 data-nosnippet>3023</a>            <span class="self">self</span>.sim_sync_walls(<span class="kw-2">&amp;mut </span>sim);
-<a href=#3024 id=3024 data-nosnippet>3024</a>            <span class="kw">if </span>dt &gt; Duration::ZERO {
-<a href=#3025 id=3025 data-nosnippet>3025</a>                sim.step(dt);
-<a href=#3026 id=3026 data-nosnippet>3026</a>            }
-<a href=#3027 id=3027 data-nosnippet>3027</a>
-<a href=#3028 id=3028 data-nosnippet>3028</a>            <span class="kw">for </span>entry <span class="kw">in </span>cards.values() {
-<a href=#3029 id=3029 data-nosnippet>3029</a>                changed |= <span class="self">self</span>.sim_write_back(<span class="kw-2">&amp;mut </span>sim, entry);
-<a href=#3030 id=3030 data-nosnippet>3030</a>            }
-<a href=#3031 id=3031 data-nosnippet>3031</a>        }
-<a href=#3032 id=3032 data-nosnippet>3032</a>        drop(sim);
-<a href=#3033 id=3033 data-nosnippet>3033</a>        <span class="kw">if </span>changed {
-<a href=#3034 id=3034 data-nosnippet>3034</a>            <span class="self">self</span>.emit_geometry_changed();
-<a href=#3035 id=3035 data-nosnippet>3035</a>        }
-<a href=#3036 id=3036 data-nosnippet>3036</a>    }
-<a href=#3037 id=3037 data-nosnippet>3037</a>
-<a href=#3038 id=3038 data-nosnippet>3038</a>    <span class="doccomment">/// Reconciles one card's body with its pose owner: inserts the
-<a href=#3039 id=3039 data-nosnippet>3039</a>    /// body on first sight, flips mobility (sticky -&gt; `Static`,
-<a href=#3040 id=3040 data-nosnippet>3040</a>    /// owner-driven -&gt; `Kinematic`, free -&gt; `Dynamic`), teleports the
-<a href=#3041 id=3041 data-nosnippet>3041</a>    /// body on externally written poses and refreshes the collider
-<a href=#3042 id=3042 data-nosnippet>3042</a>    /// on scale changes. `Kinematic` bodies assert the owner's pose
-<a href=#3043 id=3043 data-nosnippet>3043</a>    /// plus the measured pointer velocity every tick, so a dragged
-<a href=#3044 id=3044 data-nosnippet>3044</a>    /// card pushes others - and releases with momentum: the flip to
-<a href=#3045 id=3045 data-nosnippet>3045</a>    /// `Dynamic` keeps the velocity field untouched (the throw).
-<a href=#3046 id=3046 data-nosnippet>3046</a>    </span><span class="kw">fn </span>sim_reconcile(<span class="kw-2">&amp;</span><span class="self">self</span>, sim: <span class="kw-2">&amp;mut </span>World&lt;Pixels&gt;, entry: <span class="kw-2">&amp;</span>CardEntry) {
-<a href=#3047 id=3047 data-nosnippet>3047</a>        <span class="kw">if </span>!<span class="self">self</span>.sim_ensure_body(sim, entry) {
-<a href=#3048 id=3048 data-nosnippet>3048</a>            <span class="kw">return</span>;
-<a href=#3049 id=3049 data-nosnippet>3049</a>        }
-<a href=#3050 id=3050 data-nosnippet>3050</a>        <span class="kw">let </span><span class="prelude-val">Some</span>(body_id) = entry.body_id.get() <span class="kw">else </span>{
-<a href=#3051 id=3051 data-nosnippet>3051</a>            <span class="kw">return</span>;
-<a href=#3052 id=3052 data-nosnippet>3052</a>        };
-<a href=#3053 id=3053 data-nosnippet>3053</a>        <span class="kw">let </span><span class="prelude-val">Some</span>(body) = sim.body_mut(body_id) <span class="kw">else </span>{
-<a href=#3054 id=3054 data-nosnippet>3054</a>            entry.body_id.set(<span class="prelude-val">None</span>);
-<a href=#3055 id=3055 data-nosnippet>3055</a>            <span class="kw">return</span>;
-<a href=#3056 id=3056 data-nosnippet>3056</a>        };
-<a href=#3057 id=3057 data-nosnippet>3057</a>        <span class="kw">let </span><span class="kw-2">mut </span>just_flipped = <span class="bool-val">false</span>;
-<a href=#3058 id=3058 data-nosnippet>3058</a>        <span class="kw">if </span>entry.sticky.get() {
-<a href=#3059 id=3059 data-nosnippet>3059</a>            <span class="kw">if </span>!<span class="macro">matches!</span>(body.mobility, Mobility::Static) {
-<a href=#3060 id=3060 data-nosnippet>3060</a>                body.mobility = Mobility::Static;
-<a href=#3061 id=3061 data-nosnippet>3061</a>            }
-<a href=#3062 id=3062 data-nosnippet>3062</a>        } <span class="kw">else if </span><span class="self">self</span>.sim_owned(entry) {
-<a href=#3063 id=3063 data-nosnippet>3063</a>            <span class="kw">if </span>!<span class="macro">matches!</span>(body.mobility, Mobility::Kinematic) {
-<a href=#3064 id=3064 data-nosnippet>3064</a>                body.mobility = Mobility::Kinematic;
-<a href=#3065 id=3065 data-nosnippet>3065</a>            }
-<a href=#3066 id=3066 data-nosnippet>3066</a>        } <span class="kw">else if </span>!<span class="macro">matches!</span>(body.mobility, Mobility::Dynamic { .. }) {
-<a href=#3067 id=3067 data-nosnippet>3067</a>            <span class="kw">let </span>(mass, inertia) = <span class="self">self</span>.card_mass_inertia(entry);
-<a href=#3068 id=3068 data-nosnippet>3068</a>            body.mobility = Mobility::Dynamic { mass, inertia };
-<a href=#3069 id=3069 data-nosnippet>3069</a>            body.resting = <span class="bool-val">false</span>;
-<a href=#3070 id=3070 data-nosnippet>3070</a>            just_flipped = <span class="bool-val">true</span>;
-<a href=#3071 id=3071 data-nosnippet>3071</a>            <span class="comment">// Release momentum: drops below `throw_min_speed` (or with
-<a href=#3072 id=3072 data-nosnippet>3072</a>            // throws off) settle where they were let go.
-<a href=#3073 id=3073 data-nosnippet>3073</a>            </span><span class="kw">let </span>config = <span class="self">self</span>.sim_config();
-<a href=#3074 id=3074 data-nosnippet>3074</a>            <span class="kw">if </span>!config.throw || body.velocity.magnitude_f64() &lt; config.throw_min_speed.as_f64() {
-<a href=#3075 id=3075 data-nosnippet>3075</a>                body.velocity = Vec2::ZERO;
-<a href=#3076 id=3076 data-nosnippet>3076</a>                body.angular_velocity = Radians::ZERO;
-<a href=#3077 id=3077 data-nosnippet>3077</a>            }
-<a href=#3078 id=3078 data-nosnippet>3078</a>        }
-<a href=#3079 id=3079 data-nosnippet>3079</a>        <span class="kw">let </span>(position, angle) = <span class="self">self</span>.sim_body_pose(entry);
-<a href=#3080 id=3080 data-nosnippet>3080</a>        <span class="kw">match </span>body.mobility {
-<a href=#3081 id=3081 data-nosnippet>3081</a>            Mobility::Static | Mobility::Kinematic =&gt; {
-<a href=#3082 id=3082 data-nosnippet>3082</a>                <span class="comment">// The owner (finger, glide, pin) is pose authority:
-<a href=#3083 id=3083 data-nosnippet>3083</a>                // assert the card's pose every tick. `sim_velocity`
-<a href=#3084 id=3084 data-nosnippet>3084</a>                // only carries the drag-measured pointer speed.
-<a href=#3085 id=3085 data-nosnippet>3085</a>                </span>body.position = position;
-<a href=#3086 id=3086 data-nosnippet>3086</a>                body.angle = angle;
-<a href=#3087 id=3087 data-nosnippet>3087</a>                body.velocity = <span class="kw">match </span>entry.sim_dragging.get() {
-<a href=#3088 id=3088 data-nosnippet>3088</a>                    <span class="bool-val">true </span>=&gt; entry.sim_velocity.get(),
-<a href=#3089 id=3089 data-nosnippet>3089</a>                    <span class="bool-val">false </span>=&gt; Vec2::ZERO,
-<a href=#3090 id=3090 data-nosnippet>3090</a>                };
-<a href=#3091 id=3091 data-nosnippet>3091</a>                body.angular_velocity = Radians::ZERO;
-<a href=#3092 id=3092 data-nosnippet>3092</a>            }
-<a href=#3093 id=3093 data-nosnippet>3093</a>            Mobility::Dynamic { .. } =&gt; {
-<a href=#3094 id=3094 data-nosnippet>3094</a>                <span class="kw">if </span>just_flipped {
-<a href=#3095 id=3095 data-nosnippet>3095</a>                    <span class="comment">// Fresh out of the kinematic phase: the entry pose
-<a href=#3096 id=3096 data-nosnippet>3096</a>                    // is the newest authority (the release point) -
-<a href=#3097 id=3097 data-nosnippet>3097</a>                    // adopt it but keep the released momentum.
-<a href=#3098 id=3098 data-nosnippet>3098</a>                    </span>body.position = position;
-<a href=#3099 id=3099 data-nosnippet>3099</a>                    body.angle = angle;
-<a href=#3100 id=3100 data-nosnippet>3100</a>                } <span class="kw">else if </span>position != entry.sim_synced_position.get() || angle != entry.sim_synced_rotation.get() {
-<a href=#3101 id=3101 data-nosnippet>3101</a>                    <span class="comment">// An outside writer (anchor resolution, layout,
-<a href=#3102 id=3102 data-nosnippet>3102</a>                    // programmatic set) moved or turned the card - the
-<a href=#3103 id=3103 data-nosnippet>3103</a>                    // stale-marker diff teleports the body and drops
-<a href=#3104 id=3104 data-nosnippet>3104</a>                    // its momentum; the sim follows authority, never
-<a href=#3105 id=3105 data-nosnippet>3105</a>                    // fights it.
-<a href=#3106 id=3106 data-nosnippet>3106</a>                    </span>body.position = position;
-<a href=#3107 id=3107 data-nosnippet>3107</a>                    body.angle = angle;
-<a href=#3108 id=3108 data-nosnippet>3108</a>                    body.velocity = Vec2::ZERO;
-<a href=#3109 id=3109 data-nosnippet>3109</a>                    body.angular_velocity = Radians::ZERO;
-<a href=#3110 id=3110 data-nosnippet>3110</a>                }
-<a href=#3111 id=3111 data-nosnippet>3111</a>            }
-<a href=#3112 id=3112 data-nosnippet>3112</a>        }
-<a href=#3113 id=3113 data-nosnippet>3113</a>        <span class="kw">let </span>material = <span class="self">self</span>.sim_config().card_material;
-<a href=#3114 id=3114 data-nosnippet>3114</a>        <span class="kw">if </span>body.material != material {
-<a href=#3115 id=3115 data-nosnippet>3115</a>            body.material = material;
-<a href=#3116 id=3116 data-nosnippet>3116</a>        }
-<a href=#3117 id=3117 data-nosnippet>3117</a>        <span class="self">self</span>.sim_refresh_collider(body, entry);
-<a href=#3118 id=3118 data-nosnippet>3118</a>        entry.sim_synced_position.set(position);
-<a href=#3119 id=3119 data-nosnippet>3119</a>        entry.sim_synced_rotation.set(angle);
-<a href=#3120 id=3120 data-nosnippet>3120</a>    }
-<a href=#3121 id=3121 data-nosnippet>3121</a>
-<a href=#3122 id=3122 data-nosnippet>3122</a>    <span class="doccomment">/// Applies a `Dynamic` body's proposed pose to the card: transform
-<a href=#3123 id=3123 data-nosnippet>3123</a>    /// stack, bounds clamp, then the resolved pose fed back into the
-<a href=#3124 id=3124 data-nosnippet>3124</a>    /// body so the sim sees the board's authority instead of pushing
-<a href=#3125 id=3125 data-nosnippet>3125</a>    /// outward forever. Returns `true` when the pose actually moved.
-<a href=#3126 id=3126 data-nosnippet>3126</a>    </span><span class="kw">fn </span>sim_write_back(<span class="kw-2">&amp;</span><span class="self">self</span>, sim: <span class="kw-2">&amp;mut </span>World&lt;Pixels&gt;, entry: <span class="kw-2">&amp;</span>CardEntry) -&gt; bool {
-<a href=#3127 id=3127 data-nosnippet>3127</a>        <span class="kw">let </span><span class="prelude-val">Some</span>(body_id) = entry.body_id.get() <span class="kw">else </span>{
-<a href=#3128 id=3128 data-nosnippet>3128</a>            <span class="kw">return </span><span class="bool-val">false</span>;
-<a href=#3129 id=3129 data-nosnippet>3129</a>        };
-<a href=#3130 id=3130 data-nosnippet>3130</a>        <span class="kw">let </span><span class="prelude-val">Some</span>(body) = sim.body(body_id) <span class="kw">else </span>{
-<a href=#3131 id=3131 data-nosnippet>3131</a>            <span class="kw">return </span><span class="bool-val">false</span>;
-<a href=#3132 id=3132 data-nosnippet>3132</a>        };
-<a href=#3133 id=3133 data-nosnippet>3133</a>        <span class="kw">if </span>!<span class="macro">matches!</span>(body.mobility, Mobility::Dynamic { .. }) {
-<a href=#3134 id=3134 data-nosnippet>3134</a>            <span class="kw">return </span><span class="bool-val">false</span>;
-<a href=#3135 id=3135 data-nosnippet>3135</a>        }
-<a href=#3136 id=3136 data-nosnippet>3136</a>        <span class="kw">let </span>(position, angle) = (body.position, body.angle);
-<a href=#3137 id=3137 data-nosnippet>3137</a>        <span class="kw">if </span>position == entry.sim_synced_position.get() &amp;&amp; angle == entry.sim_synced_rotation.get() {
-<a href=#3138 id=3138 data-nosnippet>3138</a>            <span class="kw">return </span><span class="bool-val">false</span>;
-<a href=#3139 id=3139 data-nosnippet>3139</a>        }
-<a href=#3140 id=3140 data-nosnippet>3140</a>        entry.position.set(CardPosition::from(position));
-<a href=#3141 id=3141 data-nosnippet>3141</a>        entry.rotation.set(angle);
-<a href=#3142 id=3142 data-nosnippet>3142</a>        <span class="self">self</span>.sync_rendered_transform(entry);
-<a href=#3143 id=3143 data-nosnippet>3143</a>        <span class="self">self</span>.clamp_entry(entry);
-<a href=#3144 id=3144 data-nosnippet>3144</a>        <span class="kw">let </span>synced_position = Vec2::&lt;Pixels&gt;::from(entry.position.get());
-<a href=#3145 id=3145 data-nosnippet>3145</a>        <span class="kw">let </span>synced_rotation = entry.rotation.get();
-<a href=#3146 id=3146 data-nosnippet>3146</a>        <span class="kw">if </span>synced_position != position
-<a href=#3147 id=3147 data-nosnippet>3147</a>            &amp;&amp; <span class="kw">let </span><span class="prelude-val">Some</span>(body) = sim.body_mut(body_id)
-<a href=#3148 id=3148 data-nosnippet>3148</a>        {
-<a href=#3149 id=3149 data-nosnippet>3149</a>            body.position = synced_position;
-<a href=#3150 id=3150 data-nosnippet>3150</a>        }
-<a href=#3151 id=3151 data-nosnippet>3151</a>        entry.sim_synced_position.set(synced_position);
-<a href=#3152 id=3152 data-nosnippet>3152</a>        entry.sim_synced_rotation.set(synced_rotation);
-<a href=#3153 id=3153 data-nosnippet>3153</a>        <span class="bool-val">true
-<a href=#3154 id=3154 data-nosnippet>3154</a>    </span>}
-<a href=#3155 id=3155 data-nosnippet>3155</a>
-<a href=#3156 id=3156 data-nosnippet>3156</a>    <span class="doccomment">/// Keeps the `Static` wall ring around the non-sticky clamp
-<a href=#3157 id=3157 data-nosnippet>3157</a>    /// bounds current: built lazily, rebuilt when the bounds move
-<a href=#3158 id=3158 data-nosnippet>3158</a>    /// (view pan/zoom under `SeatAnchor::View`, resizes), dropped for
-<a href=#3159 id=3159 data-nosnippet>3159</a>    /// `Infinite` workspaces and degenerate bounds. Walls bound every
-<a href=#3160 id=3160 data-nosnippet>3160</a>    /// dynamic card alike - the crate has no collision filtering yet,
-<a href=#3161 id=3161 data-nosnippet>3161</a>    /// so `Loose` cards bounce off the table edge too.
-<a href=#3162 id=3162 data-nosnippet>3162</a>    </span><span class="kw">fn </span>sim_sync_walls(<span class="kw-2">&amp;</span><span class="self">self</span>, sim: <span class="kw-2">&amp;mut </span>World&lt;Pixels&gt;) {
-<a href=#3163 id=3163 data-nosnippet>3163</a>        <span class="kw">let </span>config = <span class="self">self</span>.sim_config();
-<a href=#3164 id=3164 data-nosnippet>3164</a>        <span class="kw">let </span>infinite = <span class="macro">matches!</span>(<span class="self">self</span>.imp().workspace_size.get(), WorkspaceSize::Infinite);
-<a href=#3165 id=3165 data-nosnippet>3165</a>        <span class="kw">let </span>bounds = <span class="kw">match </span>infinite || !config.walls {
-<a href=#3166 id=3166 data-nosnippet>3166</a>            <span class="bool-val">true </span>=&gt; <span class="prelude-val">None</span>,
-<a href=#3167 id=3167 data-nosnippet>3167</a>            <span class="bool-val">false </span>=&gt; {
-<a href=#3168 id=3168 data-nosnippet>3168</a>                <span class="kw">let </span>bounds = <span class="self">self</span>.nonsticky_clamp_bounds();
-<a href=#3169 id=3169 data-nosnippet>3169</a>                <span class="kw">match </span>bounds.is_degenerate() {
-<a href=#3170 id=3170 data-nosnippet>3170</a>                    <span class="bool-val">true </span>=&gt; <span class="prelude-val">None</span>,
-<a href=#3171 id=3171 data-nosnippet>3171</a>                    <span class="bool-val">false </span>=&gt; <span class="prelude-val">Some</span>(bounds),
-<a href=#3172 id=3172 data-nosnippet>3172</a>                }
-<a href=#3173 id=3173 data-nosnippet>3173</a>            }
-<a href=#3174 id=3174 data-nosnippet>3174</a>        };
-<a href=#3175 id=3175 data-nosnippet>3175</a>        <span class="kw">if </span>bounds == <span class="self">self</span>.imp().sim_wall_bounds.get() {
-<a href=#3176 id=3176 data-nosnippet>3176</a>            <span class="kw">return</span>;
-<a href=#3177 id=3177 data-nosnippet>3177</a>        }
-<a href=#3178 id=3178 data-nosnippet>3178</a>        <span class="kw">for </span>body_id <span class="kw">in </span><span class="self">self</span>.imp().sim_walls.borrow_mut().drain(..) {
-<a href=#3179 id=3179 data-nosnippet>3179</a>            sim.remove(body_id);
-<a href=#3180 id=3180 data-nosnippet>3180</a>        }
-<a href=#3181 id=3181 data-nosnippet>3181</a>        <span class="self">self</span>.imp().sim_wall_bounds.set(bounds);
-<a href=#3182 id=3182 data-nosnippet>3182</a>        <span class="kw">let </span><span class="prelude-val">Some</span>(bounds) = bounds <span class="kw">else </span>{
-<a href=#3183 id=3183 data-nosnippet>3183</a>            <span class="kw">return</span>;
-<a href=#3184 id=3184 data-nosnippet>3184</a>        };
-<a href=#3185 id=3185 data-nosnippet>3185</a>        <span class="kw">let </span>thickness = config.wall_thickness.as_f64();
-<a href=#3186 id=3186 data-nosnippet>3186</a>        <span class="kw">let </span>center = bounds.center();
-<a href=#3187 id=3187 data-nosnippet>3187</a>        <span class="kw">let </span>horizontal = Vec2::new(bounds.width() / <span class="number">2.0 </span>+ thickness, thickness / <span class="number">2.0</span>);
-<a href=#3188 id=3188 data-nosnippet>3188</a>        <span class="kw">let </span>vertical = Vec2::new(thickness / <span class="number">2.0</span>, bounds.height() / <span class="number">2.0 </span>+ thickness);
-<a href=#3189 id=3189 data-nosnippet>3189</a>        <span class="kw">let </span>material = config.wall_material;
-<a href=#3190 id=3190 data-nosnippet>3190</a>        <span class="kw">for </span>(wall_center, half) <span class="kw">in </span>[
-<a href=#3191 id=3191 data-nosnippet>3191</a>            (Vec2::new(center.x, bounds.min.y - thickness / <span class="number">2.0</span>), horizontal),
-<a href=#3192 id=3192 data-nosnippet>3192</a>            (Vec2::new(center.x, bounds.min.y + bounds.height() + thickness / <span class="number">2.0</span>), horizontal),
-<a href=#3193 id=3193 data-nosnippet>3193</a>            (Vec2::new(bounds.min.x - thickness / <span class="number">2.0</span>, center.y), vertical),
-<a href=#3194 id=3194 data-nosnippet>3194</a>            (Vec2::new(bounds.min.x + bounds.width() + thickness / <span class="number">2.0</span>, center.y), vertical),
-<a href=#3195 id=3195 data-nosnippet>3195</a>        ] {
-<a href=#3196 id=3196 data-nosnippet>3196</a>            <span class="kw">let </span><span class="prelude-val">Ok</span>(obb) = Obb::new(half) <span class="kw">else </span>{
-<a href=#3197 id=3197 data-nosnippet>3197</a>                <span class="kw">continue</span>;
-<a href=#3198 id=3198 data-nosnippet>3198</a>            };
-<a href=#3199 id=3199 data-nosnippet>3199</a>            <span class="kw">let </span><span class="kw-2">mut </span>wall = Body::static_body(Collider::Obb(obb), material);
-<a href=#3200 id=3200 data-nosnippet>3200</a>            wall.position = wall_center;
-<a href=#3201 id=3201 data-nosnippet>3201</a>            <span class="self">self</span>.imp().sim_walls.borrow_mut().push(sim.insert(wall));
-<a href=#3202 id=3202 data-nosnippet>3202</a>        }
-<a href=#3203 id=3203 data-nosnippet>3203</a>    }
-<a href=#3204 id=3204 data-nosnippet>3204</a>
-<a href=#3205 id=3205 data-nosnippet>3205</a>    <span class="doccomment">/// Whether an external owner drives the card's pose right now - a
-<a href=#3206 id=3206 data-nosnippet>3206</a>    /// drag/resize/rotate owner counter, an active quad transform or
-<a href=#3207 id=3207 data-nosnippet>3207</a>    /// an in-flight glide. Owned cards run `Kinematic`.
-<a href=#3208 id=3208 data-nosnippet>3208</a>    </span><span class="kw">fn </span>sim_owned(<span class="kw-2">&amp;</span><span class="self">self</span>, entry: <span class="kw-2">&amp;</span>CardEntry) -&gt; bool {
-<a href=#3209 id=3209 data-nosnippet>3209</a>        entry.pose_owners.get() &gt; <span class="number">0 </span>|| entry.quad_baseline.borrow().is_some() || entry.glide_target.get().is_some()
-<a href=#3210 id=3210 data-nosnippet>3210</a>    }
-<a href=#3211 id=3211 data-nosnippet>3211</a>
-<a href=#3212 id=3212 data-nosnippet>3212</a>    <span class="doccomment">/// The body pose matching the card: workspace position and
-<a href=#3213 id=3213 data-nosnippet>3213</a>    /// rotation for regular cards. Sticky cards live in widget
-<a href=#3214 id=3214 data-nosnippet>3214</a>    /// coordinates, so their pose maps back through the board's view
-<a href=#3215 id=3215 data-nosnippet>3215</a>    /// (identity under the default covering view).
-<a href=#3216 id=3216 data-nosnippet>3216</a>    </span><span class="kw">fn </span>sim_body_pose(<span class="kw-2">&amp;</span><span class="self">self</span>, entry: <span class="kw-2">&amp;</span>CardEntry) -&gt; (Vec2&lt;Pixels&gt;, RotationRad) {
-<a href=#3217 id=3217 data-nosnippet>3217</a>        <span class="kw">let </span>position = Vec2::&lt;Pixels&gt;::from(entry.position.get());
-<a href=#3218 id=3218 data-nosnippet>3218</a>        <span class="kw">match </span>entry.sticky.get() {
-<a href=#3219 id=3219 data-nosnippet>3219</a>            <span class="bool-val">true </span>=&gt; (<span class="self">self</span>.view().to_workspace(position, <span class="self">self</span>.widget_bounds()), entry.rotation.get() + <span class="self">self</span>.view().rotation),
-<a href=#3220 id=3220 data-nosnippet>3220</a>            <span class="bool-val">false </span>=&gt; (position, entry.rotation.get()),
-<a href=#3221 id=3221 data-nosnippet>3221</a>        }
-<a href=#3222 id=3222 data-nosnippet>3222</a>    }
-<a href=#3223 id=3223 data-nosnippet>3223</a>
-<a href=#3224 id=3224 data-nosnippet>3224</a>    <span class="doccomment">/// The card's natural footprint in its *settled* folded or
-<a href=#3225 id=3225 data-nosnippet>3225</a>    /// unfolded presentation. `Widget::measure` answers the pinned
-<a href=#3226 id=3226 data-nosnippet>3226</a>    /// `size_request` / a stale value while a fold morph runs - a
-<a href=#3227 id=3227 data-nosnippet>3227</a>    /// collider built from it stays pinned to the pre-transition
-<a href=#3228 id=3228 data-nosnippet>3228</a>    /// shape one state behind, because `sim_synced_folded` already
-<a href=#3229 id=3229 data-nosnippet>3229</a>    /// advanced. The helpers measure through the card's layout
-<a href=#3230 id=3230 data-nosnippet>3230</a>    /// manager, which always re-runs the shape measure vfunc.
-<a href=#3231 id=3231 data-nosnippet>3231</a>    </span><span class="kw">fn </span>sim_settled_size(<span class="kw-2">&amp;</span><span class="self">self</span>, entry: <span class="kw-2">&amp;</span>CardEntry) -&gt; Vec2&lt;Pixels&gt; {
-<a href=#3232 id=3232 data-nosnippet>3232</a>        <span class="kw">match </span>entry.card.folded() {
-<a href=#3233 id=3233 data-nosnippet>3233</a>            <span class="bool-val">true </span>=&gt; entry.card.folded_natural_size(),
-<a href=#3234 id=3234 data-nosnippet>3234</a>            <span class="bool-val">false </span>=&gt; entry.card.unfolded_natural_size(),
-<a href=#3235 id=3235 data-nosnippet>3235</a>        }
-<a href=#3236 id=3236 data-nosnippet>3236</a>    }
-<a href=#3237 id=3237 data-nosnippet>3237</a>
-<a href=#3238 id=3238 data-nosnippet>3238</a>    <span class="doccomment">/// The collider matching the card's shape and live scale:
-<a href=#3239 id=3239 data-nosnippet>3239</a>    /// `Rectangle` -&gt; `Obb`, `Circle` -&gt; `Circle`, the flat-top
-<a href=#3240 id=3240 data-nosnippet>3240</a>    /// polygons -&gt; `Convex` of their inscribed vertices, `Semicircle`
-<a href=#3241 id=3241 data-nosnippet>3241</a>    /// -&gt; `Convex` sampling the dome's arc, `Annulus` -&gt; `Convex`
-<a href=#3242 id=3242 data-nosnippet>3242</a>    /// approximating the outer ring (the hole is not modeled). The
-<a href=#3243 id=3243 data-nosnippet>3243</a>    /// verts are local space centered on the card - matching how the
-<a href=#3244 id=3244 data-nosnippet>3244</a>    /// body pose anchors the collider.
-<a href=#3245 id=3245 data-nosnippet>3245</a>    /// `None` while the card measures degenerate (not yet realized).
-<a href=#3246 id=3246 data-nosnippet>3246</a>    </span><span class="kw">fn </span>card_collider(<span class="kw-2">&amp;</span><span class="self">self</span>, entry: <span class="kw-2">&amp;</span>CardEntry) -&gt; <span class="prelude-ty">Option</span>&lt;Collider&lt;Pixels&gt;&gt; {
-<a href=#3247 id=3247 data-nosnippet>3247</a>        <span class="kw">let </span>size = <span class="self">self</span>.sim_settled_size(entry) * entry.scale.get().value();
-<a href=#3248 id=3248 data-nosnippet>3248</a>        <span class="kw">if </span>size.x &lt;= <span class="number">0.0 </span>|| size.y &lt;= <span class="number">0.0 </span>{
-<a href=#3249 id=3249 data-nosnippet>3249</a>            <span class="kw">return </span><span class="prelude-val">None</span>;
-<a href=#3250 id=3250 data-nosnippet>3250</a>        }
-<a href=#3251 id=3251 data-nosnippet>3251</a>        <span class="kw">let </span>bounds = Rect::centered(Vec2::ZERO, size);
-<a href=#3252 id=3252 data-nosnippet>3252</a>        <span class="kw">match </span>entry.config.shape {
-<a href=#3253 id=3253 data-nosnippet>3253</a>            CardShape::Rectangle =&gt; Obb::new(size / <span class="number">2.0</span>).map(Collider::Obb).ok(),
-<a href=#3254 id=3254 data-nosnippet>3254</a>            CardShape::Circle =&gt; Circle::new(size.x / <span class="number">2.0</span>).map(Collider::Circle).ok(),
-<a href=#3255 id=3255 data-nosnippet>3255</a>            CardShape::Hexagon =&gt; Convex::new(Hexagon::inscribed_in(<span class="kw-2">&amp;</span>bounds, PolygonOrientation::FlatTop).vertices().to_vec())
-<a href=#3256 id=3256 data-nosnippet>3256</a>                .map(Collider::Convex)
-<a href=#3257 id=3257 data-nosnippet>3257</a>                .ok(),
-<a href=#3258 id=3258 data-nosnippet>3258</a>            CardShape::Octagon =&gt; Convex::new(Octagon::inscribed_in(<span class="kw-2">&amp;</span>bounds, PolygonOrientation::FlatTop).vertices().to_vec())
-<a href=#3259 id=3259 data-nosnippet>3259</a>                .map(Collider::Convex)
-<a href=#3260 id=3260 data-nosnippet>3260</a>                .ok(),
-<a href=#3261 id=3261 data-nosnippet>3261</a>            CardShape::Semicircle =&gt; Convex::new(dome_vertices(<span class="kw-2">&amp;</span>bounds)).map(Collider::Convex).ok(),
-<a href=#3262 id=3262 data-nosnippet>3262</a>            CardShape::Annulus =&gt; Convex::new(ring_vertices(bounds.width() / <span class="number">2.0</span>)).map(Collider::Convex).ok(),
-<a href=#3263 id=3263 data-nosnippet>3263</a>        }
-<a href=#3264 id=3264 data-nosnippet>3264</a>    }
-<a href=#3265 id=3265 data-nosnippet>3265</a>
-<a href=#3266 id=3266 data-nosnippet>3266</a>    <span class="doccomment">/// Rebuilds the body collider when the card's folded state or
-<a href=#3267 id=3267 data-nosnippet>3267</a>    /// scale diverged from the synced markers.
-<a href=#3268 id=3268 data-nosnippet>3268</a>    </span><span class="kw">fn </span>sim_refresh_collider(<span class="kw-2">&amp;</span><span class="self">self</span>, body: <span class="kw-2">&amp;mut </span>Body&lt;Pixels&gt;, entry: <span class="kw-2">&amp;</span>CardEntry) {
-<a href=#3269 id=3269 data-nosnippet>3269</a>        <span class="kw">let </span>folded = entry.card.folded();
-<a href=#3270 id=3270 data-nosnippet>3270</a>        <span class="kw">if </span>entry.scale.get() == entry.sim_synced_scale.get() &amp;&amp; folded == entry.sim_synced_folded.get() {
-<a href=#3271 id=3271 data-nosnippet>3271</a>            <span class="kw">return</span>;
-<a href=#3272 id=3272 data-nosnippet>3272</a>        }
-<a href=#3273 id=3273 data-nosnippet>3273</a>        <span class="kw">if let </span><span class="prelude-val">Some</span>(collider) = <span class="self">self</span>.card_collider(entry) {
-<a href=#3274 id=3274 data-nosnippet>3274</a>            body.collider = collider;
-<a href=#3275 id=3275 data-nosnippet>3275</a>        }
-<a href=#3276 id=3276 data-nosnippet>3276</a>        <span class="kw">if let </span>Mobility::Dynamic { .. } = body.mobility {
-<a href=#3277 id=3277 data-nosnippet>3277</a>            <span class="kw">let </span>(mass, inertia) = <span class="self">self</span>.card_mass_inertia(entry);
-<a href=#3278 id=3278 data-nosnippet>3278</a>            body.mobility = Mobility::Dynamic { mass, inertia };
-<a href=#3279 id=3279 data-nosnippet>3279</a>        }
-<a href=#3280 id=3280 data-nosnippet>3280</a>        entry.sim_synced_scale.set(entry.scale.get());
-<a href=#3281 id=3281 data-nosnippet>3281</a>        entry.sim_synced_folded.set(folded);
-<a href=#3282 id=3282 data-nosnippet>3282</a>    }
-<a href=#3283 id=3283 data-nosnippet>3283</a>
-<a href=#3284 id=3284 data-nosnippet>3284</a>    <span class="doccomment">/// Mass and moment of inertia from the scaled footprint: mass
-<a href=#3285 id=3285 data-nosnippet>3285</a>    /// tracks footprint area so bigger cards feel heavier; inertia
-<a href=#3286 id=3286 data-nosnippet>3286</a>    /// uses the box or disk formula matching the collider family.
-<a href=#3287 id=3287 data-nosnippet>3287</a>    </span><span class="kw">fn </span>card_mass_inertia(<span class="kw-2">&amp;</span><span class="self">self</span>, entry: <span class="kw-2">&amp;</span>CardEntry) -&gt; (Mass, MomentOfInertia) {
-<a href=#3288 id=3288 data-nosnippet>3288</a>        <span class="kw">let </span>size = <span class="self">self</span>.sim_settled_size(entry) * entry.scale.get().value();
-<a href=#3289 id=3289 data-nosnippet>3289</a>        <span class="kw">let </span>mass = (size.x * size.y).max(<span class="number">1.0</span>);
-<a href=#3290 id=3290 data-nosnippet>3290</a>        <span class="kw">let </span>inertia = <span class="kw">match </span>entry.config.shape {
-<a href=#3291 id=3291 data-nosnippet>3291</a>            CardShape::Rectangle =&gt; mass * (size.x * size.x + size.y * size.y) / <span class="number">12.0</span>,
-<a href=#3292 id=3292 data-nosnippet>3292</a>            shape =&gt; <span class="number">0.5 </span>* mass * shape.bounding_radius(size).as_f64().powi(<span class="number">2</span>),
-<a href=#3293 id=3293 data-nosnippet>3293</a>        };
-<a href=#3294 id=3294 data-nosnippet>3294</a>        (Mass::new(mass), MomentOfInertia::new(inertia.max(<span class="number">1.0</span>)))
-<a href=#3295 id=3295 data-nosnippet>3295</a>    }
-<a href=#3296 id=3296 data-nosnippet>3296</a>
-<a href=#3297 id=3297 data-nosnippet>3297</a>    <span class="doccomment">/// Inserts the card's body when it has none and is measurable.
-<a href=#3298 id=3298 data-nosnippet>3298</a>    /// `Body::dynamic` rejects degenerate masses - a card measured
-<a href=#3299 id=3299 data-nosnippet>3299</a>    /// before realization defers to the next reconcile. Sticky cards
-<a href=#3300 id=3300 data-nosnippet>3300</a>    /// enter as `Static` obstacles.
-<a href=#3301 id=3301 data-nosnippet>3301</a>    </span><span class="kw">fn </span>sim_ensure_body(<span class="kw-2">&amp;</span><span class="self">self</span>, sim: <span class="kw-2">&amp;mut </span>World&lt;Pixels&gt;, entry: <span class="kw-2">&amp;</span>CardEntry) -&gt; bool {
-<a href=#3302 id=3302 data-nosnippet>3302</a>        <span class="kw">if </span>entry.body_id.get().is_some() {
-<a href=#3303 id=3303 data-nosnippet>3303</a>            <span class="kw">return </span><span class="bool-val">true</span>;
-<a href=#3304 id=3304 data-nosnippet>3304</a>        }
-<a href=#3305 id=3305 data-nosnippet>3305</a>        <span class="kw">let </span><span class="prelude-val">Some</span>(collider) = <span class="self">self</span>.card_collider(entry) <span class="kw">else </span>{
-<a href=#3306 id=3306 data-nosnippet>3306</a>            <span class="kw">return </span><span class="bool-val">false</span>;
-<a href=#3307 id=3307 data-nosnippet>3307</a>        };
-<a href=#3308 id=3308 data-nosnippet>3308</a>        <span class="kw">let </span>material = <span class="self">self</span>.sim_config().card_material;
-<a href=#3309 id=3309 data-nosnippet>3309</a>        <span class="kw">let </span><span class="kw-2">mut </span>body = <span class="kw">if </span>entry.sticky.get() {
-<a href=#3310 id=3310 data-nosnippet>3310</a>            Body::static_body(collider, material)
-<a href=#3311 id=3311 data-nosnippet>3311</a>        } <span class="kw">else </span>{
-<a href=#3312 id=3312 data-nosnippet>3312</a>            <span class="kw">let </span>(mass, inertia) = <span class="self">self</span>.card_mass_inertia(entry);
-<a href=#3313 id=3313 data-nosnippet>3313</a>            <span class="kw">let </span><span class="prelude-val">Ok</span>(body) = Body::dynamic(mass, inertia, collider, material) <span class="kw">else </span>{
-<a href=#3314 id=3314 data-nosnippet>3314</a>                <span class="kw">return </span><span class="bool-val">false</span>;
-<a href=#3315 id=3315 data-nosnippet>3315</a>            };
-<a href=#3316 id=3316 data-nosnippet>3316</a>            body
-<a href=#3317 id=3317 data-nosnippet>3317</a>        };
-<a href=#3318 id=3318 data-nosnippet>3318</a>        <span class="kw">let </span>(position, angle) = <span class="self">self</span>.sim_body_pose(entry);
-<a href=#3319 id=3319 data-nosnippet>3319</a>        body.position = position;
-<a href=#3320 id=3320 data-nosnippet>3320</a>        body.angle = angle;
-<a href=#3321 id=3321 data-nosnippet>3321</a>        entry.body_id.set(<span class="prelude-val">Some</span>(sim.insert(body)));
-<a href=#3322 id=3322 data-nosnippet>3322</a>        entry.sim_synced_position.set(position);
-<a href=#3323 id=3323 data-nosnippet>3323</a>        entry.sim_synced_rotation.set(angle);
-<a href=#3324 id=3324 data-nosnippet>3324</a>        entry.sim_synced_scale.set(entry.scale.get());
-<a href=#3325 id=3325 data-nosnippet>3325</a>        <span class="bool-val">true
-<a href=#3326 id=3326 data-nosnippet>3326</a>    </span>}
-<a href=#3327 id=3327 data-nosnippet>3327</a>
-<a href=#3328 id=3328 data-nosnippet>3328</a>    <span class="doccomment">/// Feeds the pointer's workspace velocity into `sim_velocity`:
-<a href=#3329 id=3329 data-nosnippet>3329</a>    /// an exponentially smoothed `dp/dt` sample pair, capped at
-<a href=#3330 id=3330 data-nosnippet>3330</a>    /// `SIM_MAX_VELOCITY`. Read by the kinematic state while the drag
-<a href=#3331 id=3331 data-nosnippet>3331</a>    /// owns the card - the last sample survives `drag_end` and becomes
-<a href=#3332 id=3332 data-nosnippet>3332</a>    /// the throw.
-<a href=#3333 id=3333 data-nosnippet>3333</a>    </span><span class="kw">fn </span>track_sim_velocity(<span class="kw-2">&amp;</span><span class="self">self</span>, entry: <span class="kw-2">&amp;</span>CardEntry, gesture: <span class="kw-2">&amp;</span>GestureDrag) {
-<a href=#3334 id=3334 data-nosnippet>3334</a>        <span class="kw">let </span><span class="prelude-val">Some</span>(now) = <span class="self">self</span>.pointer_in_workspace(entry, gesture) <span class="kw">else </span>{
-<a href=#3335 id=3335 data-nosnippet>3335</a>            <span class="kw">return</span>;
+<a href=#3018 id=3018 data-nosnippet>3018</a>        <span class="kw">let </span><span class="kw-2">mut </span>bumped = Vec::new();
+<a href=#3019 id=3019 data-nosnippet>3019</a>        <span class="kw">let </span><span class="kw-2">mut </span>settled = Vec::new();
+<a href=#3020 id=3020 data-nosnippet>3020</a>        {
+<a href=#3021 id=3021 data-nosnippet>3021</a>            <span class="kw">let </span>cards = <span class="self">self</span>.imp().cards.borrow();
+<a href=#3022 id=3022 data-nosnippet>3022</a>            <span class="kw">for </span>entry <span class="kw">in </span>cards.values() {
+<a href=#3023 id=3023 data-nosnippet>3023</a>                <span class="self">self</span>.sim_reconcile(<span class="kw-2">&amp;mut </span>sim, entry);
+<a href=#3024 id=3024 data-nosnippet>3024</a>            }
+<a href=#3025 id=3025 data-nosnippet>3025</a>            <span class="self">self</span>.sim_sync_walls(<span class="kw-2">&amp;mut </span>sim);
+<a href=#3026 id=3026 data-nosnippet>3026</a>            <span class="kw">if </span>dt &gt; Duration::ZERO {
+<a href=#3027 id=3027 data-nosnippet>3027</a>                sim.step(dt);
+<a href=#3028 id=3028 data-nosnippet>3028</a>            }
+<a href=#3029 id=3029 data-nosnippet>3029</a>
+<a href=#3030 id=3030 data-nosnippet>3030</a>            <span class="kw">for </span>entry <span class="kw">in </span>cards.values() {
+<a href=#3031 id=3031 data-nosnippet>3031</a>                changed |= <span class="self">self</span>.sim_write_back(<span class="kw-2">&amp;mut </span>sim, entry);
+<a href=#3032 id=3032 data-nosnippet>3032</a>            }
+<a href=#3033 id=3033 data-nosnippet>3033</a>            <span class="kw">if </span>dt &gt; Duration::ZERO {
+<a href=#3034 id=3034 data-nosnippet>3034</a>                bumped = <span class="self">self</span>.sim_contact_cards(<span class="kw-2">&amp;</span>sim, <span class="kw-2">&amp;</span>cards);
+<a href=#3035 id=3035 data-nosnippet>3035</a>                settled = <span class="self">self</span>.sim_rested_cards(<span class="kw-2">&amp;</span>sim, <span class="kw-2">&amp;</span>cards);
+<a href=#3036 id=3036 data-nosnippet>3036</a>            }
+<a href=#3037 id=3037 data-nosnippet>3037</a>        }
+<a href=#3038 id=3038 data-nosnippet>3038</a>        drop(sim);
+<a href=#3039 id=3039 data-nosnippet>3039</a>        <span class="kw">for </span>card <span class="kw">in </span>bumped {
+<a href=#3040 id=3040 data-nosnippet>3040</a>            card.emit_card_bumped();
+<a href=#3041 id=3041 data-nosnippet>3041</a>        }
+<a href=#3042 id=3042 data-nosnippet>3042</a>        <span class="kw">for </span>card <span class="kw">in </span>settled {
+<a href=#3043 id=3043 data-nosnippet>3043</a>            card.emit_card_settled();
+<a href=#3044 id=3044 data-nosnippet>3044</a>        }
+<a href=#3045 id=3045 data-nosnippet>3045</a>        <span class="kw">if </span>changed {
+<a href=#3046 id=3046 data-nosnippet>3046</a>            <span class="self">self</span>.emit_geometry_changed();
+<a href=#3047 id=3047 data-nosnippet>3047</a>        }
+<a href=#3048 id=3048 data-nosnippet>3048</a>    }
+<a href=#3049 id=3049 data-nosnippet>3049</a>
+<a href=#3050 id=3050 data-nosnippet>3050</a>    <span class="doccomment">/// The cards whose bodies entered a contact in the last
+<a href=#3051 id=3051 data-nosnippet>3051</a>    /// [`World::step`] - both pair members get the bump, wall contacts
+<a href=#3052 id=3052 data-nosnippet>3052</a>    /// count for the card side only. Each card appears once no matter
+<a href=#3053 id=3053 data-nosnippet>3053</a>    /// how many contacts it began this tick.
+<a href=#3054 id=3054 data-nosnippet>3054</a>    </span><span class="kw">fn </span>sim_contact_cards(<span class="kw-2">&amp;</span><span class="self">self</span>, sim: <span class="kw-2">&amp;</span>World&lt;Pixels&gt;, cards: <span class="kw-2">&amp;</span>std::cell::Ref&lt;<span class="lifetime">'_</span>, std::collections::BTreeMap&lt;CardId, CardEntry&gt;&gt;) -&gt; Vec&lt;Card&gt; {
+<a href=#3055 id=3055 data-nosnippet>3055</a>        <span class="kw">let </span><span class="kw-2">mut </span>bumped: Vec&lt;Card&gt; = Vec::new();
+<a href=#3056 id=3056 data-nosnippet>3056</a>        <span class="kw">for </span>contact <span class="kw">in </span>sim.contacts() {
+<a href=#3057 id=3057 data-nosnippet>3057</a>            <span class="kw">if </span>contact.kind != smearor_commons_physics::ContactKind::Began {
+<a href=#3058 id=3058 data-nosnippet>3058</a>                <span class="kw">continue</span>;
+<a href=#3059 id=3059 data-nosnippet>3059</a>            }
+<a href=#3060 id=3060 data-nosnippet>3060</a>            <span class="kw">for </span>body <span class="kw">in </span>[contact.pair.<span class="number">0</span>, contact.pair.<span class="number">1</span>] {
+<a href=#3061 id=3061 data-nosnippet>3061</a>                <span class="kw">if let </span><span class="prelude-val">Some</span>(entry) = cards.values().find(|entry| entry.body_id.get() == <span class="prelude-val">Some</span>(body))
+<a href=#3062 id=3062 data-nosnippet>3062</a>                    &amp;&amp; !bumped.iter().any(|card: <span class="kw-2">&amp;</span>Card| card.id() == entry.card.id())
+<a href=#3063 id=3063 data-nosnippet>3063</a>                {
+<a href=#3064 id=3064 data-nosnippet>3064</a>                    bumped.push(entry.card.clone());
+<a href=#3065 id=3065 data-nosnippet>3065</a>                }
+<a href=#3066 id=3066 data-nosnippet>3066</a>            }
+<a href=#3067 id=3067 data-nosnippet>3067</a>        }
+<a href=#3068 id=3068 data-nosnippet>3068</a>        bumped
+<a href=#3069 id=3069 data-nosnippet>3069</a>    }
+<a href=#3070 id=3070 data-nosnippet>3070</a>
+<a href=#3071 id=3071 data-nosnippet>3071</a>    <span class="doccomment">/// The cards whose bodies came to rest in the last
+<a href=#3072 id=3072 data-nosnippet>3072</a>    /// [`World::step`] - the `rested()` edge triggers persistence, not
+<a href=#3073 id=3073 data-nosnippet>3073</a>    /// every tick of stillness.
+<a href=#3074 id=3074 data-nosnippet>3074</a>    </span><span class="kw">fn </span>sim_rested_cards(<span class="kw-2">&amp;</span><span class="self">self</span>, sim: <span class="kw-2">&amp;</span>World&lt;Pixels&gt;, cards: <span class="kw-2">&amp;</span>std::cell::Ref&lt;<span class="lifetime">'_</span>, std::collections::BTreeMap&lt;CardId, CardEntry&gt;&gt;) -&gt; Vec&lt;Card&gt; {
+<a href=#3075 id=3075 data-nosnippet>3075</a>        sim.rested()
+<a href=#3076 id=3076 data-nosnippet>3076</a>            .filter_map(|body| cards.values().find(|entry| entry.body_id.get() == <span class="prelude-val">Some</span>(body)))
+<a href=#3077 id=3077 data-nosnippet>3077</a>            .map(|entry| entry.card.clone())
+<a href=#3078 id=3078 data-nosnippet>3078</a>            .collect()
+<a href=#3079 id=3079 data-nosnippet>3079</a>    }
+<a href=#3080 id=3080 data-nosnippet>3080</a>
+<a href=#3081 id=3081 data-nosnippet>3081</a>    <span class="doccomment">/// Reconciles one card's body with its pose owner: inserts the
+<a href=#3082 id=3082 data-nosnippet>3082</a>    /// body on first sight, flips mobility (sticky -&gt; `Static`,
+<a href=#3083 id=3083 data-nosnippet>3083</a>    /// owner-driven -&gt; `Kinematic`, free -&gt; `Dynamic`), teleports the
+<a href=#3084 id=3084 data-nosnippet>3084</a>    /// body on externally written poses and refreshes the collider
+<a href=#3085 id=3085 data-nosnippet>3085</a>    /// on scale changes. `Kinematic` bodies assert the owner's pose
+<a href=#3086 id=3086 data-nosnippet>3086</a>    /// plus the measured pointer velocity every tick, so a dragged
+<a href=#3087 id=3087 data-nosnippet>3087</a>    /// card pushes others - and releases with momentum: the flip to
+<a href=#3088 id=3088 data-nosnippet>3088</a>    /// `Dynamic` keeps the velocity field untouched (the throw).
+<a href=#3089 id=3089 data-nosnippet>3089</a>    </span><span class="kw">fn </span>sim_reconcile(<span class="kw-2">&amp;</span><span class="self">self</span>, sim: <span class="kw-2">&amp;mut </span>World&lt;Pixels&gt;, entry: <span class="kw-2">&amp;</span>CardEntry) {
+<a href=#3090 id=3090 data-nosnippet>3090</a>        <span class="kw">if </span>!<span class="self">self</span>.sim_ensure_body(sim, entry) {
+<a href=#3091 id=3091 data-nosnippet>3091</a>            <span class="kw">return</span>;
+<a href=#3092 id=3092 data-nosnippet>3092</a>        }
+<a href=#3093 id=3093 data-nosnippet>3093</a>        <span class="kw">let </span><span class="prelude-val">Some</span>(body_id) = entry.body_id.get() <span class="kw">else </span>{
+<a href=#3094 id=3094 data-nosnippet>3094</a>            <span class="kw">return</span>;
+<a href=#3095 id=3095 data-nosnippet>3095</a>        };
+<a href=#3096 id=3096 data-nosnippet>3096</a>        <span class="kw">let </span><span class="prelude-val">Some</span>(body) = sim.body_mut(body_id) <span class="kw">else </span>{
+<a href=#3097 id=3097 data-nosnippet>3097</a>            entry.body_id.set(<span class="prelude-val">None</span>);
+<a href=#3098 id=3098 data-nosnippet>3098</a>            <span class="kw">return</span>;
+<a href=#3099 id=3099 data-nosnippet>3099</a>        };
+<a href=#3100 id=3100 data-nosnippet>3100</a>        <span class="kw">let </span><span class="kw-2">mut </span>just_flipped = <span class="bool-val">false</span>;
+<a href=#3101 id=3101 data-nosnippet>3101</a>        <span class="kw">if </span>entry.sticky.get() {
+<a href=#3102 id=3102 data-nosnippet>3102</a>            <span class="kw">if </span>!<span class="macro">matches!</span>(body.mobility, Mobility::Static) {
+<a href=#3103 id=3103 data-nosnippet>3103</a>                body.mobility = Mobility::Static;
+<a href=#3104 id=3104 data-nosnippet>3104</a>            }
+<a href=#3105 id=3105 data-nosnippet>3105</a>        } <span class="kw">else if </span><span class="self">self</span>.sim_owned(entry) {
+<a href=#3106 id=3106 data-nosnippet>3106</a>            <span class="kw">if </span>!<span class="macro">matches!</span>(body.mobility, Mobility::Kinematic) {
+<a href=#3107 id=3107 data-nosnippet>3107</a>                body.mobility = Mobility::Kinematic;
+<a href=#3108 id=3108 data-nosnippet>3108</a>            }
+<a href=#3109 id=3109 data-nosnippet>3109</a>        } <span class="kw">else if </span>!<span class="macro">matches!</span>(body.mobility, Mobility::Dynamic { .. }) {
+<a href=#3110 id=3110 data-nosnippet>3110</a>            <span class="kw">let </span>(mass, inertia) = <span class="self">self</span>.card_mass_inertia(entry);
+<a href=#3111 id=3111 data-nosnippet>3111</a>            body.mobility = Mobility::Dynamic { mass, inertia };
+<a href=#3112 id=3112 data-nosnippet>3112</a>            body.resting = <span class="bool-val">false</span>;
+<a href=#3113 id=3113 data-nosnippet>3113</a>            just_flipped = <span class="bool-val">true</span>;
+<a href=#3114 id=3114 data-nosnippet>3114</a>            <span class="comment">// Release momentum: drops below `throw_min_speed` (or with
+<a href=#3115 id=3115 data-nosnippet>3115</a>            // throws off) settle where they were let go.
+<a href=#3116 id=3116 data-nosnippet>3116</a>            </span><span class="kw">let </span>config = <span class="self">self</span>.sim_config();
+<a href=#3117 id=3117 data-nosnippet>3117</a>            <span class="kw">if </span>!config.throw || body.velocity.magnitude_f64() &lt; config.throw_min_speed.as_f64() {
+<a href=#3118 id=3118 data-nosnippet>3118</a>                body.velocity = Vec2::ZERO;
+<a href=#3119 id=3119 data-nosnippet>3119</a>                body.angular_velocity = Radians::ZERO;
+<a href=#3120 id=3120 data-nosnippet>3120</a>            }
+<a href=#3121 id=3121 data-nosnippet>3121</a>        }
+<a href=#3122 id=3122 data-nosnippet>3122</a>        <span class="kw">let </span>(position, angle) = <span class="self">self</span>.sim_body_pose(entry);
+<a href=#3123 id=3123 data-nosnippet>3123</a>        <span class="kw">match </span>body.mobility {
+<a href=#3124 id=3124 data-nosnippet>3124</a>            Mobility::Static | Mobility::Kinematic =&gt; {
+<a href=#3125 id=3125 data-nosnippet>3125</a>                <span class="comment">// The owner (finger, glide, pin) is pose authority:
+<a href=#3126 id=3126 data-nosnippet>3126</a>                // assert the card's pose every tick. `sim_velocity`
+<a href=#3127 id=3127 data-nosnippet>3127</a>                // only carries the drag-measured pointer speed.
+<a href=#3128 id=3128 data-nosnippet>3128</a>                </span>body.position = position;
+<a href=#3129 id=3129 data-nosnippet>3129</a>                body.angle = angle;
+<a href=#3130 id=3130 data-nosnippet>3130</a>                body.velocity = <span class="kw">match </span>entry.sim_dragging.get() {
+<a href=#3131 id=3131 data-nosnippet>3131</a>                    <span class="bool-val">true </span>=&gt; entry.sim_velocity.get(),
+<a href=#3132 id=3132 data-nosnippet>3132</a>                    <span class="bool-val">false </span>=&gt; Vec2::ZERO,
+<a href=#3133 id=3133 data-nosnippet>3133</a>                };
+<a href=#3134 id=3134 data-nosnippet>3134</a>                body.angular_velocity = Radians::ZERO;
+<a href=#3135 id=3135 data-nosnippet>3135</a>            }
+<a href=#3136 id=3136 data-nosnippet>3136</a>            Mobility::Dynamic { .. } =&gt; {
+<a href=#3137 id=3137 data-nosnippet>3137</a>                <span class="kw">if </span>just_flipped {
+<a href=#3138 id=3138 data-nosnippet>3138</a>                    <span class="comment">// Fresh out of the kinematic phase: the entry pose
+<a href=#3139 id=3139 data-nosnippet>3139</a>                    // is the newest authority (the release point) -
+<a href=#3140 id=3140 data-nosnippet>3140</a>                    // adopt it but keep the released momentum.
+<a href=#3141 id=3141 data-nosnippet>3141</a>                    </span>body.position = position;
+<a href=#3142 id=3142 data-nosnippet>3142</a>                    body.angle = angle;
+<a href=#3143 id=3143 data-nosnippet>3143</a>                } <span class="kw">else if </span>position != entry.sim_synced_position.get() || angle != entry.sim_synced_rotation.get() {
+<a href=#3144 id=3144 data-nosnippet>3144</a>                    <span class="comment">// An outside writer (anchor resolution, layout,
+<a href=#3145 id=3145 data-nosnippet>3145</a>                    // programmatic set) moved or turned the card - the
+<a href=#3146 id=3146 data-nosnippet>3146</a>                    // stale-marker diff teleports the body and drops
+<a href=#3147 id=3147 data-nosnippet>3147</a>                    // its momentum; the sim follows authority, never
+<a href=#3148 id=3148 data-nosnippet>3148</a>                    // fights it.
+<a href=#3149 id=3149 data-nosnippet>3149</a>                    </span>body.position = position;
+<a href=#3150 id=3150 data-nosnippet>3150</a>                    body.angle = angle;
+<a href=#3151 id=3151 data-nosnippet>3151</a>                    body.velocity = Vec2::ZERO;
+<a href=#3152 id=3152 data-nosnippet>3152</a>                    body.angular_velocity = Radians::ZERO;
+<a href=#3153 id=3153 data-nosnippet>3153</a>                }
+<a href=#3154 id=3154 data-nosnippet>3154</a>            }
+<a href=#3155 id=3155 data-nosnippet>3155</a>        }
+<a href=#3156 id=3156 data-nosnippet>3156</a>        <span class="kw">let </span>material = <span class="self">self</span>.sim_config().card_material;
+<a href=#3157 id=3157 data-nosnippet>3157</a>        <span class="kw">if </span>body.material != material {
+<a href=#3158 id=3158 data-nosnippet>3158</a>            body.material = material;
+<a href=#3159 id=3159 data-nosnippet>3159</a>        }
+<a href=#3160 id=3160 data-nosnippet>3160</a>        <span class="self">self</span>.sim_refresh_collider(body, entry);
+<a href=#3161 id=3161 data-nosnippet>3161</a>        entry.sim_synced_position.set(position);
+<a href=#3162 id=3162 data-nosnippet>3162</a>        entry.sim_synced_rotation.set(angle);
+<a href=#3163 id=3163 data-nosnippet>3163</a>    }
+<a href=#3164 id=3164 data-nosnippet>3164</a>
+<a href=#3165 id=3165 data-nosnippet>3165</a>    <span class="doccomment">/// Applies a `Dynamic` body's proposed pose to the card: transform
+<a href=#3166 id=3166 data-nosnippet>3166</a>    /// stack, bounds clamp, then the resolved pose fed back into the
+<a href=#3167 id=3167 data-nosnippet>3167</a>    /// body so the sim sees the board's authority instead of pushing
+<a href=#3168 id=3168 data-nosnippet>3168</a>    /// outward forever. Returns `true` when the pose actually moved.
+<a href=#3169 id=3169 data-nosnippet>3169</a>    </span><span class="kw">fn </span>sim_write_back(<span class="kw-2">&amp;</span><span class="self">self</span>, sim: <span class="kw-2">&amp;mut </span>World&lt;Pixels&gt;, entry: <span class="kw-2">&amp;</span>CardEntry) -&gt; bool {
+<a href=#3170 id=3170 data-nosnippet>3170</a>        <span class="kw">let </span><span class="prelude-val">Some</span>(body_id) = entry.body_id.get() <span class="kw">else </span>{
+<a href=#3171 id=3171 data-nosnippet>3171</a>            <span class="kw">return </span><span class="bool-val">false</span>;
+<a href=#3172 id=3172 data-nosnippet>3172</a>        };
+<a href=#3173 id=3173 data-nosnippet>3173</a>        <span class="kw">let </span><span class="prelude-val">Some</span>(body) = sim.body(body_id) <span class="kw">else </span>{
+<a href=#3174 id=3174 data-nosnippet>3174</a>            <span class="kw">return </span><span class="bool-val">false</span>;
+<a href=#3175 id=3175 data-nosnippet>3175</a>        };
+<a href=#3176 id=3176 data-nosnippet>3176</a>        <span class="kw">if </span>!<span class="macro">matches!</span>(body.mobility, Mobility::Dynamic { .. }) {
+<a href=#3177 id=3177 data-nosnippet>3177</a>            <span class="kw">return </span><span class="bool-val">false</span>;
+<a href=#3178 id=3178 data-nosnippet>3178</a>        }
+<a href=#3179 id=3179 data-nosnippet>3179</a>        <span class="kw">let </span>(position, angle) = (body.position, body.angle);
+<a href=#3180 id=3180 data-nosnippet>3180</a>        <span class="kw">if </span>position == entry.sim_synced_position.get() &amp;&amp; angle == entry.sim_synced_rotation.get() {
+<a href=#3181 id=3181 data-nosnippet>3181</a>            <span class="kw">return </span><span class="bool-val">false</span>;
+<a href=#3182 id=3182 data-nosnippet>3182</a>        }
+<a href=#3183 id=3183 data-nosnippet>3183</a>        entry.position.set(CardPosition::from(position));
+<a href=#3184 id=3184 data-nosnippet>3184</a>        entry.rotation.set(angle);
+<a href=#3185 id=3185 data-nosnippet>3185</a>        <span class="self">self</span>.sync_rendered_transform(entry);
+<a href=#3186 id=3186 data-nosnippet>3186</a>        <span class="self">self</span>.clamp_entry(entry);
+<a href=#3187 id=3187 data-nosnippet>3187</a>        <span class="kw">let </span>synced_position = Vec2::&lt;Pixels&gt;::from(entry.position.get());
+<a href=#3188 id=3188 data-nosnippet>3188</a>        <span class="kw">let </span>synced_rotation = entry.rotation.get();
+<a href=#3189 id=3189 data-nosnippet>3189</a>        <span class="kw">if </span>synced_position != position
+<a href=#3190 id=3190 data-nosnippet>3190</a>            &amp;&amp; <span class="kw">let </span><span class="prelude-val">Some</span>(body) = sim.body_mut(body_id)
+<a href=#3191 id=3191 data-nosnippet>3191</a>        {
+<a href=#3192 id=3192 data-nosnippet>3192</a>            body.position = synced_position;
+<a href=#3193 id=3193 data-nosnippet>3193</a>        }
+<a href=#3194 id=3194 data-nosnippet>3194</a>        entry.sim_synced_position.set(synced_position);
+<a href=#3195 id=3195 data-nosnippet>3195</a>        entry.sim_synced_rotation.set(synced_rotation);
+<a href=#3196 id=3196 data-nosnippet>3196</a>        <span class="bool-val">true
+<a href=#3197 id=3197 data-nosnippet>3197</a>    </span>}
+<a href=#3198 id=3198 data-nosnippet>3198</a>
+<a href=#3199 id=3199 data-nosnippet>3199</a>    <span class="doccomment">/// Keeps the `Static` wall ring around the non-sticky clamp
+<a href=#3200 id=3200 data-nosnippet>3200</a>    /// bounds current: built lazily, rebuilt when the bounds move
+<a href=#3201 id=3201 data-nosnippet>3201</a>    /// (view pan/zoom under `SeatAnchor::View`, resizes), dropped for
+<a href=#3202 id=3202 data-nosnippet>3202</a>    /// `Infinite` workspaces and degenerate bounds. Walls bound every
+<a href=#3203 id=3203 data-nosnippet>3203</a>    /// dynamic card alike - the crate has no collision filtering yet,
+<a href=#3204 id=3204 data-nosnippet>3204</a>    /// so `Loose` cards bounce off the table edge too.
+<a href=#3205 id=3205 data-nosnippet>3205</a>    </span><span class="kw">fn </span>sim_sync_walls(<span class="kw-2">&amp;</span><span class="self">self</span>, sim: <span class="kw-2">&amp;mut </span>World&lt;Pixels&gt;) {
+<a href=#3206 id=3206 data-nosnippet>3206</a>        <span class="kw">let </span>config = <span class="self">self</span>.sim_config();
+<a href=#3207 id=3207 data-nosnippet>3207</a>        <span class="kw">let </span>infinite = <span class="macro">matches!</span>(<span class="self">self</span>.imp().workspace_size.get(), WorkspaceSize::Infinite);
+<a href=#3208 id=3208 data-nosnippet>3208</a>        <span class="kw">let </span>bounds = <span class="kw">match </span>infinite || !config.walls {
+<a href=#3209 id=3209 data-nosnippet>3209</a>            <span class="bool-val">true </span>=&gt; <span class="prelude-val">None</span>,
+<a href=#3210 id=3210 data-nosnippet>3210</a>            <span class="bool-val">false </span>=&gt; {
+<a href=#3211 id=3211 data-nosnippet>3211</a>                <span class="kw">let </span>bounds = <span class="self">self</span>.nonsticky_clamp_bounds();
+<a href=#3212 id=3212 data-nosnippet>3212</a>                <span class="kw">match </span>bounds.is_degenerate() {
+<a href=#3213 id=3213 data-nosnippet>3213</a>                    <span class="bool-val">true </span>=&gt; <span class="prelude-val">None</span>,
+<a href=#3214 id=3214 data-nosnippet>3214</a>                    <span class="bool-val">false </span>=&gt; <span class="prelude-val">Some</span>(bounds),
+<a href=#3215 id=3215 data-nosnippet>3215</a>                }
+<a href=#3216 id=3216 data-nosnippet>3216</a>            }
+<a href=#3217 id=3217 data-nosnippet>3217</a>        };
+<a href=#3218 id=3218 data-nosnippet>3218</a>        <span class="kw">if </span>bounds == <span class="self">self</span>.imp().sim_wall_bounds.get() {
+<a href=#3219 id=3219 data-nosnippet>3219</a>            <span class="kw">return</span>;
+<a href=#3220 id=3220 data-nosnippet>3220</a>        }
+<a href=#3221 id=3221 data-nosnippet>3221</a>        <span class="kw">for </span>body_id <span class="kw">in </span><span class="self">self</span>.imp().sim_walls.borrow_mut().drain(..) {
+<a href=#3222 id=3222 data-nosnippet>3222</a>            sim.remove(body_id);
+<a href=#3223 id=3223 data-nosnippet>3223</a>        }
+<a href=#3224 id=3224 data-nosnippet>3224</a>        <span class="self">self</span>.imp().sim_wall_bounds.set(bounds);
+<a href=#3225 id=3225 data-nosnippet>3225</a>        <span class="kw">let </span><span class="prelude-val">Some</span>(bounds) = bounds <span class="kw">else </span>{
+<a href=#3226 id=3226 data-nosnippet>3226</a>            <span class="kw">return</span>;
+<a href=#3227 id=3227 data-nosnippet>3227</a>        };
+<a href=#3228 id=3228 data-nosnippet>3228</a>        <span class="kw">let </span>thickness = config.wall_thickness.as_f64();
+<a href=#3229 id=3229 data-nosnippet>3229</a>        <span class="kw">let </span>center = bounds.center();
+<a href=#3230 id=3230 data-nosnippet>3230</a>        <span class="kw">let </span>horizontal = Vec2::new(bounds.width() / <span class="number">2.0 </span>+ thickness, thickness / <span class="number">2.0</span>);
+<a href=#3231 id=3231 data-nosnippet>3231</a>        <span class="kw">let </span>vertical = Vec2::new(thickness / <span class="number">2.0</span>, bounds.height() / <span class="number">2.0 </span>+ thickness);
+<a href=#3232 id=3232 data-nosnippet>3232</a>        <span class="kw">let </span>material = config.wall_material;
+<a href=#3233 id=3233 data-nosnippet>3233</a>        <span class="kw">for </span>(wall_center, half) <span class="kw">in </span>[
+<a href=#3234 id=3234 data-nosnippet>3234</a>            (Vec2::new(center.x, bounds.min.y - thickness / <span class="number">2.0</span>), horizontal),
+<a href=#3235 id=3235 data-nosnippet>3235</a>            (Vec2::new(center.x, bounds.min.y + bounds.height() + thickness / <span class="number">2.0</span>), horizontal),
+<a href=#3236 id=3236 data-nosnippet>3236</a>            (Vec2::new(bounds.min.x - thickness / <span class="number">2.0</span>, center.y), vertical),
+<a href=#3237 id=3237 data-nosnippet>3237</a>            (Vec2::new(bounds.min.x + bounds.width() + thickness / <span class="number">2.0</span>, center.y), vertical),
+<a href=#3238 id=3238 data-nosnippet>3238</a>        ] {
+<a href=#3239 id=3239 data-nosnippet>3239</a>            <span class="kw">let </span><span class="prelude-val">Ok</span>(obb) = Obb::new(half) <span class="kw">else </span>{
+<a href=#3240 id=3240 data-nosnippet>3240</a>                <span class="kw">continue</span>;
+<a href=#3241 id=3241 data-nosnippet>3241</a>            };
+<a href=#3242 id=3242 data-nosnippet>3242</a>            <span class="kw">let </span><span class="kw-2">mut </span>wall = Body::static_body(Collider::Obb(obb), material);
+<a href=#3243 id=3243 data-nosnippet>3243</a>            wall.position = wall_center;
+<a href=#3244 id=3244 data-nosnippet>3244</a>            <span class="self">self</span>.imp().sim_walls.borrow_mut().push(sim.insert(wall));
+<a href=#3245 id=3245 data-nosnippet>3245</a>        }
+<a href=#3246 id=3246 data-nosnippet>3246</a>    }
+<a href=#3247 id=3247 data-nosnippet>3247</a>
+<a href=#3248 id=3248 data-nosnippet>3248</a>    <span class="doccomment">/// Whether an external owner drives the card's pose right now - a
+<a href=#3249 id=3249 data-nosnippet>3249</a>    /// drag/resize/rotate owner counter, an active quad transform or
+<a href=#3250 id=3250 data-nosnippet>3250</a>    /// an in-flight glide. Owned cards run `Kinematic`.
+<a href=#3251 id=3251 data-nosnippet>3251</a>    </span><span class="kw">fn </span>sim_owned(<span class="kw-2">&amp;</span><span class="self">self</span>, entry: <span class="kw-2">&amp;</span>CardEntry) -&gt; bool {
+<a href=#3252 id=3252 data-nosnippet>3252</a>        entry.pose_owners.get() &gt; <span class="number">0 </span>|| entry.quad_baseline.borrow().is_some() || entry.glide_target.get().is_some()
+<a href=#3253 id=3253 data-nosnippet>3253</a>    }
+<a href=#3254 id=3254 data-nosnippet>3254</a>
+<a href=#3255 id=3255 data-nosnippet>3255</a>    <span class="doccomment">/// The body pose matching the card: workspace position and
+<a href=#3256 id=3256 data-nosnippet>3256</a>    /// rotation for regular cards. Sticky cards live in widget
+<a href=#3257 id=3257 data-nosnippet>3257</a>    /// coordinates, so their pose maps back through the board's view
+<a href=#3258 id=3258 data-nosnippet>3258</a>    /// (identity under the default covering view).
+<a href=#3259 id=3259 data-nosnippet>3259</a>    </span><span class="kw">fn </span>sim_body_pose(<span class="kw-2">&amp;</span><span class="self">self</span>, entry: <span class="kw-2">&amp;</span>CardEntry) -&gt; (Vec2&lt;Pixels&gt;, RotationRad) {
+<a href=#3260 id=3260 data-nosnippet>3260</a>        <span class="kw">let </span>position = Vec2::&lt;Pixels&gt;::from(entry.position.get());
+<a href=#3261 id=3261 data-nosnippet>3261</a>        <span class="kw">match </span>entry.sticky.get() {
+<a href=#3262 id=3262 data-nosnippet>3262</a>            <span class="bool-val">true </span>=&gt; (<span class="self">self</span>.view().to_workspace(position, <span class="self">self</span>.widget_bounds()), entry.rotation.get() + <span class="self">self</span>.view().rotation),
+<a href=#3263 id=3263 data-nosnippet>3263</a>            <span class="bool-val">false </span>=&gt; (position, entry.rotation.get()),
+<a href=#3264 id=3264 data-nosnippet>3264</a>        }
+<a href=#3265 id=3265 data-nosnippet>3265</a>    }
+<a href=#3266 id=3266 data-nosnippet>3266</a>
+<a href=#3267 id=3267 data-nosnippet>3267</a>    <span class="doccomment">/// The card's natural footprint in its *settled* folded or
+<a href=#3268 id=3268 data-nosnippet>3268</a>    /// unfolded presentation. `Widget::measure` answers the pinned
+<a href=#3269 id=3269 data-nosnippet>3269</a>    /// `size_request` / a stale value while a fold morph runs - a
+<a href=#3270 id=3270 data-nosnippet>3270</a>    /// collider built from it stays pinned to the pre-transition
+<a href=#3271 id=3271 data-nosnippet>3271</a>    /// shape one state behind, because `sim_synced_folded` already
+<a href=#3272 id=3272 data-nosnippet>3272</a>    /// advanced. The helpers measure through the card's layout
+<a href=#3273 id=3273 data-nosnippet>3273</a>    /// manager, which always re-runs the shape measure vfunc.
+<a href=#3274 id=3274 data-nosnippet>3274</a>    </span><span class="kw">fn </span>sim_settled_size(<span class="kw-2">&amp;</span><span class="self">self</span>, entry: <span class="kw-2">&amp;</span>CardEntry) -&gt; Vec2&lt;Pixels&gt; {
+<a href=#3275 id=3275 data-nosnippet>3275</a>        <span class="kw">match </span>entry.card.folded() {
+<a href=#3276 id=3276 data-nosnippet>3276</a>            <span class="bool-val">true </span>=&gt; entry.card.folded_natural_size(),
+<a href=#3277 id=3277 data-nosnippet>3277</a>            <span class="bool-val">false </span>=&gt; entry.card.unfolded_natural_size(),
+<a href=#3278 id=3278 data-nosnippet>3278</a>        }
+<a href=#3279 id=3279 data-nosnippet>3279</a>    }
+<a href=#3280 id=3280 data-nosnippet>3280</a>
+<a href=#3281 id=3281 data-nosnippet>3281</a>    <span class="doccomment">/// The collider matching the card's shape and live scale:
+<a href=#3282 id=3282 data-nosnippet>3282</a>    /// `Rectangle` -&gt; `Obb`, `Circle` -&gt; `Circle`, the flat-top
+<a href=#3283 id=3283 data-nosnippet>3283</a>    /// polygons -&gt; `Convex` of their inscribed vertices, `Semicircle`
+<a href=#3284 id=3284 data-nosnippet>3284</a>    /// -&gt; `Convex` sampling the dome's arc, `Annulus` -&gt; `Convex`
+<a href=#3285 id=3285 data-nosnippet>3285</a>    /// approximating the outer ring (the hole is not modeled). The
+<a href=#3286 id=3286 data-nosnippet>3286</a>    /// verts are local space centered on the card - matching how the
+<a href=#3287 id=3287 data-nosnippet>3287</a>    /// body pose anchors the collider.
+<a href=#3288 id=3288 data-nosnippet>3288</a>    /// `None` while the card measures degenerate (not yet realized).
+<a href=#3289 id=3289 data-nosnippet>3289</a>    </span><span class="kw">fn </span>card_collider(<span class="kw-2">&amp;</span><span class="self">self</span>, entry: <span class="kw-2">&amp;</span>CardEntry) -&gt; <span class="prelude-ty">Option</span>&lt;Collider&lt;Pixels&gt;&gt; {
+<a href=#3290 id=3290 data-nosnippet>3290</a>        <span class="kw">let </span>size = <span class="self">self</span>.sim_settled_size(entry) * entry.scale.get().value();
+<a href=#3291 id=3291 data-nosnippet>3291</a>        <span class="kw">if </span>size.x &lt;= <span class="number">0.0 </span>|| size.y &lt;= <span class="number">0.0 </span>{
+<a href=#3292 id=3292 data-nosnippet>3292</a>            <span class="kw">return </span><span class="prelude-val">None</span>;
+<a href=#3293 id=3293 data-nosnippet>3293</a>        }
+<a href=#3294 id=3294 data-nosnippet>3294</a>        <span class="kw">let </span>bounds = Rect::centered(Vec2::ZERO, size);
+<a href=#3295 id=3295 data-nosnippet>3295</a>        <span class="kw">match </span>entry.config.shape {
+<a href=#3296 id=3296 data-nosnippet>3296</a>            CardShape::Rectangle =&gt; Obb::new(size / <span class="number">2.0</span>).map(Collider::Obb).ok(),
+<a href=#3297 id=3297 data-nosnippet>3297</a>            CardShape::Circle =&gt; Circle::new(size.x / <span class="number">2.0</span>).map(Collider::Circle).ok(),
+<a href=#3298 id=3298 data-nosnippet>3298</a>            CardShape::Hexagon =&gt; Convex::new(Hexagon::inscribed_in(<span class="kw-2">&amp;</span>bounds, PolygonOrientation::FlatTop).vertices().to_vec())
+<a href=#3299 id=3299 data-nosnippet>3299</a>                .map(Collider::Convex)
+<a href=#3300 id=3300 data-nosnippet>3300</a>                .ok(),
+<a href=#3301 id=3301 data-nosnippet>3301</a>            CardShape::Octagon =&gt; Convex::new(Octagon::inscribed_in(<span class="kw-2">&amp;</span>bounds, PolygonOrientation::FlatTop).vertices().to_vec())
+<a href=#3302 id=3302 data-nosnippet>3302</a>                .map(Collider::Convex)
+<a href=#3303 id=3303 data-nosnippet>3303</a>                .ok(),
+<a href=#3304 id=3304 data-nosnippet>3304</a>            CardShape::Semicircle =&gt; Convex::new(dome_vertices(<span class="kw-2">&amp;</span>bounds)).map(Collider::Convex).ok(),
+<a href=#3305 id=3305 data-nosnippet>3305</a>            CardShape::Annulus =&gt; Convex::new(ring_vertices(bounds.width() / <span class="number">2.0</span>)).map(Collider::Convex).ok(),
+<a href=#3306 id=3306 data-nosnippet>3306</a>        }
+<a href=#3307 id=3307 data-nosnippet>3307</a>    }
+<a href=#3308 id=3308 data-nosnippet>3308</a>
+<a href=#3309 id=3309 data-nosnippet>3309</a>    <span class="doccomment">/// Rebuilds the body collider when the card's folded state or
+<a href=#3310 id=3310 data-nosnippet>3310</a>    /// scale diverged from the synced markers.
+<a href=#3311 id=3311 data-nosnippet>3311</a>    </span><span class="kw">fn </span>sim_refresh_collider(<span class="kw-2">&amp;</span><span class="self">self</span>, body: <span class="kw-2">&amp;mut </span>Body&lt;Pixels&gt;, entry: <span class="kw-2">&amp;</span>CardEntry) {
+<a href=#3312 id=3312 data-nosnippet>3312</a>        <span class="kw">let </span>folded = entry.card.folded();
+<a href=#3313 id=3313 data-nosnippet>3313</a>        <span class="kw">if </span>entry.scale.get() == entry.sim_synced_scale.get() &amp;&amp; folded == entry.sim_synced_folded.get() {
+<a href=#3314 id=3314 data-nosnippet>3314</a>            <span class="kw">return</span>;
+<a href=#3315 id=3315 data-nosnippet>3315</a>        }
+<a href=#3316 id=3316 data-nosnippet>3316</a>        <span class="kw">if let </span><span class="prelude-val">Some</span>(collider) = <span class="self">self</span>.card_collider(entry) {
+<a href=#3317 id=3317 data-nosnippet>3317</a>            body.collider = collider;
+<a href=#3318 id=3318 data-nosnippet>3318</a>        }
+<a href=#3319 id=3319 data-nosnippet>3319</a>        <span class="kw">if let </span>Mobility::Dynamic { .. } = body.mobility {
+<a href=#3320 id=3320 data-nosnippet>3320</a>            <span class="kw">let </span>(mass, inertia) = <span class="self">self</span>.card_mass_inertia(entry);
+<a href=#3321 id=3321 data-nosnippet>3321</a>            body.mobility = Mobility::Dynamic { mass, inertia };
+<a href=#3322 id=3322 data-nosnippet>3322</a>        }
+<a href=#3323 id=3323 data-nosnippet>3323</a>        entry.sim_synced_scale.set(entry.scale.get());
+<a href=#3324 id=3324 data-nosnippet>3324</a>        entry.sim_synced_folded.set(folded);
+<a href=#3325 id=3325 data-nosnippet>3325</a>    }
+<a href=#3326 id=3326 data-nosnippet>3326</a>
+<a href=#3327 id=3327 data-nosnippet>3327</a>    <span class="doccomment">/// Mass and moment of inertia from the scaled footprint: mass
+<a href=#3328 id=3328 data-nosnippet>3328</a>    /// tracks footprint area so bigger cards feel heavier; inertia
+<a href=#3329 id=3329 data-nosnippet>3329</a>    /// uses the box or disk formula matching the collider family.
+<a href=#3330 id=3330 data-nosnippet>3330</a>    </span><span class="kw">fn </span>card_mass_inertia(<span class="kw-2">&amp;</span><span class="self">self</span>, entry: <span class="kw-2">&amp;</span>CardEntry) -&gt; (Mass, MomentOfInertia) {
+<a href=#3331 id=3331 data-nosnippet>3331</a>        <span class="kw">let </span>size = <span class="self">self</span>.sim_settled_size(entry) * entry.scale.get().value();
+<a href=#3332 id=3332 data-nosnippet>3332</a>        <span class="kw">let </span>mass = (size.x * size.y).max(<span class="number">1.0</span>);
+<a href=#3333 id=3333 data-nosnippet>3333</a>        <span class="kw">let </span>inertia = <span class="kw">match </span>entry.config.shape {
+<a href=#3334 id=3334 data-nosnippet>3334</a>            CardShape::Rectangle =&gt; mass * (size.x * size.x + size.y * size.y) / <span class="number">12.0</span>,
+<a href=#3335 id=3335 data-nosnippet>3335</a>            shape =&gt; <span class="number">0.5 </span>* mass * shape.bounding_radius(size).as_f64().powi(<span class="number">2</span>),
 <a href=#3336 id=3336 data-nosnippet>3336</a>        };
-<a href=#3337 id=3337 data-nosnippet>3337</a>        <span class="kw">let </span>instant = Instant::now();
-<a href=#3338 id=3338 data-nosnippet>3338</a>        <span class="kw">let </span><span class="prelude-val">Some</span>((previous_instant, previous_point)) = entry.sim_sample.replace(<span class="prelude-val">Some</span>((instant, now))) <span class="kw">else </span>{
-<a href=#3339 id=3339 data-nosnippet>3339</a>            <span class="kw">return</span>;
-<a href=#3340 id=3340 data-nosnippet>3340</a>        };
-<a href=#3341 id=3341 data-nosnippet>3341</a>        <span class="kw">let </span>dt = instant.duration_since(previous_instant).as_secs_f64();
-<a href=#3342 id=3342 data-nosnippet>3342</a>        <span class="kw">if </span>dt &lt;= <span class="number">0.0 </span>{
-<a href=#3343 id=3343 data-nosnippet>3343</a>            <span class="kw">return</span>;
-<a href=#3344 id=3344 data-nosnippet>3344</a>        }
-<a href=#3345 id=3345 data-nosnippet>3345</a>        <span class="kw">let </span>fresh = (now - previous_point) / dt;
-<a href=#3346 id=3346 data-nosnippet>3346</a>        <span class="kw">let </span>config = <span class="self">self</span>.sim_config();
-<a href=#3347 id=3347 data-nosnippet>3347</a>        <span class="kw">let </span>blended = entry.sim_velocity.get() * (<span class="number">1.0 </span>- config.pointer_smoothing.as_f64()) + fresh * config.pointer_smoothing.as_f64();
-<a href=#3348 id=3348 data-nosnippet>3348</a>        <span class="kw">let </span>magnitude = blended.magnitude_f64();
-<a href=#3349 id=3349 data-nosnippet>3349</a>        entry.sim_velocity.set(<span class="kw">match </span>magnitude &gt; config.max_pointer_velocity.as_f64() {
-<a href=#3350 id=3350 data-nosnippet>3350</a>            <span class="bool-val">true </span>=&gt; blended * (config.max_pointer_velocity.as_f64() / magnitude),
-<a href=#3351 id=3351 data-nosnippet>3351</a>            <span class="bool-val">false </span>=&gt; blended,
-<a href=#3352 id=3352 data-nosnippet>3352</a>        });
-<a href=#3353 id=3353 data-nosnippet>3353</a>    }
-<a href=#3354 id=3354 data-nosnippet>3354</a>
-<a href=#3355 id=3355 data-nosnippet>3355</a>    <span class="doccomment">/// `Contained` clamp footprint: the union of the card's workspace
-<a href=#3356 id=3356 data-nosnippet>3356</a>    /// footprint and every *visible* satellite's resolved bounds
-<a href=#3357 id=3357 data-nosnippet>3357</a>    /// (P2.4) - a dragged card pulls its satellites back inside the
-<a href=#3358 id=3358 data-nosnippet>3358</a>    /// board with it. Satellites without a placement (hidden, or not
-<a href=#3359 id=3359 data-nosnippet>3359</a>    /// yet synced) contribute nothing.
-<a href=#3360 id=3360 data-nosnippet>3360</a>    </span><span class="kw">fn </span>footprint_with_satellites(<span class="kw-2">&amp;</span><span class="self">self</span>, entry: <span class="kw-2">&amp;</span>CardEntry, card_footprint: Rect&lt;Pixels&gt;) -&gt; Rect&lt;Pixels&gt; {
-<a href=#3361 id=3361 data-nosnippet>3361</a>        <span class="kw">let </span><span class="kw-2">mut </span>points = <span class="macro">vec!</span>[card_footprint.min, card_footprint.max()];
-<a href=#3362 id=3362 data-nosnippet>3362</a>        <span class="kw">for </span>satellite <span class="kw">in </span>entry.satellites.borrow().iter() {
-<a href=#3363 id=3363 data-nosnippet>3363</a>            <span class="kw">if </span>!satellite.scaling.is_visible() {
-<a href=#3364 id=3364 data-nosnippet>3364</a>                <span class="kw">continue</span>;
-<a href=#3365 id=3365 data-nosnippet>3365</a>            }
-<a href=#3366 id=3366 data-nosnippet>3366</a>            <span class="kw">let </span><span class="prelude-val">Some</span>(geometry) = satellite.last_geometry.get() <span class="kw">else </span>{
-<a href=#3367 id=3367 data-nosnippet>3367</a>                <span class="kw">continue</span>;
-<a href=#3368 id=3368 data-nosnippet>3368</a>            };
-<a href=#3369 id=3369 data-nosnippet>3369</a>            <span class="kw">let </span>(<span class="kw">_</span>, natural) = satellite.widget.measure_size();
-<a href=#3370 id=3370 data-nosnippet>3370</a>            <span class="kw">let </span>size = (natural.to_f64().with_unit::&lt;Pixels&gt;() * geometry.scale.value()).rotated_bounds(geometry.rotation.to_rotation_rad());
-<a href=#3371 id=3371 data-nosnippet>3371</a>            <span class="kw">let </span>rect = Rect::centered(geometry.position.into(), size);
-<a href=#3372 id=3372 data-nosnippet>3372</a>            points.push(rect.min);
-<a href=#3373 id=3373 data-nosnippet>3373</a>            points.push(rect.max());
-<a href=#3374 id=3374 data-nosnippet>3374</a>        }
-<a href=#3375 id=3375 data-nosnippet>3375</a>        Rect::from_points(points).unwrap_or(card_footprint)
-<a href=#3376 id=3376 data-nosnippet>3376</a>    }
-<a href=#3377 id=3377 data-nosnippet>3377</a>
-<a href=#3378 id=3378 data-nosnippet>3378</a>    <span class="doccomment">/// The card's extent in workspace units: the natural size at the
-<a href=#3379 id=3379 data-nosnippet>3379</a>    /// card's own scale, rotated by the card rotation - the footprint
-<a href=#3380 id=3380 data-nosnippet>3380</a>    /// layout, clamping and anchors see (view-independent). Falls back
-<a href=#3381 id=3381 data-nosnippet>3381</a>    /// to the rendered size divided by the view zoom before measuring
-<a href=#3382 id=3382 data-nosnippet>3382</a>    /// is possible.
-<a href=#3383 id=3383 data-nosnippet>3383</a>    </span><span class="kw">fn </span>workspace_card_size(<span class="kw-2">&amp;</span><span class="self">self</span>, entry: <span class="kw-2">&amp;</span>CardEntry) -&gt; Vec2&lt;Pixels&gt; {
-<a href=#3384 id=3384 data-nosnippet>3384</a>        <span class="kw">let </span>size = <span class="self">self</span>.predicted_workspace_size(entry);
-<a href=#3385 id=3385 data-nosnippet>3385</a>        <span class="kw">if </span>size.x &gt; <span class="number">0.0 </span>&amp;&amp; size.y &gt; <span class="number">0.0 </span>{
-<a href=#3386 id=3386 data-nosnippet>3386</a>            size
-<a href=#3387 id=3387 data-nosnippet>3387</a>        } <span class="kw">else </span>{
-<a href=#3388 id=3388 data-nosnippet>3388</a>            <span class="self">self</span>.rendered_size(entry) / <span class="self">self</span>.card_view_zoom(entry)
-<a href=#3389 id=3389 data-nosnippet>3389</a>        }
-<a href=#3390 id=3390 data-nosnippet>3390</a>    }
-<a href=#3391 id=3391 data-nosnippet>3391</a>
-<a href=#3392 id=3392 data-nosnippet>3392</a>    <span class="doccomment">/// The size the transform stack occupies on the layer in widget
-<a href=#3393 id=3393 data-nosnippet>3393</a>    /// pixels: the predicted rendered size (natural size at card scale
-<a href=#3394 id=3394 data-nosnippet>3394</a>    /// x view zoom, rotated by card + view rotation), falling back to
-<a href=#3395 id=3395 data-nosnippet>3395</a>    /// the allocated size before measuring is possible.
-<a href=#3396 id=3396 data-nosnippet>3396</a>    </span><span class="kw">fn </span>rendered_size(<span class="kw-2">&amp;</span><span class="self">self</span>, entry: <span class="kw-2">&amp;</span>CardEntry) -&gt; Vec2&lt;Pixels&gt; {
-<a href=#3397 id=3397 data-nosnippet>3397</a>        <span class="kw">let </span>size = <span class="self">self</span>.predicted_rendered_size(entry);
-<a href=#3398 id=3398 data-nosnippet>3398</a>        <span class="kw">if </span>size.x &gt; <span class="number">0.0 </span>&amp;&amp; size.y &gt; <span class="number">0.0 </span>{
-<a href=#3399 id=3399 data-nosnippet>3399</a>            size
-<a href=#3400 id=3400 data-nosnippet>3400</a>        } <span class="kw">else </span>{
-<a href=#3401 id=3401 data-nosnippet>3401</a>            entry.scaling.allocated_size().to_f64().with_unit::&lt;Pixels&gt;()
-<a href=#3402 id=3402 data-nosnippet>3402</a>        }
-<a href=#3403 id=3403 data-nosnippet>3403</a>    }
-<a href=#3404 id=3404 data-nosnippet>3404</a>
-<a href=#3405 id=3405 data-nosnippet>3405</a>    <span class="doccomment">/// Transient render transform while the fold morph runs: the
-<a href=#3406 id=3406 data-nosnippet>3406</a>    /// pose's rotation/zoom excursions the last tick applied. Every
-<a href=#3407 id=3407 data-nosnippet>3407</a>    /// footprint and allocation calculation composes them onto the
-<a href=#3408 id=3408 data-nosnippet>3408</a>    /// logical values so the spinning, zooming card gets its true
-<a href=#3409 id=3409 data-nosnippet>3409</a>    /// rendered bounds.
-<a href=#3410 id=3410 data-nosnippet>3410</a>    </span><span class="kw">fn </span>fold_render_transform(<span class="kw-2">&amp;</span><span class="self">self</span>, entry: <span class="kw-2">&amp;</span>CardEntry) -&gt; (RotationRad, f64) {
-<a href=#3411 id=3411 data-nosnippet>3411</a>        (RotationRad::from(entry.fold_render_rotation.get()), entry.fold_render_zoom.get().as_f64())
-<a href=#3412 id=3412 data-nosnippet>3412</a>    }
-<a href=#3413 id=3413 data-nosnippet>3413</a>
-<a href=#3414 id=3414 data-nosnippet>3414</a>    <span class="doccomment">/// Predicted workspace extent: rotated bounding box of the card's
-<a href=#3415 id=3415 data-nosnippet>3415</a>    /// natural size times the card scale. Workspace semantics see the
-<a href=#3416 id=3416 data-nosnippet>3416</a>    /// logical geometry - the fold morph's transient excursions only
-<a href=#3417 id=3417 data-nosnippet>3417</a>    /// matter on the rendered side.
-<a href=#3418 id=3418 data-nosnippet>3418</a>    </span><span class="kw">fn </span>predicted_workspace_size(<span class="kw-2">&amp;</span><span class="self">self</span>, entry: <span class="kw-2">&amp;</span>CardEntry) -&gt; Vec2&lt;Pixels&gt; {
-<a href=#3419 id=3419 data-nosnippet>3419</a>        <span class="kw">let </span>(<span class="kw">_</span>, natural) = entry.card.measure_size();
-<a href=#3420 id=3420 data-nosnippet>3420</a>        (natural.to_f64().with_unit::&lt;Pixels&gt;() * entry.scale.get().value()).rotated_bounds(entry.rotation.get())
-<a href=#3421 id=3421 data-nosnippet>3421</a>    }
-<a href=#3422 id=3422 data-nosnippet>3422</a>
-<a href=#3423 id=3423 data-nosnippet>3423</a>    <span class="doccomment">/// Predicted rendered extent: rotated bounding box of the card's
-<a href=#3424 id=3424 data-nosnippet>3424</a>    /// natural size times the rendered scale (card scale x view zoom).
-<a href=#3425 id=3425 data-nosnippet>3425</a>    </span><span class="kw">fn </span>predicted_rendered_size(<span class="kw-2">&amp;</span><span class="self">self</span>, entry: <span class="kw-2">&amp;</span>CardEntry) -&gt; Vec2&lt;Pixels&gt; {
-<a href=#3426 id=3426 data-nosnippet>3426</a>        <span class="kw">let </span>(<span class="kw">_</span>, natural) = entry.card.measure_size();
-<a href=#3427 id=3427 data-nosnippet>3427</a>        <span class="kw">let </span>(excursion, zoom) = <span class="self">self</span>.fold_render_transform(entry);
-<a href=#3428 id=3428 data-nosnippet>3428</a>        <span class="kw">let </span>scale = entry.scale.get().value() * zoom * <span class="self">self</span>.card_view_zoom(entry);
-<a href=#3429 id=3429 data-nosnippet>3429</a>        (natural.to_f64().with_unit::&lt;Pixels&gt;() * scale).rotated_bounds(entry.rotation.get() + excursion + <span class="self">self</span>.card_view(entry).rotation)
-<a href=#3430 id=3430 data-nosnippet>3430</a>    }
-<a href=#3431 id=3431 data-nosnippet>3431</a>
-<a href=#3432 id=3432 data-nosnippet>3432</a>    <span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">fn </span>entry_geometry(<span class="kw-2">&amp;</span><span class="self">self</span>, entry: <span class="kw-2">&amp;</span>CardEntry) -&gt; CardGeometry {
-<a href=#3433 id=3433 data-nosnippet>3433</a>        CardGeometry {
-<a href=#3434 id=3434 data-nosnippet>3434</a>            position: entry.position.get(),
-<a href=#3435 id=3435 data-nosnippet>3435</a>            rotation: Rotation::quantized(entry.rotation.get()),
-<a href=#3436 id=3436 data-nosnippet>3436</a>            scale: entry.scale.get(),
-<a href=#3437 id=3437 data-nosnippet>3437</a>        }
-<a href=#3438 id=3438 data-nosnippet>3438</a>    }
-<a href=#3439 id=3439 data-nosnippet>3439</a>
-<a href=#3440 id=3440 data-nosnippet>3440</a>    <span class="doccomment">/// Technical layout input for a card: displayed footprint, live
-<a href=#3441 id=3441 data-nosnippet>3441</a>    /// rotation and explicit seat assignment.
-<a href=#3442 id=3442 data-nosnippet>3442</a>    </span><span class="kw">fn </span>layout_item(<span class="kw-2">&amp;</span><span class="self">self</span>, entry: <span class="kw-2">&amp;</span>CardEntry) -&gt; LayoutItem&lt;Pixels&gt; {
-<a href=#3443 id=3443 data-nosnippet>3443</a>        LayoutItem {
-<a href=#3444 id=3444 data-nosnippet>3444</a>            size: <span class="self">self</span>.workspace_card_size(entry),
-<a href=#3445 id=3445 data-nosnippet>3445</a>            rotation: Rotation::quantized(entry.rotation.get()),
-<a href=#3446 id=3446 data-nosnippet>3446</a>            seat: entry.seat.get(),
-<a href=#3447 id=3447 data-nosnippet>3447</a>        }
-<a href=#3448 id=3448 data-nosnippet>3448</a>    }
-<a href=#3449 id=3449 data-nosnippet>3449</a>
-<a href=#3450 id=3450 data-nosnippet>3450</a>    <span class="doccomment">/// The card's effective seat for passing operations: its explicit
-<a href=#3451 id=3451 data-nosnippet>3451</a>    /// assignment or the seat nearest its live rotation.
-<a href=#3452 id=3452 data-nosnippet>3452</a>    </span><span class="kw">fn </span>card_seat_or_nearest(<span class="kw-2">&amp;</span><span class="self">self</span>, id: <span class="kw-2">&amp;</span>CardId) -&gt; <span class="prelude-ty">Result</span>&lt;Seat, BoardError&gt; {
-<a href=#3453 id=3453 data-nosnippet>3453</a>        <span class="kw">let </span>cards = <span class="self">self</span>.imp().cards.borrow();
-<a href=#3454 id=3454 data-nosnippet>3454</a>        <span class="kw">let </span><span class="prelude-val">Some</span>(entry) = cards.get(id) <span class="kw">else </span>{
-<a href=#3455 id=3455 data-nosnippet>3455</a>            <span class="kw">return </span><span class="prelude-val">Err</span>(BoardError::UnknownCard(id.clone()));
-<a href=#3456 id=3456 data-nosnippet>3456</a>        };
-<a href=#3457 id=3457 data-nosnippet>3457</a>        <span class="prelude-val">Ok</span>(entry.seat.get().unwrap_or_else(|| {
-<a href=#3458 id=3458 data-nosnippet>3458</a>            <span class="comment">// `View` derives the facing side from the rendered
-<a href=#3459 id=3459 data-nosnippet>3459</a>            // rotation (what users see on screen); `Workspace` uses
-<a href=#3460 id=3460 data-nosnippet>3460</a>            // the card's table-space rotation.
-<a href=#3461 id=3461 data-nosnippet>3461</a>            </span><span class="kw">match </span><span class="self">self</span>.imp().seat_anchor.get() {
-<a href=#3462 id=3462 data-nosnippet>3462</a>                SeatAnchor::View =&gt; Seat::nearest(entry.rotation.get() + <span class="self">self</span>.card_view(entry).rotation),
-<a href=#3463 id=3463 data-nosnippet>3463</a>                SeatAnchor::Workspace =&gt; Seat::nearest(<span class="self">self</span>.entry_geometry(entry).rotation.to_rotation_rad()),
-<a href=#3464 id=3464 data-nosnippet>3464</a>            }
-<a href=#3465 id=3465 data-nosnippet>3465</a>        }))
-<a href=#3466 id=3466 data-nosnippet>3466</a>    }
-<a href=#3467 id=3467 data-nosnippet>3467</a>
-<a href=#3468 id=3468 data-nosnippet>3468</a>    <span class="doccomment">/// Shared tail of the pass-to-seat operations: computes the target
-<a href=#3469 id=3469 data-nosnippet>3469</a>    /// placement for `target_seat`, persists the seat
-<a href=#3470 id=3470 data-nosnippet>3470</a>    /// (`card-seat-changed`) when the card already had an explicit
-<a href=#3471 id=3471 data-nosnippet>3471</a>    /// assignment or `assign_seat` asks for it, and glides the card
-<a href=#3472 id=3472 data-nosnippet>3472</a>    /// there.
-<a href=#3473 id=3473 data-nosnippet>3473</a>    </span><span class="kw">fn </span>glide_card_to_seat(<span class="kw-2">&amp;</span><span class="self">self</span>, id: <span class="kw-2">&amp;</span>CardId, target_seat: Seat, move_to_edge: bool, assign_seat: bool) -&gt; <span class="prelude-ty">Result</span>&lt;(), BoardError&gt; {
-<a href=#3474 id=3474 data-nosnippet>3474</a>        <span class="comment">// Passing a pinned card sends it onto the table: release the
-<a href=#3475 id=3475 data-nosnippet>3475</a>        // screen pin first so the seat target lands in workspace
-<a href=#3476 id=3476 data-nosnippet>3476</a>        // coordinates (the conversion keeps it visually in place).
-<a href=#3477 id=3477 data-nosnippet>3477</a>        </span><span class="self">self</span>.set_card_sticky(id, <span class="bool-val">false</span>)<span class="question-mark">?</span>;
-<a href=#3478 id=3478 data-nosnippet>3478</a>        <span class="kw">let </span>anchor = <span class="self">self</span>.imp().seat_anchor.get();
-<a href=#3479 id=3479 data-nosnippet>3479</a>        <span class="kw">let </span>view = <span class="self">self</span>.view();
-<a href=#3480 id=3480 data-nosnippet>3480</a>        <span class="kw">let </span>widget = <span class="self">self</span>.widget_bounds();
-<a href=#3481 id=3481 data-nosnippet>3481</a>        <span class="kw">let </span>zoom = <span class="self">self</span>.view_zoom();
-<a href=#3482 id=3482 data-nosnippet>3482</a>        <span class="kw">let </span>(geometry, footprint, had_seat, margin) = {
-<a href=#3483 id=3483 data-nosnippet>3483</a>            <span class="kw">let </span>cards = <span class="self">self</span>.imp().cards.borrow();
-<a href=#3484 id=3484 data-nosnippet>3484</a>            <span class="kw">let </span><span class="prelude-val">Some</span>(entry) = cards.get(id) <span class="kw">else </span>{
-<a href=#3485 id=3485 data-nosnippet>3485</a>                <span class="kw">return </span><span class="prelude-val">Err</span>(BoardError::UnknownCard(id.clone()));
-<a href=#3486 id=3486 data-nosnippet>3486</a>            };
-<a href=#3487 id=3487 data-nosnippet>3487</a>            <span class="kw">let </span>geometry = <span class="self">self</span>.entry_geometry(entry);
-<a href=#3488 id=3488 data-nosnippet>3488</a>            <span class="comment">// The footprint is expressed at the target orientation, so
-<a href=#3489 id=3489 data-nosnippet>3489</a>            // the placement centers the *rotated* bounding box. `View`
-<a href=#3490 id=3490 data-nosnippet>3490</a>            // works in screen space: the rendered size at the rendered
-<a href=#3491 id=3491 data-nosnippet>3491</a>            // current rotation, the screen-pixel margin. `footprint_for`
-<a href=#3492 id=3492 data-nosnippet>3492</a>            // covers quarter turns only - the canonical extent
-<a href=#3493 id=3493 data-nosnippet>3493</a>            // re-rotated to the target covers corner diagonals too.
-<a href=#3494 id=3494 data-nosnippet>3494</a>            </span><span class="kw">let </span>target_rad = target_seat.anchor.rotation().to_rotation_rad();
-<a href=#3495 id=3495 data-nosnippet>3495</a>            <span class="kw">let </span>canonical = |size: Vec2&lt;Pixels&gt;, rotation: Rotation| <span class="kw">match </span>rotation {
-<a href=#3496 id=3496 data-nosnippet>3496</a>                Rotation::QuarterTurn(turn) <span class="kw">if </span>turn.swaps_axes() =&gt; Vec2::new(size.y, size.x),
-<a href=#3497 id=3497 data-nosnippet>3497</a>                <span class="kw">_ </span>=&gt; size,
-<a href=#3498 id=3498 data-nosnippet>3498</a>            };
-<a href=#3499 id=3499 data-nosnippet>3499</a>            <span class="kw">let </span>footprint = <span class="kw">match </span>anchor {
-<a href=#3500 id=3500 data-nosnippet>3500</a>                SeatAnchor::View =&gt; canonical(<span class="self">self</span>.rendered_size(entry), Rotation::quantized(entry.rotation.get() + view.rotation)).rotated_bounds(target_rad),
-<a href=#3501 id=3501 data-nosnippet>3501</a>                SeatAnchor::Workspace =&gt; canonical(<span class="self">self</span>.workspace_card_size(entry), geometry.rotation).rotated_bounds(target_rad),
-<a href=#3502 id=3502 data-nosnippet>3502</a>            };
-<a href=#3503 id=3503 data-nosnippet>3503</a>            (
-<a href=#3504 id=3504 data-nosnippet>3504</a>                geometry,
-<a href=#3505 id=3505 data-nosnippet>3505</a>                footprint,
-<a href=#3506 id=3506 data-nosnippet>3506</a>                entry.seat.get().is_some(),
-<a href=#3507 id=3507 data-nosnippet>3507</a>                <span class="kw">match </span>anchor {
-<a href=#3508 id=3508 data-nosnippet>3508</a>                    SeatAnchor::View =&gt; entry.config.anchor_margin.as_f64() * zoom,
-<a href=#3509 id=3509 data-nosnippet>3509</a>                    SeatAnchor::Workspace =&gt; entry.config.anchor_margin.as_f64(),
-<a href=#3510 id=3510 data-nosnippet>3510</a>                },
-<a href=#3511 id=3511 data-nosnippet>3511</a>            )
-<a href=#3512 id=3512 data-nosnippet>3512</a>        };
-<a href=#3513 id=3513 data-nosnippet>3513</a>
-<a href=#3514 id=3514 data-nosnippet>3514</a>        <span class="kw">if </span>had_seat || assign_seat {
-<a href=#3515 id=3515 data-nosnippet>3515</a>            <span class="self">self</span>.set_card_seat(id, <span class="prelude-val">Some</span>(target_seat))<span class="question-mark">?</span>;
-<a href=#3516 id=3516 data-nosnippet>3516</a>        }
-<a href=#3517 id=3517 data-nosnippet>3517</a>
-<a href=#3518 id=3518 data-nosnippet>3518</a>        <span class="kw">let </span>bounds = <span class="self">self</span>.seat_bounds();
-<a href=#3519 id=3519 data-nosnippet>3519</a>        <span class="kw">let </span>placement = <span class="kw">if </span>move_to_edge &amp;&amp; !bounds.is_degenerate() {
-<a href=#3520 id=3520 data-nosnippet>3520</a>            <span class="comment">// Every other card physically occupies space near the seat:
-<a href=#3521 id=3521 data-nosnippet>3521</a>            // the fan-out solver slips the passed card into the nearest
-<a href=#3522 id=3522 data-nosnippet>3522</a>            // free lane slot beside them instead of stacking on top.
-<a href=#3523 id=3523 data-nosnippet>3523</a>            // `View` runs the whole lane in screen space.
-<a href=#3524 id=3524 data-nosnippet>3524</a>            </span><span class="kw">let </span>taken: Vec&lt;(Vec2&lt;Pixels&gt;, Vec2&lt;Pixels&gt;)&gt; = <span class="self">self
-<a href=#3525 id=3525 data-nosnippet>3525</a>                </span>.imp()
-<a href=#3526 id=3526 data-nosnippet>3526</a>                .cards
-<a href=#3527 id=3527 data-nosnippet>3527</a>                .borrow()
-<a href=#3528 id=3528 data-nosnippet>3528</a>                .iter()
-<a href=#3529 id=3529 data-nosnippet>3529</a>                .filter(|(other_id, entry)| <span class="kw-2">*</span>other_id != id &amp;&amp; (anchor == SeatAnchor::View || !entry.sticky.get()))
-<a href=#3530 id=3530 data-nosnippet>3530</a>                .map(|(<span class="kw">_</span>, entry)| {
-<a href=#3531 id=3531 data-nosnippet>3531</a>                    <span class="comment">// Cards gliding to a seat count at their
-<a href=#3532 id=3532 data-nosnippet>3532</a>                    // destination: a pass issued while a sibling is
-<a href=#3533 id=3533 data-nosnippet>3533</a>                    // still moving fans out around its landing spot
-<a href=#3534 id=3534 data-nosnippet>3534</a>                    // instead of stacking on it.
-<a href=#3535 id=3535 data-nosnippet>3535</a>                    </span><span class="kw">let </span>geometry = <span class="self">self</span>.effective_geometry(entry);
-<a href=#3536 id=3536 data-nosnippet>3536</a>                    <span class="kw">let </span>footprint = <span class="kw">match </span>anchor {
-<a href=#3537 id=3537 data-nosnippet>3537</a>                        SeatAnchor::View =&gt; <span class="self">self</span>.rendered_footprint_at(entry, <span class="kw-2">&amp;</span>geometry),
-<a href=#3538 id=3538 data-nosnippet>3538</a>                        SeatAnchor::Workspace =&gt; <span class="self">self</span>.workspace_footprint_at(entry, <span class="kw-2">&amp;</span>geometry),
-<a href=#3539 id=3539 data-nosnippet>3539</a>                    };
-<a href=#3540 id=3540 data-nosnippet>3540</a>                    (footprint.center(), footprint.size)
-<a href=#3541 id=3541 data-nosnippet>3541</a>                })
-<a href=#3542 id=3542 data-nosnippet>3542</a>                .collect();
-<a href=#3543 id=3543 data-nosnippet>3543</a>            target_seat.fanned_placement(bounds, footprint, margin, <span class="kw-2">&amp;</span>taken, margin)
-<a href=#3544 id=3544 data-nosnippet>3544</a>        } <span class="kw">else </span>{
-<a href=#3545 id=3545 data-nosnippet>3545</a>            target_seat.placement(bounds, footprint, margin)
-<a href=#3546 id=3546 data-nosnippet>3546</a>        };
-<a href=#3547 id=3547 data-nosnippet>3547</a>        <span class="kw">let </span>target = CardGeometry {
-<a href=#3548 id=3548 data-nosnippet>3548</a>            <span class="comment">// Degenerate bounds (unrealized board) fall back to
-<a href=#3549 id=3549 data-nosnippet>3549</a>            // rotation-in-place, like `clamp_entry` early-returns.
-<a href=#3550 id=3550 data-nosnippet>3550</a>            </span>position: <span class="kw">if </span>move_to_edge &amp;&amp; !bounds.is_degenerate() {
-<a href=#3551 id=3551 data-nosnippet>3551</a>                CardPosition::from(<span class="kw">match </span>anchor {
-<a href=#3552 id=3552 data-nosnippet>3552</a>                    SeatAnchor::View =&gt; view.to_workspace(placement.center, widget),
-<a href=#3553 id=3553 data-nosnippet>3553</a>                    SeatAnchor::Workspace =&gt; placement.center,
-<a href=#3554 id=3554 data-nosnippet>3554</a>                })
-<a href=#3555 id=3555 data-nosnippet>3555</a>            } <span class="kw">else </span>{
-<a href=#3556 id=3556 data-nosnippet>3556</a>                geometry.position
-<a href=#3557 id=3557 data-nosnippet>3557</a>            },
-<a href=#3558 id=3558 data-nosnippet>3558</a>            <span class="comment">// Under `View` the placement's quarter turn is a *screen*
-<a href=#3559 id=3559 data-nosnippet>3559</a>            // orientation: subtracting the camera rotation makes the
-<a href=#3560 id=3560 data-nosnippet>3560</a>            // rendered card land on it. Under `Workspace` it is the
-<a href=#3561 id=3561 data-nosnippet>3561</a>            // table-space rotation already.
-<a href=#3562 id=3562 data-nosnippet>3562</a>            </span>rotation: <span class="kw">match </span>anchor {
-<a href=#3563 id=3563 data-nosnippet>3563</a>                SeatAnchor::View =&gt; Rotation::quantized(placement.rotation.to_rotation_rad() - view.rotation),
-<a href=#3564 id=3564 data-nosnippet>3564</a>                SeatAnchor::Workspace =&gt; placement.rotation,
-<a href=#3565 id=3565 data-nosnippet>3565</a>            },
-<a href=#3566 id=3566 data-nosnippet>3566</a>            scale: geometry.scale,
-<a href=#3567 id=3567 data-nosnippet>3567</a>        };
-<a href=#3568 id=3568 data-nosnippet>3568</a>
-<a href=#3569 id=3569 data-nosnippet>3569</a>        <span class="self">self</span>.glide_card_geometry(id, target)
-<a href=#3570 id=3570 data-nosnippet>3570</a>    }
-<a href=#3571 id=3571 data-nosnippet>3571</a>
-<a href=#3572 id=3572 data-nosnippet>3572</a>    <span class="doccomment">/// Glides a card towards `target` on the frame clock. Each tick
-<a href=#3573 id=3573 data-nosnippet>3573</a>    /// applies the eased `CardGeometry` through the regular
-<a href=#3574 id=3574 data-nosnippet>3574</a>    /// `set_card_geometry` path, so re-centering, clamping and signal
-<a href=#3575 id=3575 data-nosnippet>3575</a>    /// emission stay identical to an instant update.
-<a href=#3576 id=3576 data-nosnippet>3576</a>    ///
-<a href=#3577 id=3577 data-nosnippet>3577</a>    /// Starting a new glide bumps the card's `layout_generation`;
-<a href=#3578 id=3578 data-nosnippet>3578</a>    /// ticks of a superseded animation notice the stale generation and
-<a href=#3579 id=3579 data-nosnippet>3579</a>    /// stop themselves.
-<a href=#3580 id=3580 data-nosnippet>3580</a>    ///
-<a href=#3581 id=3581 data-nosnippet>3581</a>    /// Returns [`BoardError::UnknownCard`] for an id not on the board.
-<a href=#3582 id=3582 data-nosnippet>3582</a>    </span><span class="kw">pub fn </span>glide_card_geometry(<span class="kw-2">&amp;</span><span class="self">self</span>, id: <span class="kw-2">&amp;</span>CardId, target: CardGeometry) -&gt; <span class="prelude-ty">Result</span>&lt;(), BoardError&gt; {
-<a href=#3583 id=3583 data-nosnippet>3583</a>        <span class="kw">let </span>(scaling, from, duration, generation) = {
-<a href=#3584 id=3584 data-nosnippet>3584</a>            <span class="kw">let </span>cards = <span class="self">self</span>.imp().cards.borrow();
-<a href=#3585 id=3585 data-nosnippet>3585</a>            <span class="kw">let </span><span class="prelude-val">Some</span>(entry) = cards.get(id) <span class="kw">else </span>{
-<a href=#3586 id=3586 data-nosnippet>3586</a>                <span class="kw">return </span><span class="prelude-val">Err</span>(BoardError::UnknownCard(id.clone()));
-<a href=#3587 id=3587 data-nosnippet>3587</a>            };
-<a href=#3588 id=3588 data-nosnippet>3588</a>            <span class="kw">let </span>generation = entry.layout_generation.get().incremented();
-<a href=#3589 id=3589 data-nosnippet>3589</a>            entry.layout_generation.set(generation);
-<a href=#3590 id=3590 data-nosnippet>3590</a>            <span class="comment">// Seat fan-out reads the destination as the card's
-<a href=#3591 id=3591 data-nosnippet>3591</a>            // effective geometry, so passes during the glide fan out
-<a href=#3592 id=3592 data-nosnippet>3592</a>            // around the landing spot instead of the mid-flight one.
-<a href=#3593 id=3593 data-nosnippet>3593</a>            </span>entry.glide_target.set(<span class="prelude-val">Some</span>((generation, target)));
-<a href=#3594 id=3594 data-nosnippet>3594</a>            (
-<a href=#3595 id=3595 data-nosnippet>3595</a>                entry.scaling.clone(),
-<a href=#3596 id=3596 data-nosnippet>3596</a>                <span class="self">self</span>.entry_geometry(entry),
-<a href=#3597 id=3597 data-nosnippet>3597</a>                Duration::from_millis(entry.config.animation_speed_ms),
-<a href=#3598 id=3598 data-nosnippet>3598</a>                generation,
-<a href=#3599 id=3599 data-nosnippet>3599</a>            )
-<a href=#3600 id=3600 data-nosnippet>3600</a>        };
-<a href=#3601 id=3601 data-nosnippet>3601</a>        <span class="kw">let </span><span class="kw-2">mut </span>animation = TimedAnimation::new(Span::new(from, target), duration, EasingFunction::EaseInOut);
-<a href=#3602 id=3602 data-nosnippet>3602</a>        animation.start();
-<a href=#3603 id=3603 data-nosnippet>3603</a>        <span class="kw">let </span>board = <span class="self">self</span>.clone();
-<a href=#3604 id=3604 data-nosnippet>3604</a>        <span class="kw">let </span>id = id.clone();
-<a href=#3605 id=3605 data-nosnippet>3605</a>        scaling.add_tick_callback(<span class="kw">move </span>|<span class="kw">_</span>, _frame_clock| {
-<a href=#3606 id=3606 data-nosnippet>3606</a>            <span class="kw">let </span><span class="prelude-val">Some</span>(geometry) = animation.value() <span class="kw">else </span>{
-<a href=#3607 id=3607 data-nosnippet>3607</a>                <span class="kw">return </span>ControlFlow::Break;
-<a href=#3608 id=3608 data-nosnippet>3608</a>            };
-<a href=#3609 id=3609 data-nosnippet>3609</a>            {
-<a href=#3610 id=3610 data-nosnippet>3610</a>                <span class="kw">let </span>cards = board.imp().cards.borrow();
-<a href=#3611 id=3611 data-nosnippet>3611</a>                <span class="kw">match </span>cards.get(<span class="kw-2">&amp;</span>id) {
-<a href=#3612 id=3612 data-nosnippet>3612</a>                    <span class="prelude-val">Some</span>(entry) <span class="kw">if </span>entry.layout_generation.get() == generation =&gt; {}
-<a href=#3613 id=3613 data-nosnippet>3613</a>                    <span class="kw">_ </span>=&gt; <span class="kw">return </span>ControlFlow::Break,
-<a href=#3614 id=3614 data-nosnippet>3614</a>                }
-<a href=#3615 id=3615 data-nosnippet>3615</a>            }
-<a href=#3616 id=3616 data-nosnippet>3616</a>            board.set_card_geometry(<span class="kw-2">&amp;</span>id, <span class="kw-2">&amp;</span>geometry);
-<a href=#3617 id=3617 data-nosnippet>3617</a>            <span class="kw">if </span>animation.is_complete() {
-<a href=#3618 id=3618 data-nosnippet>3618</a>                <span class="kw">let </span>cards = board.imp().cards.borrow();
-<a href=#3619 id=3619 data-nosnippet>3619</a>                <span class="kw">if let </span><span class="prelude-val">Some</span>(entry) = cards.get(<span class="kw-2">&amp;</span>id) {
-<a href=#3620 id=3620 data-nosnippet>3620</a>                    entry.glide_target.take();
-<a href=#3621 id=3621 data-nosnippet>3621</a>                }
-<a href=#3622 id=3622 data-nosnippet>3622</a>                <span class="kw">return </span>ControlFlow::Break;
-<a href=#3623 id=3623 data-nosnippet>3623</a>            }
-<a href=#3624 id=3624 data-nosnippet>3624</a>            ControlFlow::Continue
-<a href=#3625 id=3625 data-nosnippet>3625</a>        });
-<a href=#3626 id=3626 data-nosnippet>3626</a>        <span class="prelude-val">Ok</span>(())
-<a href=#3627 id=3627 data-nosnippet>3627</a>    }
-<a href=#3628 id=3628 data-nosnippet>3628</a>}
+<a href=#3337 id=3337 data-nosnippet>3337</a>        (Mass::new(mass), MomentOfInertia::new(inertia.max(<span class="number">1.0</span>)))
+<a href=#3338 id=3338 data-nosnippet>3338</a>    }
+<a href=#3339 id=3339 data-nosnippet>3339</a>
+<a href=#3340 id=3340 data-nosnippet>3340</a>    <span class="doccomment">/// Inserts the card's body when it has none and is measurable.
+<a href=#3341 id=3341 data-nosnippet>3341</a>    /// `Body::dynamic` rejects degenerate masses - a card measured
+<a href=#3342 id=3342 data-nosnippet>3342</a>    /// before realization defers to the next reconcile. Sticky cards
+<a href=#3343 id=3343 data-nosnippet>3343</a>    /// enter as `Static` obstacles.
+<a href=#3344 id=3344 data-nosnippet>3344</a>    </span><span class="kw">fn </span>sim_ensure_body(<span class="kw-2">&amp;</span><span class="self">self</span>, sim: <span class="kw-2">&amp;mut </span>World&lt;Pixels&gt;, entry: <span class="kw-2">&amp;</span>CardEntry) -&gt; bool {
+<a href=#3345 id=3345 data-nosnippet>3345</a>        <span class="kw">if </span>entry.body_id.get().is_some() {
+<a href=#3346 id=3346 data-nosnippet>3346</a>            <span class="kw">return </span><span class="bool-val">true</span>;
+<a href=#3347 id=3347 data-nosnippet>3347</a>        }
+<a href=#3348 id=3348 data-nosnippet>3348</a>        <span class="kw">let </span><span class="prelude-val">Some</span>(collider) = <span class="self">self</span>.card_collider(entry) <span class="kw">else </span>{
+<a href=#3349 id=3349 data-nosnippet>3349</a>            <span class="kw">return </span><span class="bool-val">false</span>;
+<a href=#3350 id=3350 data-nosnippet>3350</a>        };
+<a href=#3351 id=3351 data-nosnippet>3351</a>        <span class="kw">let </span>material = <span class="self">self</span>.sim_config().card_material;
+<a href=#3352 id=3352 data-nosnippet>3352</a>        <span class="kw">let </span><span class="kw-2">mut </span>body = <span class="kw">if </span>entry.sticky.get() {
+<a href=#3353 id=3353 data-nosnippet>3353</a>            Body::static_body(collider, material)
+<a href=#3354 id=3354 data-nosnippet>3354</a>        } <span class="kw">else </span>{
+<a href=#3355 id=3355 data-nosnippet>3355</a>            <span class="kw">let </span>(mass, inertia) = <span class="self">self</span>.card_mass_inertia(entry);
+<a href=#3356 id=3356 data-nosnippet>3356</a>            <span class="kw">let </span><span class="prelude-val">Ok</span>(body) = Body::dynamic(mass, inertia, collider, material) <span class="kw">else </span>{
+<a href=#3357 id=3357 data-nosnippet>3357</a>                <span class="kw">return </span><span class="bool-val">false</span>;
+<a href=#3358 id=3358 data-nosnippet>3358</a>            };
+<a href=#3359 id=3359 data-nosnippet>3359</a>            body
+<a href=#3360 id=3360 data-nosnippet>3360</a>        };
+<a href=#3361 id=3361 data-nosnippet>3361</a>        <span class="kw">let </span>(position, angle) = <span class="self">self</span>.sim_body_pose(entry);
+<a href=#3362 id=3362 data-nosnippet>3362</a>        body.position = position;
+<a href=#3363 id=3363 data-nosnippet>3363</a>        body.angle = angle;
+<a href=#3364 id=3364 data-nosnippet>3364</a>        entry.body_id.set(<span class="prelude-val">Some</span>(sim.insert(body)));
+<a href=#3365 id=3365 data-nosnippet>3365</a>        entry.sim_synced_position.set(position);
+<a href=#3366 id=3366 data-nosnippet>3366</a>        entry.sim_synced_rotation.set(angle);
+<a href=#3367 id=3367 data-nosnippet>3367</a>        entry.sim_synced_scale.set(entry.scale.get());
+<a href=#3368 id=3368 data-nosnippet>3368</a>        <span class="bool-val">true
+<a href=#3369 id=3369 data-nosnippet>3369</a>    </span>}
+<a href=#3370 id=3370 data-nosnippet>3370</a>
+<a href=#3371 id=3371 data-nosnippet>3371</a>    <span class="doccomment">/// Feeds the pointer's workspace velocity into `sim_velocity`:
+<a href=#3372 id=3372 data-nosnippet>3372</a>    /// an exponentially smoothed `dp/dt` sample pair, capped at
+<a href=#3373 id=3373 data-nosnippet>3373</a>    /// `SIM_MAX_VELOCITY`. Read by the kinematic state while the drag
+<a href=#3374 id=3374 data-nosnippet>3374</a>    /// owns the card - the last sample survives `drag_end` and becomes
+<a href=#3375 id=3375 data-nosnippet>3375</a>    /// the throw.
+<a href=#3376 id=3376 data-nosnippet>3376</a>    </span><span class="kw">fn </span>track_sim_velocity(<span class="kw-2">&amp;</span><span class="self">self</span>, entry: <span class="kw-2">&amp;</span>CardEntry, gesture: <span class="kw-2">&amp;</span>GestureDrag) {
+<a href=#3377 id=3377 data-nosnippet>3377</a>        <span class="kw">let </span><span class="prelude-val">Some</span>(now) = <span class="self">self</span>.pointer_in_workspace(entry, gesture) <span class="kw">else </span>{
+<a href=#3378 id=3378 data-nosnippet>3378</a>            <span class="kw">return</span>;
+<a href=#3379 id=3379 data-nosnippet>3379</a>        };
+<a href=#3380 id=3380 data-nosnippet>3380</a>        <span class="kw">let </span>instant = Instant::now();
+<a href=#3381 id=3381 data-nosnippet>3381</a>        <span class="kw">let </span><span class="prelude-val">Some</span>((previous_instant, previous_point)) = entry.sim_sample.replace(<span class="prelude-val">Some</span>((instant, now))) <span class="kw">else </span>{
+<a href=#3382 id=3382 data-nosnippet>3382</a>            <span class="kw">return</span>;
+<a href=#3383 id=3383 data-nosnippet>3383</a>        };
+<a href=#3384 id=3384 data-nosnippet>3384</a>        <span class="kw">let </span>dt = instant.duration_since(previous_instant).as_secs_f64();
+<a href=#3385 id=3385 data-nosnippet>3385</a>        <span class="kw">if </span>dt &lt;= <span class="number">0.0 </span>{
+<a href=#3386 id=3386 data-nosnippet>3386</a>            <span class="kw">return</span>;
+<a href=#3387 id=3387 data-nosnippet>3387</a>        }
+<a href=#3388 id=3388 data-nosnippet>3388</a>        <span class="kw">let </span>fresh = (now - previous_point) / dt;
+<a href=#3389 id=3389 data-nosnippet>3389</a>        <span class="kw">let </span>config = <span class="self">self</span>.sim_config();
+<a href=#3390 id=3390 data-nosnippet>3390</a>        <span class="kw">let </span>blended = entry.sim_velocity.get() * (<span class="number">1.0 </span>- config.pointer_smoothing.as_f64()) + fresh * config.pointer_smoothing.as_f64();
+<a href=#3391 id=3391 data-nosnippet>3391</a>        <span class="kw">let </span>magnitude = blended.magnitude_f64();
+<a href=#3392 id=3392 data-nosnippet>3392</a>        entry.sim_velocity.set(<span class="kw">match </span>magnitude &gt; config.max_pointer_velocity.as_f64() {
+<a href=#3393 id=3393 data-nosnippet>3393</a>            <span class="bool-val">true </span>=&gt; blended * (config.max_pointer_velocity.as_f64() / magnitude),
+<a href=#3394 id=3394 data-nosnippet>3394</a>            <span class="bool-val">false </span>=&gt; blended,
+<a href=#3395 id=3395 data-nosnippet>3395</a>        });
+<a href=#3396 id=3396 data-nosnippet>3396</a>    }
+<a href=#3397 id=3397 data-nosnippet>3397</a>
+<a href=#3398 id=3398 data-nosnippet>3398</a>    <span class="doccomment">/// `Contained` clamp footprint: the union of the card's workspace
+<a href=#3399 id=3399 data-nosnippet>3399</a>    /// footprint and every *visible* satellite's resolved bounds
+<a href=#3400 id=3400 data-nosnippet>3400</a>    /// (P2.4) - a dragged card pulls its satellites back inside the
+<a href=#3401 id=3401 data-nosnippet>3401</a>    /// board with it. Satellites without a placement (hidden, or not
+<a href=#3402 id=3402 data-nosnippet>3402</a>    /// yet synced) contribute nothing.
+<a href=#3403 id=3403 data-nosnippet>3403</a>    </span><span class="kw">fn </span>footprint_with_satellites(<span class="kw-2">&amp;</span><span class="self">self</span>, entry: <span class="kw-2">&amp;</span>CardEntry, card_footprint: Rect&lt;Pixels&gt;) -&gt; Rect&lt;Pixels&gt; {
+<a href=#3404 id=3404 data-nosnippet>3404</a>        <span class="kw">let </span><span class="kw-2">mut </span>points = <span class="macro">vec!</span>[card_footprint.min, card_footprint.max()];
+<a href=#3405 id=3405 data-nosnippet>3405</a>        <span class="kw">for </span>satellite <span class="kw">in </span>entry.satellites.borrow().iter() {
+<a href=#3406 id=3406 data-nosnippet>3406</a>            <span class="kw">if </span>!satellite.scaling.is_visible() {
+<a href=#3407 id=3407 data-nosnippet>3407</a>                <span class="kw">continue</span>;
+<a href=#3408 id=3408 data-nosnippet>3408</a>            }
+<a href=#3409 id=3409 data-nosnippet>3409</a>            <span class="kw">let </span><span class="prelude-val">Some</span>(geometry) = satellite.last_geometry.get() <span class="kw">else </span>{
+<a href=#3410 id=3410 data-nosnippet>3410</a>                <span class="kw">continue</span>;
+<a href=#3411 id=3411 data-nosnippet>3411</a>            };
+<a href=#3412 id=3412 data-nosnippet>3412</a>            <span class="kw">let </span>(<span class="kw">_</span>, natural) = satellite.widget.measure_size();
+<a href=#3413 id=3413 data-nosnippet>3413</a>            <span class="kw">let </span>size = (natural.to_f64().with_unit::&lt;Pixels&gt;() * geometry.scale.value()).rotated_bounds(geometry.rotation.to_rotation_rad());
+<a href=#3414 id=3414 data-nosnippet>3414</a>            <span class="kw">let </span>rect = Rect::centered(geometry.position.into(), size);
+<a href=#3415 id=3415 data-nosnippet>3415</a>            points.push(rect.min);
+<a href=#3416 id=3416 data-nosnippet>3416</a>            points.push(rect.max());
+<a href=#3417 id=3417 data-nosnippet>3417</a>        }
+<a href=#3418 id=3418 data-nosnippet>3418</a>        Rect::from_points(points).unwrap_or(card_footprint)
+<a href=#3419 id=3419 data-nosnippet>3419</a>    }
+<a href=#3420 id=3420 data-nosnippet>3420</a>
+<a href=#3421 id=3421 data-nosnippet>3421</a>    <span class="doccomment">/// The card's extent in workspace units: the natural size at the
+<a href=#3422 id=3422 data-nosnippet>3422</a>    /// card's own scale, rotated by the card rotation - the footprint
+<a href=#3423 id=3423 data-nosnippet>3423</a>    /// layout, clamping and anchors see (view-independent). Falls back
+<a href=#3424 id=3424 data-nosnippet>3424</a>    /// to the rendered size divided by the view zoom before measuring
+<a href=#3425 id=3425 data-nosnippet>3425</a>    /// is possible.
+<a href=#3426 id=3426 data-nosnippet>3426</a>    </span><span class="kw">fn </span>workspace_card_size(<span class="kw-2">&amp;</span><span class="self">self</span>, entry: <span class="kw-2">&amp;</span>CardEntry) -&gt; Vec2&lt;Pixels&gt; {
+<a href=#3427 id=3427 data-nosnippet>3427</a>        <span class="kw">let </span>size = <span class="self">self</span>.predicted_workspace_size(entry);
+<a href=#3428 id=3428 data-nosnippet>3428</a>        <span class="kw">if </span>size.x &gt; <span class="number">0.0 </span>&amp;&amp; size.y &gt; <span class="number">0.0 </span>{
+<a href=#3429 id=3429 data-nosnippet>3429</a>            size
+<a href=#3430 id=3430 data-nosnippet>3430</a>        } <span class="kw">else </span>{
+<a href=#3431 id=3431 data-nosnippet>3431</a>            <span class="self">self</span>.rendered_size(entry) / <span class="self">self</span>.card_view_zoom(entry)
+<a href=#3432 id=3432 data-nosnippet>3432</a>        }
+<a href=#3433 id=3433 data-nosnippet>3433</a>    }
+<a href=#3434 id=3434 data-nosnippet>3434</a>
+<a href=#3435 id=3435 data-nosnippet>3435</a>    <span class="doccomment">/// The size the transform stack occupies on the layer in widget
+<a href=#3436 id=3436 data-nosnippet>3436</a>    /// pixels: the predicted rendered size (natural size at card scale
+<a href=#3437 id=3437 data-nosnippet>3437</a>    /// x view zoom, rotated by card + view rotation), falling back to
+<a href=#3438 id=3438 data-nosnippet>3438</a>    /// the allocated size before measuring is possible.
+<a href=#3439 id=3439 data-nosnippet>3439</a>    </span><span class="kw">fn </span>rendered_size(<span class="kw-2">&amp;</span><span class="self">self</span>, entry: <span class="kw-2">&amp;</span>CardEntry) -&gt; Vec2&lt;Pixels&gt; {
+<a href=#3440 id=3440 data-nosnippet>3440</a>        <span class="kw">let </span>size = <span class="self">self</span>.predicted_rendered_size(entry);
+<a href=#3441 id=3441 data-nosnippet>3441</a>        <span class="kw">if </span>size.x &gt; <span class="number">0.0 </span>&amp;&amp; size.y &gt; <span class="number">0.0 </span>{
+<a href=#3442 id=3442 data-nosnippet>3442</a>            size
+<a href=#3443 id=3443 data-nosnippet>3443</a>        } <span class="kw">else </span>{
+<a href=#3444 id=3444 data-nosnippet>3444</a>            entry.scaling.allocated_size().to_f64().with_unit::&lt;Pixels&gt;()
+<a href=#3445 id=3445 data-nosnippet>3445</a>        }
+<a href=#3446 id=3446 data-nosnippet>3446</a>    }
+<a href=#3447 id=3447 data-nosnippet>3447</a>
+<a href=#3448 id=3448 data-nosnippet>3448</a>    <span class="doccomment">/// Transient render transform while the fold morph runs: the
+<a href=#3449 id=3449 data-nosnippet>3449</a>    /// pose's rotation/zoom excursions the last tick applied. Every
+<a href=#3450 id=3450 data-nosnippet>3450</a>    /// footprint and allocation calculation composes them onto the
+<a href=#3451 id=3451 data-nosnippet>3451</a>    /// logical values so the spinning, zooming card gets its true
+<a href=#3452 id=3452 data-nosnippet>3452</a>    /// rendered bounds.
+<a href=#3453 id=3453 data-nosnippet>3453</a>    </span><span class="kw">fn </span>fold_render_transform(<span class="kw-2">&amp;</span><span class="self">self</span>, entry: <span class="kw-2">&amp;</span>CardEntry) -&gt; (RotationRad, f64) {
+<a href=#3454 id=3454 data-nosnippet>3454</a>        (RotationRad::from(entry.fold_render_rotation.get()), entry.fold_render_zoom.get().as_f64())
+<a href=#3455 id=3455 data-nosnippet>3455</a>    }
+<a href=#3456 id=3456 data-nosnippet>3456</a>
+<a href=#3457 id=3457 data-nosnippet>3457</a>    <span class="doccomment">/// Predicted workspace extent: rotated bounding box of the card's
+<a href=#3458 id=3458 data-nosnippet>3458</a>    /// natural size times the card scale. Workspace semantics see the
+<a href=#3459 id=3459 data-nosnippet>3459</a>    /// logical geometry - the fold morph's transient excursions only
+<a href=#3460 id=3460 data-nosnippet>3460</a>    /// matter on the rendered side.
+<a href=#3461 id=3461 data-nosnippet>3461</a>    </span><span class="kw">fn </span>predicted_workspace_size(<span class="kw-2">&amp;</span><span class="self">self</span>, entry: <span class="kw-2">&amp;</span>CardEntry) -&gt; Vec2&lt;Pixels&gt; {
+<a href=#3462 id=3462 data-nosnippet>3462</a>        <span class="kw">let </span>(<span class="kw">_</span>, natural) = entry.card.measure_size();
+<a href=#3463 id=3463 data-nosnippet>3463</a>        (natural.to_f64().with_unit::&lt;Pixels&gt;() * entry.scale.get().value()).rotated_bounds(entry.rotation.get())
+<a href=#3464 id=3464 data-nosnippet>3464</a>    }
+<a href=#3465 id=3465 data-nosnippet>3465</a>
+<a href=#3466 id=3466 data-nosnippet>3466</a>    <span class="doccomment">/// Predicted rendered extent: rotated bounding box of the card's
+<a href=#3467 id=3467 data-nosnippet>3467</a>    /// natural size times the rendered scale (card scale x view zoom).
+<a href=#3468 id=3468 data-nosnippet>3468</a>    </span><span class="kw">fn </span>predicted_rendered_size(<span class="kw-2">&amp;</span><span class="self">self</span>, entry: <span class="kw-2">&amp;</span>CardEntry) -&gt; Vec2&lt;Pixels&gt; {
+<a href=#3469 id=3469 data-nosnippet>3469</a>        <span class="kw">let </span>(<span class="kw">_</span>, natural) = entry.card.measure_size();
+<a href=#3470 id=3470 data-nosnippet>3470</a>        <span class="kw">let </span>(excursion, zoom) = <span class="self">self</span>.fold_render_transform(entry);
+<a href=#3471 id=3471 data-nosnippet>3471</a>        <span class="kw">let </span>scale = entry.scale.get().value() * zoom * <span class="self">self</span>.card_view_zoom(entry);
+<a href=#3472 id=3472 data-nosnippet>3472</a>        (natural.to_f64().with_unit::&lt;Pixels&gt;() * scale).rotated_bounds(entry.rotation.get() + excursion + <span class="self">self</span>.card_view(entry).rotation)
+<a href=#3473 id=3473 data-nosnippet>3473</a>    }
+<a href=#3474 id=3474 data-nosnippet>3474</a>
+<a href=#3475 id=3475 data-nosnippet>3475</a>    <span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">fn </span>entry_geometry(<span class="kw-2">&amp;</span><span class="self">self</span>, entry: <span class="kw-2">&amp;</span>CardEntry) -&gt; CardGeometry {
+<a href=#3476 id=3476 data-nosnippet>3476</a>        CardGeometry {
+<a href=#3477 id=3477 data-nosnippet>3477</a>            position: entry.position.get(),
+<a href=#3478 id=3478 data-nosnippet>3478</a>            rotation: Rotation::quantized(entry.rotation.get()),
+<a href=#3479 id=3479 data-nosnippet>3479</a>            scale: entry.scale.get(),
+<a href=#3480 id=3480 data-nosnippet>3480</a>        }
+<a href=#3481 id=3481 data-nosnippet>3481</a>    }
+<a href=#3482 id=3482 data-nosnippet>3482</a>
+<a href=#3483 id=3483 data-nosnippet>3483</a>    <span class="doccomment">/// Technical layout input for a card: displayed footprint, live
+<a href=#3484 id=3484 data-nosnippet>3484</a>    /// rotation and explicit seat assignment.
+<a href=#3485 id=3485 data-nosnippet>3485</a>    </span><span class="kw">fn </span>layout_item(<span class="kw-2">&amp;</span><span class="self">self</span>, entry: <span class="kw-2">&amp;</span>CardEntry) -&gt; LayoutItem&lt;Pixels&gt; {
+<a href=#3486 id=3486 data-nosnippet>3486</a>        LayoutItem {
+<a href=#3487 id=3487 data-nosnippet>3487</a>            size: <span class="self">self</span>.workspace_card_size(entry),
+<a href=#3488 id=3488 data-nosnippet>3488</a>            rotation: Rotation::quantized(entry.rotation.get()),
+<a href=#3489 id=3489 data-nosnippet>3489</a>            seat: entry.seat.get(),
+<a href=#3490 id=3490 data-nosnippet>3490</a>        }
+<a href=#3491 id=3491 data-nosnippet>3491</a>    }
+<a href=#3492 id=3492 data-nosnippet>3492</a>
+<a href=#3493 id=3493 data-nosnippet>3493</a>    <span class="doccomment">/// The card's effective seat for passing operations: its explicit
+<a href=#3494 id=3494 data-nosnippet>3494</a>    /// assignment or the seat nearest its live rotation.
+<a href=#3495 id=3495 data-nosnippet>3495</a>    </span><span class="kw">fn </span>card_seat_or_nearest(<span class="kw-2">&amp;</span><span class="self">self</span>, id: <span class="kw-2">&amp;</span>CardId) -&gt; <span class="prelude-ty">Result</span>&lt;Seat, BoardError&gt; {
+<a href=#3496 id=3496 data-nosnippet>3496</a>        <span class="kw">let </span>cards = <span class="self">self</span>.imp().cards.borrow();
+<a href=#3497 id=3497 data-nosnippet>3497</a>        <span class="kw">let </span><span class="prelude-val">Some</span>(entry) = cards.get(id) <span class="kw">else </span>{
+<a href=#3498 id=3498 data-nosnippet>3498</a>            <span class="kw">return </span><span class="prelude-val">Err</span>(BoardError::UnknownCard(id.clone()));
+<a href=#3499 id=3499 data-nosnippet>3499</a>        };
+<a href=#3500 id=3500 data-nosnippet>3500</a>        <span class="prelude-val">Ok</span>(entry.seat.get().unwrap_or_else(|| {
+<a href=#3501 id=3501 data-nosnippet>3501</a>            <span class="comment">// `View` derives the facing side from the rendered
+<a href=#3502 id=3502 data-nosnippet>3502</a>            // rotation (what users see on screen); `Workspace` uses
+<a href=#3503 id=3503 data-nosnippet>3503</a>            // the card's table-space rotation.
+<a href=#3504 id=3504 data-nosnippet>3504</a>            </span><span class="kw">match </span><span class="self">self</span>.imp().seat_anchor.get() {
+<a href=#3505 id=3505 data-nosnippet>3505</a>                SeatAnchor::View =&gt; Seat::nearest(entry.rotation.get() + <span class="self">self</span>.card_view(entry).rotation),
+<a href=#3506 id=3506 data-nosnippet>3506</a>                SeatAnchor::Workspace =&gt; Seat::nearest(<span class="self">self</span>.entry_geometry(entry).rotation.to_rotation_rad()),
+<a href=#3507 id=3507 data-nosnippet>3507</a>            }
+<a href=#3508 id=3508 data-nosnippet>3508</a>        }))
+<a href=#3509 id=3509 data-nosnippet>3509</a>    }
+<a href=#3510 id=3510 data-nosnippet>3510</a>
+<a href=#3511 id=3511 data-nosnippet>3511</a>    <span class="doccomment">/// Shared tail of the pass-to-seat operations: computes the target
+<a href=#3512 id=3512 data-nosnippet>3512</a>    /// placement for `target_seat`, persists the seat
+<a href=#3513 id=3513 data-nosnippet>3513</a>    /// (`card-seat-changed`) when the card already had an explicit
+<a href=#3514 id=3514 data-nosnippet>3514</a>    /// assignment or `assign_seat` asks for it, and glides the card
+<a href=#3515 id=3515 data-nosnippet>3515</a>    /// there.
+<a href=#3516 id=3516 data-nosnippet>3516</a>    </span><span class="kw">fn </span>glide_card_to_seat(<span class="kw-2">&amp;</span><span class="self">self</span>, id: <span class="kw-2">&amp;</span>CardId, target_seat: Seat, move_to_edge: bool, assign_seat: bool) -&gt; <span class="prelude-ty">Result</span>&lt;(), BoardError&gt; {
+<a href=#3517 id=3517 data-nosnippet>3517</a>        <span class="comment">// Passing a pinned card sends it onto the table: release the
+<a href=#3518 id=3518 data-nosnippet>3518</a>        // screen pin first so the seat target lands in workspace
+<a href=#3519 id=3519 data-nosnippet>3519</a>        // coordinates (the conversion keeps it visually in place).
+<a href=#3520 id=3520 data-nosnippet>3520</a>        </span><span class="self">self</span>.set_card_sticky(id, <span class="bool-val">false</span>)<span class="question-mark">?</span>;
+<a href=#3521 id=3521 data-nosnippet>3521</a>        <span class="kw">let </span>anchor = <span class="self">self</span>.imp().seat_anchor.get();
+<a href=#3522 id=3522 data-nosnippet>3522</a>        <span class="kw">let </span>view = <span class="self">self</span>.view();
+<a href=#3523 id=3523 data-nosnippet>3523</a>        <span class="kw">let </span>widget = <span class="self">self</span>.widget_bounds();
+<a href=#3524 id=3524 data-nosnippet>3524</a>        <span class="kw">let </span>zoom = <span class="self">self</span>.view_zoom();
+<a href=#3525 id=3525 data-nosnippet>3525</a>        <span class="kw">let </span>(geometry, footprint, had_seat, margin) = {
+<a href=#3526 id=3526 data-nosnippet>3526</a>            <span class="kw">let </span>cards = <span class="self">self</span>.imp().cards.borrow();
+<a href=#3527 id=3527 data-nosnippet>3527</a>            <span class="kw">let </span><span class="prelude-val">Some</span>(entry) = cards.get(id) <span class="kw">else </span>{
+<a href=#3528 id=3528 data-nosnippet>3528</a>                <span class="kw">return </span><span class="prelude-val">Err</span>(BoardError::UnknownCard(id.clone()));
+<a href=#3529 id=3529 data-nosnippet>3529</a>            };
+<a href=#3530 id=3530 data-nosnippet>3530</a>            <span class="kw">let </span>geometry = <span class="self">self</span>.entry_geometry(entry);
+<a href=#3531 id=3531 data-nosnippet>3531</a>            <span class="comment">// The footprint is expressed at the target orientation, so
+<a href=#3532 id=3532 data-nosnippet>3532</a>            // the placement centers the *rotated* bounding box. `View`
+<a href=#3533 id=3533 data-nosnippet>3533</a>            // works in screen space: the rendered size at the rendered
+<a href=#3534 id=3534 data-nosnippet>3534</a>            // current rotation, the screen-pixel margin. `footprint_for`
+<a href=#3535 id=3535 data-nosnippet>3535</a>            // covers quarter turns only - the canonical extent
+<a href=#3536 id=3536 data-nosnippet>3536</a>            // re-rotated to the target covers corner diagonals too.
+<a href=#3537 id=3537 data-nosnippet>3537</a>            </span><span class="kw">let </span>target_rad = target_seat.anchor.rotation().to_rotation_rad();
+<a href=#3538 id=3538 data-nosnippet>3538</a>            <span class="kw">let </span>canonical = |size: Vec2&lt;Pixels&gt;, rotation: Rotation| <span class="kw">match </span>rotation {
+<a href=#3539 id=3539 data-nosnippet>3539</a>                Rotation::QuarterTurn(turn) <span class="kw">if </span>turn.swaps_axes() =&gt; Vec2::new(size.y, size.x),
+<a href=#3540 id=3540 data-nosnippet>3540</a>                <span class="kw">_ </span>=&gt; size,
+<a href=#3541 id=3541 data-nosnippet>3541</a>            };
+<a href=#3542 id=3542 data-nosnippet>3542</a>            <span class="kw">let </span>footprint = <span class="kw">match </span>anchor {
+<a href=#3543 id=3543 data-nosnippet>3543</a>                SeatAnchor::View =&gt; canonical(<span class="self">self</span>.rendered_size(entry), Rotation::quantized(entry.rotation.get() + view.rotation)).rotated_bounds(target_rad),
+<a href=#3544 id=3544 data-nosnippet>3544</a>                SeatAnchor::Workspace =&gt; canonical(<span class="self">self</span>.workspace_card_size(entry), geometry.rotation).rotated_bounds(target_rad),
+<a href=#3545 id=3545 data-nosnippet>3545</a>            };
+<a href=#3546 id=3546 data-nosnippet>3546</a>            (
+<a href=#3547 id=3547 data-nosnippet>3547</a>                geometry,
+<a href=#3548 id=3548 data-nosnippet>3548</a>                footprint,
+<a href=#3549 id=3549 data-nosnippet>3549</a>                entry.seat.get().is_some(),
+<a href=#3550 id=3550 data-nosnippet>3550</a>                <span class="kw">match </span>anchor {
+<a href=#3551 id=3551 data-nosnippet>3551</a>                    SeatAnchor::View =&gt; entry.config.anchor_margin.as_f64() * zoom,
+<a href=#3552 id=3552 data-nosnippet>3552</a>                    SeatAnchor::Workspace =&gt; entry.config.anchor_margin.as_f64(),
+<a href=#3553 id=3553 data-nosnippet>3553</a>                },
+<a href=#3554 id=3554 data-nosnippet>3554</a>            )
+<a href=#3555 id=3555 data-nosnippet>3555</a>        };
+<a href=#3556 id=3556 data-nosnippet>3556</a>
+<a href=#3557 id=3557 data-nosnippet>3557</a>        <span class="kw">if </span>had_seat || assign_seat {
+<a href=#3558 id=3558 data-nosnippet>3558</a>            <span class="self">self</span>.set_card_seat(id, <span class="prelude-val">Some</span>(target_seat))<span class="question-mark">?</span>;
+<a href=#3559 id=3559 data-nosnippet>3559</a>        }
+<a href=#3560 id=3560 data-nosnippet>3560</a>
+<a href=#3561 id=3561 data-nosnippet>3561</a>        <span class="kw">let </span>bounds = <span class="self">self</span>.seat_bounds();
+<a href=#3562 id=3562 data-nosnippet>3562</a>        <span class="kw">let </span>placement = <span class="kw">if </span>move_to_edge &amp;&amp; !bounds.is_degenerate() {
+<a href=#3563 id=3563 data-nosnippet>3563</a>            <span class="comment">// Every other card physically occupies space near the seat:
+<a href=#3564 id=3564 data-nosnippet>3564</a>            // the fan-out solver slips the passed card into the nearest
+<a href=#3565 id=3565 data-nosnippet>3565</a>            // free lane slot beside them instead of stacking on top.
+<a href=#3566 id=3566 data-nosnippet>3566</a>            // `View` runs the whole lane in screen space.
+<a href=#3567 id=3567 data-nosnippet>3567</a>            </span><span class="kw">let </span>taken: Vec&lt;(Vec2&lt;Pixels&gt;, Vec2&lt;Pixels&gt;)&gt; = <span class="self">self
+<a href=#3568 id=3568 data-nosnippet>3568</a>                </span>.imp()
+<a href=#3569 id=3569 data-nosnippet>3569</a>                .cards
+<a href=#3570 id=3570 data-nosnippet>3570</a>                .borrow()
+<a href=#3571 id=3571 data-nosnippet>3571</a>                .iter()
+<a href=#3572 id=3572 data-nosnippet>3572</a>                .filter(|(other_id, entry)| <span class="kw-2">*</span>other_id != id &amp;&amp; (anchor == SeatAnchor::View || !entry.sticky.get()))
+<a href=#3573 id=3573 data-nosnippet>3573</a>                .map(|(<span class="kw">_</span>, entry)| {
+<a href=#3574 id=3574 data-nosnippet>3574</a>                    <span class="comment">// Cards gliding to a seat count at their
+<a href=#3575 id=3575 data-nosnippet>3575</a>                    // destination: a pass issued while a sibling is
+<a href=#3576 id=3576 data-nosnippet>3576</a>                    // still moving fans out around its landing spot
+<a href=#3577 id=3577 data-nosnippet>3577</a>                    // instead of stacking on it.
+<a href=#3578 id=3578 data-nosnippet>3578</a>                    </span><span class="kw">let </span>geometry = <span class="self">self</span>.effective_geometry(entry);
+<a href=#3579 id=3579 data-nosnippet>3579</a>                    <span class="kw">let </span>footprint = <span class="kw">match </span>anchor {
+<a href=#3580 id=3580 data-nosnippet>3580</a>                        SeatAnchor::View =&gt; <span class="self">self</span>.rendered_footprint_at(entry, <span class="kw-2">&amp;</span>geometry),
+<a href=#3581 id=3581 data-nosnippet>3581</a>                        SeatAnchor::Workspace =&gt; <span class="self">self</span>.workspace_footprint_at(entry, <span class="kw-2">&amp;</span>geometry),
+<a href=#3582 id=3582 data-nosnippet>3582</a>                    };
+<a href=#3583 id=3583 data-nosnippet>3583</a>                    (footprint.center(), footprint.size)
+<a href=#3584 id=3584 data-nosnippet>3584</a>                })
+<a href=#3585 id=3585 data-nosnippet>3585</a>                .collect();
+<a href=#3586 id=3586 data-nosnippet>3586</a>            target_seat.fanned_placement(bounds, footprint, margin, <span class="kw-2">&amp;</span>taken, margin)
+<a href=#3587 id=3587 data-nosnippet>3587</a>        } <span class="kw">else </span>{
+<a href=#3588 id=3588 data-nosnippet>3588</a>            target_seat.placement(bounds, footprint, margin)
+<a href=#3589 id=3589 data-nosnippet>3589</a>        };
+<a href=#3590 id=3590 data-nosnippet>3590</a>        <span class="kw">let </span>target = CardGeometry {
+<a href=#3591 id=3591 data-nosnippet>3591</a>            <span class="comment">// Degenerate bounds (unrealized board) fall back to
+<a href=#3592 id=3592 data-nosnippet>3592</a>            // rotation-in-place, like `clamp_entry` early-returns.
+<a href=#3593 id=3593 data-nosnippet>3593</a>            </span>position: <span class="kw">if </span>move_to_edge &amp;&amp; !bounds.is_degenerate() {
+<a href=#3594 id=3594 data-nosnippet>3594</a>                CardPosition::from(<span class="kw">match </span>anchor {
+<a href=#3595 id=3595 data-nosnippet>3595</a>                    SeatAnchor::View =&gt; view.to_workspace(placement.center, widget),
+<a href=#3596 id=3596 data-nosnippet>3596</a>                    SeatAnchor::Workspace =&gt; placement.center,
+<a href=#3597 id=3597 data-nosnippet>3597</a>                })
+<a href=#3598 id=3598 data-nosnippet>3598</a>            } <span class="kw">else </span>{
+<a href=#3599 id=3599 data-nosnippet>3599</a>                geometry.position
+<a href=#3600 id=3600 data-nosnippet>3600</a>            },
+<a href=#3601 id=3601 data-nosnippet>3601</a>            <span class="comment">// Under `View` the placement's quarter turn is a *screen*
+<a href=#3602 id=3602 data-nosnippet>3602</a>            // orientation: subtracting the camera rotation makes the
+<a href=#3603 id=3603 data-nosnippet>3603</a>            // rendered card land on it. Under `Workspace` it is the
+<a href=#3604 id=3604 data-nosnippet>3604</a>            // table-space rotation already.
+<a href=#3605 id=3605 data-nosnippet>3605</a>            </span>rotation: <span class="kw">match </span>anchor {
+<a href=#3606 id=3606 data-nosnippet>3606</a>                SeatAnchor::View =&gt; Rotation::quantized(placement.rotation.to_rotation_rad() - view.rotation),
+<a href=#3607 id=3607 data-nosnippet>3607</a>                SeatAnchor::Workspace =&gt; placement.rotation,
+<a href=#3608 id=3608 data-nosnippet>3608</a>            },
+<a href=#3609 id=3609 data-nosnippet>3609</a>            scale: geometry.scale,
+<a href=#3610 id=3610 data-nosnippet>3610</a>        };
+<a href=#3611 id=3611 data-nosnippet>3611</a>
+<a href=#3612 id=3612 data-nosnippet>3612</a>        <span class="self">self</span>.glide_card_geometry(id, target)
+<a href=#3613 id=3613 data-nosnippet>3613</a>    }
+<a href=#3614 id=3614 data-nosnippet>3614</a>
+<a href=#3615 id=3615 data-nosnippet>3615</a>    <span class="doccomment">/// Glides a card towards `target` on the frame clock. Each tick
+<a href=#3616 id=3616 data-nosnippet>3616</a>    /// applies the eased `CardGeometry` through the regular
+<a href=#3617 id=3617 data-nosnippet>3617</a>    /// `set_card_geometry` path, so re-centering, clamping and signal
+<a href=#3618 id=3618 data-nosnippet>3618</a>    /// emission stay identical to an instant update.
+<a href=#3619 id=3619 data-nosnippet>3619</a>    ///
+<a href=#3620 id=3620 data-nosnippet>3620</a>    /// Starting a new glide bumps the card's `layout_generation`;
+<a href=#3621 id=3621 data-nosnippet>3621</a>    /// ticks of a superseded animation notice the stale generation and
+<a href=#3622 id=3622 data-nosnippet>3622</a>    /// stop themselves.
+<a href=#3623 id=3623 data-nosnippet>3623</a>    ///
+<a href=#3624 id=3624 data-nosnippet>3624</a>    /// Returns [`BoardError::UnknownCard`] for an id not on the board.
+<a href=#3625 id=3625 data-nosnippet>3625</a>    </span><span class="kw">pub fn </span>glide_card_geometry(<span class="kw-2">&amp;</span><span class="self">self</span>, id: <span class="kw-2">&amp;</span>CardId, target: CardGeometry) -&gt; <span class="prelude-ty">Result</span>&lt;(), BoardError&gt; {
+<a href=#3626 id=3626 data-nosnippet>3626</a>        <span class="kw">let </span>(scaling, from, duration, generation) = {
+<a href=#3627 id=3627 data-nosnippet>3627</a>            <span class="kw">let </span>cards = <span class="self">self</span>.imp().cards.borrow();
+<a href=#3628 id=3628 data-nosnippet>3628</a>            <span class="kw">let </span><span class="prelude-val">Some</span>(entry) = cards.get(id) <span class="kw">else </span>{
+<a href=#3629 id=3629 data-nosnippet>3629</a>                <span class="kw">return </span><span class="prelude-val">Err</span>(BoardError::UnknownCard(id.clone()));
+<a href=#3630 id=3630 data-nosnippet>3630</a>            };
+<a href=#3631 id=3631 data-nosnippet>3631</a>            <span class="kw">let </span>generation = entry.layout_generation.get().incremented();
+<a href=#3632 id=3632 data-nosnippet>3632</a>            entry.layout_generation.set(generation);
+<a href=#3633 id=3633 data-nosnippet>3633</a>            <span class="comment">// Seat fan-out reads the destination as the card's
+<a href=#3634 id=3634 data-nosnippet>3634</a>            // effective geometry, so passes during the glide fan out
+<a href=#3635 id=3635 data-nosnippet>3635</a>            // around the landing spot instead of the mid-flight one.
+<a href=#3636 id=3636 data-nosnippet>3636</a>            </span>entry.glide_target.set(<span class="prelude-val">Some</span>((generation, target)));
+<a href=#3637 id=3637 data-nosnippet>3637</a>            (
+<a href=#3638 id=3638 data-nosnippet>3638</a>                entry.scaling.clone(),
+<a href=#3639 id=3639 data-nosnippet>3639</a>                <span class="self">self</span>.entry_geometry(entry),
+<a href=#3640 id=3640 data-nosnippet>3640</a>                Duration::from_millis(entry.config.animation_speed_ms),
+<a href=#3641 id=3641 data-nosnippet>3641</a>                generation,
+<a href=#3642 id=3642 data-nosnippet>3642</a>            )
+<a href=#3643 id=3643 data-nosnippet>3643</a>        };
+<a href=#3644 id=3644 data-nosnippet>3644</a>        <span class="kw">let </span><span class="kw-2">mut </span>animation = TimedAnimation::new(Span::new(from, target), duration, EasingFunction::EaseInOut);
+<a href=#3645 id=3645 data-nosnippet>3645</a>        animation.start();
+<a href=#3646 id=3646 data-nosnippet>3646</a>        <span class="kw">let </span>board = <span class="self">self</span>.clone();
+<a href=#3647 id=3647 data-nosnippet>3647</a>        <span class="kw">let </span>id = id.clone();
+<a href=#3648 id=3648 data-nosnippet>3648</a>        scaling.add_tick_callback(<span class="kw">move </span>|<span class="kw">_</span>, _frame_clock| {
+<a href=#3649 id=3649 data-nosnippet>3649</a>            <span class="kw">let </span><span class="prelude-val">Some</span>(geometry) = animation.value() <span class="kw">else </span>{
+<a href=#3650 id=3650 data-nosnippet>3650</a>                <span class="kw">return </span>ControlFlow::Break;
+<a href=#3651 id=3651 data-nosnippet>3651</a>            };
+<a href=#3652 id=3652 data-nosnippet>3652</a>            {
+<a href=#3653 id=3653 data-nosnippet>3653</a>                <span class="kw">let </span>cards = board.imp().cards.borrow();
+<a href=#3654 id=3654 data-nosnippet>3654</a>                <span class="kw">match </span>cards.get(<span class="kw-2">&amp;</span>id) {
+<a href=#3655 id=3655 data-nosnippet>3655</a>                    <span class="prelude-val">Some</span>(entry) <span class="kw">if </span>entry.layout_generation.get() == generation =&gt; {}
+<a href=#3656 id=3656 data-nosnippet>3656</a>                    <span class="kw">_ </span>=&gt; <span class="kw">return </span>ControlFlow::Break,
+<a href=#3657 id=3657 data-nosnippet>3657</a>                }
+<a href=#3658 id=3658 data-nosnippet>3658</a>            }
+<a href=#3659 id=3659 data-nosnippet>3659</a>            board.set_card_geometry(<span class="kw-2">&amp;</span>id, <span class="kw-2">&amp;</span>geometry);
+<a href=#3660 id=3660 data-nosnippet>3660</a>            <span class="kw">if </span>animation.is_complete() {
+<a href=#3661 id=3661 data-nosnippet>3661</a>                <span class="kw">let </span>cards = board.imp().cards.borrow();
+<a href=#3662 id=3662 data-nosnippet>3662</a>                <span class="kw">if let </span><span class="prelude-val">Some</span>(entry) = cards.get(<span class="kw-2">&amp;</span>id) {
+<a href=#3663 id=3663 data-nosnippet>3663</a>                    entry.glide_target.take();
+<a href=#3664 id=3664 data-nosnippet>3664</a>                }
+<a href=#3665 id=3665 data-nosnippet>3665</a>                <span class="kw">return </span>ControlFlow::Break;
+<a href=#3666 id=3666 data-nosnippet>3666</a>            }
+<a href=#3667 id=3667 data-nosnippet>3667</a>            ControlFlow::Continue
+<a href=#3668 id=3668 data-nosnippet>3668</a>        });
+<a href=#3669 id=3669 data-nosnippet>3669</a>        <span class="prelude-val">Ok</span>(())
+<a href=#3670 id=3670 data-nosnippet>3670</a>    }
+<a href=#3671 id=3671 data-nosnippet>3671</a>}
 </code></pre></div></section></main></body></html>
