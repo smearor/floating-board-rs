@@ -4507,10 +4507,9 @@ impl FloatingBoard {
             BoundsMode::Contained => self.footprint_with_satellites(entry, footprint).contain_offset(&bounds),
         };
         if delta != Vec2::ZERO {
-            // PROBE(fold-fling)
-            if delta.magnitude().as_f64() > 100.0 {
-                warn!(card = %entry.card.id(), delta = ?(delta.x, delta.y), footprint = ?footprint, bounds = ?bounds, "clamp_entry: large push");
-            }
+            // if delta.magnitude().as_f64() > 100.0 {
+            //     warn!(card = %entry.card.id(), delta = ?(delta.x, delta.y), footprint = ?footprint, bounds = ?bounds, "clamp_entry: large push");
+            // }
             entry.position.set(entry.position.get().translated(delta));
             self.apply_position(entry);
         }
