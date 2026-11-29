@@ -37,7 +37,7 @@
             const path_to_root = "";
             const default_light_theme = "coal";
             const default_dark_theme = "coal";
-            window.path_to_searchindex_js = "searchindex-c290f1ce.js";
+            window.path_to_searchindex_js = "searchindex-bc5830d6.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-e98b4b20.js"></script>
@@ -600,9 +600,14 @@ card.connect_closure("card-moved", false,
 <tr><td><code>card-seat-changed</code></td><td><code>Card</code></td><td>seat assignment changes (<code>set_seat</code>, pass to user)</td></tr>
 <tr><td><code>card-bumped</code></td><td><code>Card</code></td><td>sim reports a new contact on the card’s body (<a href="#signals-1">Physics</a>)</td></tr>
 <tr><td><code>card-settled</code></td><td><code>Card</code></td><td>the card’s sim body came to rest (<a href="#signals-1">Physics</a>)</td></tr>
+<tr><td><code>card-coupled</code></td><td><code>Card</code></td><td><code>couple</code> linked a slot on this card (both endpoints)</td></tr>
+<tr><td><code>card-decoupled</code></td><td><code>Card</code></td><td><code>decouple</code>/<code>remove_card</code> released a link on this card</td></tr>
 <tr><td><code>card-added</code> / <code>card-removed</code></td><td><code>FloatingBoard</code></td><td>card lifecycle (carries the <code>Card</code>)</td></tr>
 <tr><td><code>card-visibility-changed</code></td><td><code>FloatingBoard</code></td><td><code>set_card_visible</code> toggles or <code>CardCloseAction::Hide</code> hides the card (carries the <code>Card</code>)</td></tr>
 <tr><td><code>geometry-changed</code></td><td><code>FloatingBoard</code></td><td>aggregate: any geometry mutation</td></tr>
+<tr><td><code>group-formed</code></td><td><code>FloatingBoard</code></td><td><code>couple</code> created a group (carries the master’s <code>Card</code>)</td></tr>
+<tr><td><code>group-merged</code></td><td><code>FloatingBoard</code></td><td><code>couple</code> merged two groups (carries the surviving master’s <code>Card</code>)</td></tr>
+<tr><td><code>group-split</code></td><td><code>FloatingBoard</code></td><td><code>decouple</code>/<code>remove_card</code> partitioned a group — once per resulting component (carries its master’s <code>Card</code>)</td></tr>
 </tbody>
 </table>
 </div>
@@ -626,6 +631,7 @@ card.connect_closure("card-moved", false,
 <tr><td><code>.floating-card-folded-content</code></td><td>wrapper around <code>folded_content</code> while folded</td></tr>
 <tr><td><code>.floating-card-headerless</code></td><td>added for <code>headerless</code> cards</td></tr>
 <tr><td><code>.floating-card-bumped</code></td><td>consumer-applied bump flash (<code>card-bumped</code>) — see <a href="#signals-1">Signals</a></td></tr>
+<tr><td><code>.floating-board-slots</code></td><td>snap overlay — <code>color</code> is the slot-marker/ghost accent while a couple drag is in flight</td></tr>
 </tbody>
 </table>
 </div>
@@ -717,7 +723,8 @@ budget — fold/unfold morphs (<code>Instant</code>/<code>Crossfade</code>/<code
 </div>
 <p>Signals: <code>card-moved</code>, <code>card-rotated</code>, <code>card-scaled</code>, <code>card-raised</code>,
 <code>card-folded</code>, <code>card-seat-changed</code>, plus the sim-driven <code>card-bumped</code>
-and <code>card-settled</code>. See <a href="#signals">Usage</a> for the full table,
+and <code>card-settled</code> and the coupling pair <code>card-coupled</code>/<code>card-decoupled</code>.
+See <a href="#signals">Usage</a> for the full table,
 <a href="#gestures">Gestures</a> for how user input turns into geometry and
 <a href="#physics">Physics</a> for the collision/rest events.</p>
 <div style="break-before: page; page-break-before: always;"></div>
