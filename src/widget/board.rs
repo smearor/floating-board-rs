@@ -256,9 +256,13 @@ const LINK_CONSTRAINT_ANG_FREQ: f64 = 8.0;
 const LINK_CONSTRAINT_MAX_OMEGA: f64 = 8.0;
 
 /// Anchor distance (px) below which the link constraint stops
-/// pulling - the contact solver holds the snug fit, and the servo
-/// avoids fighting it into jitter.
+/// pulling - the servo collapses to pure damping there, so the joint
+/// comes to rest instead of jittering against the contact solver.
 const LINK_CONSTRAINT_DEAD_ZONE: f64 = 0.3;
+
+/// Normal misalignment (rad) below which the angular servo damps
+/// residual spin instead of correcting - the joint rests aligned.
+const LINK_CONSTRAINT_ANG_DEAD_ZONE: f64 = 0.02;
 
 /// Wraps an angle into the shortest-arc range `(-PI, PI]` - used for
 /// the rigid link transform's rotation delta.
@@ -858,7 +862,21 @@ impl FloatingBoard {
             .slots
             .get(slot.get())
             .ok_or_else(|| CoupleError::UnknownSlot { card: card.clone(), slot })?;
-        let bounds = Rect::centered(Vec2::ZERO, self.sim_settled_size(entry));
+        // Anchors live on the *visible* silhouette: the live measured
+        // size follows the fold morph, so a (un)folding card's slots
+        // slide with its rendered edge instead of teleporting to the
+        // settled footprint and yanking linked partners across. The
+        // morph's transitional measure can spike degenerate or
+        // oversized values - `live_measure` pins them to the morph's
+        // own start->end span.
+        let (_, size) = self.live_measure(entry);
+        let bounds = Rect::centered(
+            Vec2::ZERO,
+            match size.x > 0.0 && size.y > 0.0 {
+                true => size,
+                false => self.sim_settled_size(entry),
+            },
+        );
         match config.placement {
             SlotPlacement::Explicit { offset, normal } => Ok((offset, normal)),
             SlotPlacement::Rim(angle) => {
@@ -4168,11 +4186,11 @@ impl FloatingBoard {
     /// glide target): the natural size at `geometry`'s scale rotated
     /// by its rotation, centered on its position.
     fn workspace_footprint_at(&self, entry: &CardEntry, geometry: &CardGeometry) -> Rect<Pixels> {
-        let (_, natural) = entry.card.measure_size();
+        let (_, natural) = self.live_measure(entry);
         // The fold morph's rotation/zoom excursions are a render-time
         // pose, not logical geometry - clamping and seat math would
         // fight the transiently growing rotated bounding box.
-        let size = (natural.to_f64().with_unit::<Pixels>() * geometry.scale.value()).rotated_bounds(geometry.rotation.to_rotation_rad());
+        let size = (natural * geometry.scale.value()).rotated_bounds(geometry.rotation.to_rotation_rad());
         let size = match size.x > 0.0 && size.y > 0.0 {
             true => size,
             false => self.rendered_size(entry) / self.card_view_zoom(entry),
@@ -4194,9 +4212,9 @@ impl FloatingBoard {
     /// as [`Self::rendered_footprint`].
     fn rendered_footprint_at(&self, entry: &CardEntry, geometry: &CardGeometry) -> Rect<Pixels> {
         let view = self.card_view(entry);
-        let (_, natural) = entry.card.measure_size();
+        let (_, natural) = self.live_measure(entry);
         let (excursion, zoom) = self.fold_render_transform(entry);
-        let size = (natural.to_f64().with_unit::<Pixels>() * (geometry.scale.value() * zoom * self.card_view_zoom(entry)))
+        let size = (natural * (geometry.scale.value() * zoom * self.card_view_zoom(entry)))
             .rotated_bounds(geometry.rotation.to_rotation_rad() + excursion + view.rotation);
         let size = match size.x > 0.0 && size.y > 0.0 {
             true => size,
@@ -4217,7 +4235,7 @@ impl FloatingBoard {
     /// inside that allocation, so a stack moved to the *natural*
     /// footprint min renders displaced by `(nat - min) / 2`.
     fn stack_alloc_size(&self, entry: &CardEntry, geometry: &CardGeometry) -> Vec2<Pixels> {
-        let (minimum, natural) = entry.card.measure_size();
+        let (minimum, natural) = self.live_measure(entry);
         // The fold morph's excursions must be predicted here: the
         // `Fixed` layer allocates the stack at the scaling widget's
         // measured natural - which includes the zoom - so leaving it
@@ -4226,8 +4244,8 @@ impl FloatingBoard {
         let (excursion, zoom) = self.fold_render_transform(entry);
         let scale = geometry.scale.value() * zoom * self.card_view_zoom(entry);
         let rotation = geometry.rotation.to_rotation_rad() + excursion + self.card_view(entry).rotation;
-        let min_size = (minimum.to_f64().with_unit::<Pixels>() * scale).rotated_bounds(rotation);
-        let nat_size = (natural.to_f64().with_unit::<Pixels>() * scale).rotated_bounds(rotation);
+        let min_size = (minimum * scale).rotated_bounds(rotation);
+        let nat_size = (natural * scale).rotated_bounds(rotation);
         Vec2::new(min_size.x, nat_size.y)
     }
 
@@ -4318,6 +4336,10 @@ impl FloatingBoard {
             BoundsMode::Contained => self.footprint_with_satellites(entry, footprint).contain_offset(&bounds),
         };
         if delta != Vec2::ZERO {
+            // PROBE(fold-fling)
+            if delta.magnitude().as_f64() > 100.0 {
+                warn!(card = %entry.card.id(), delta = ?(delta.x, delta.y), footprint = ?footprint, bounds = ?bounds, "clamp_entry: large push");
+            }
             entry.position.set(entry.position.get().translated(delta));
             self.apply_position(entry);
         }
@@ -4566,13 +4588,37 @@ impl FloatingBoard {
                 let misalign = signed_arc(other_normal + RotationRad::HALF_TURN - my_normal).as_f64();
                 let desired_omega = (misalign * SNAP_ATTRACTION_ANG_FREQ).clamp(-SNAP_ATTRACTION_MAX_OMEGA, SNAP_ATTRACTION_MAX_OMEGA);
                 body.angular_velocity = Radians::new(body.angular_velocity.as_f64() + (desired_omega - body.angular_velocity.as_f64()) * SNAP_SERVO_GAIN);
-                (gap.magnitude().as_f64() > SNAP_ATTRACTION_DEAD_ZONE).then(|| (desired - point_velocity) * (mass.as_f64() / share) * SNAP_SERVO_GAIN)
+                // Same anti-runaway cap as `sim_link_constraints`:
+                // the impulse stays inside the servo's own speed
+                // authority even when `point_velocity` spikes.
+                (gap.magnitude().as_f64() > SNAP_ATTRACTION_DEAD_ZONE).then(|| {
+                    let impulse = (desired - point_velocity) * (mass.as_f64() / share) * SNAP_SERVO_GAIN;
+                    let cap = (mass.as_f64() / share) * SNAP_ATTRACTION_MAX_SPEED * SNAP_SERVO_GAIN;
+                    let magnitude = impulse.magnitude().as_f64();
+                    match magnitude > cap {
+                        true => impulse * (cap / magnitude),
+                        false => impulse,
+                    }
+                })
             }) else {
                 continue;
             };
             sim.apply_impulse(body_id, impulse, my_anchor);
+            if let Some(body) = sim.body_mut(body_id) {
+                body.angular_velocity = Radians::new(body.angular_velocity.as_f64().clamp(-SNAP_ATTRACTION_MAX_OMEGA, SNAP_ATTRACTION_MAX_OMEGA));
+            }
         }
         drop(couples);
+    }
+
+    /// The constraint share one endpoint carries: `0.5` when the
+    /// *other* endpoint can be corrected too, `1.0` when it cannot
+    /// (kinematic, static or bodiless).
+    fn sim_dynamic_share(&self, sim: &World<Pixels>, other_body: Option<smearor_commons_physics::BodyId>) -> f64 {
+        match other_body.and_then(|id| sim.body(id)) {
+            Some(body) if matches!(body.mobility, Mobility::Dynamic { .. }) => 0.5,
+            _ => 1.0,
+        }
     }
 
     /// Every `Link` behaves like a rigid joint: a velocity servo at
@@ -4622,9 +4668,15 @@ impl FloatingBoard {
             };
             let (anchor_a, normal_a) = world(entry_a, offset_a, normal_a);
             let (anchor_b, normal_b) = world(entry_b, offset_b, normal_b);
-            for (body_id, mine, theirs, my_normal, other_normal) in [
-                (entry_a.body_id.get(), anchor_a, anchor_b, normal_a, normal_b),
-                (entry_b.body_id.get(), anchor_b, anchor_a, normal_b, normal_a),
+            // Share the correction: two dynamic endpoints each close
+            // half the gap and half the misalignment, a single
+            // dynamic side carries the full one - full-rate on both
+            // sides would overshoot and oscillate around coincidence.
+            let share_a = self.sim_dynamic_share(sim, entry_b.body_id.get());
+            let share_b = self.sim_dynamic_share(sim, entry_a.body_id.get());
+            for (body_id, share, mine, theirs, my_normal, other_normal) in [
+                (entry_a.body_id.get(), share_a, anchor_a, anchor_b, normal_a, normal_b),
+                (entry_b.body_id.get(), share_b, anchor_b, anchor_a, normal_b, normal_a),
             ] {
                 let Some(body_id) = body_id else {
                     continue;
@@ -4637,21 +4689,51 @@ impl FloatingBoard {
                         continue;
                     };
                     let gap = theirs - mine;
+                    // PROBE(fold-fling)
+                    if gap.magnitude().as_f64() > 400.0 {
+                        warn!(gap = ?(gap.x, gap.y), mine = ?mine, theirs = ?theirs, "link constraint: large gap");
+                    }
                     let lever = mine - body.position;
                     let point_velocity = body.velocity + lever.perpendicular() * body.angular_velocity.as_f64();
-                    let mut desired = gap * LINK_CONSTRAINT_FREQ;
+                    // Inside the dead zone `desired` collapses to zero:
+                    // the same impulse then damps the anchor's residual
+                    // velocity, letting the joint actually come to rest.
+                    let mut desired = match gap.magnitude().as_f64() > LINK_CONSTRAINT_DEAD_ZONE {
+                        true => gap * (LINK_CONSTRAINT_FREQ * share),
+                        false => Vec2::ZERO,
+                    };
                     if desired.magnitude().as_f64() > LINK_CONSTRAINT_MAX_SPEED {
                         desired = desired * (LINK_CONSTRAINT_MAX_SPEED / desired.magnitude().as_f64());
                     }
                     let misalign = signed_arc(other_normal + RotationRad::HALF_TURN - my_normal).as_f64();
-                    let desired_omega = (misalign * LINK_CONSTRAINT_ANG_FREQ).clamp(-LINK_CONSTRAINT_MAX_OMEGA, LINK_CONSTRAINT_MAX_OMEGA);
+                    let desired_omega = match misalign.abs() > LINK_CONSTRAINT_ANG_DEAD_ZONE {
+                        true => (misalign * LINK_CONSTRAINT_ANG_FREQ * share).clamp(-LINK_CONSTRAINT_MAX_OMEGA, LINK_CONSTRAINT_MAX_OMEGA),
+                        false => 0.0,
+                    };
                     body.angular_velocity =
                         Radians::new(body.angular_velocity.as_f64() + (desired_omega - body.angular_velocity.as_f64()) * LINK_CONSTRAINT_GAIN);
-                    (gap.magnitude().as_f64() > LINK_CONSTRAINT_DEAD_ZONE).then(|| (desired - point_velocity) * mass.as_f64() * LINK_CONSTRAINT_GAIN)
+                    // The impulse can never command a velocity change
+                    // beyond the servo's own speed cap: a wild
+                    // `point_velocity` (e.g. a tiny folded inertia
+                    // spinning up on anchor torque) would otherwise
+                    // amplify into a runaway kick every tick.
+                    let impulse = (desired - point_velocity) * mass.as_f64() * LINK_CONSTRAINT_GAIN;
+                    let cap = mass.as_f64() * LINK_CONSTRAINT_MAX_SPEED * LINK_CONSTRAINT_GAIN;
+                    let magnitude = impulse.magnitude().as_f64();
+                    Some(match magnitude > cap {
+                        true => impulse * (cap / magnitude),
+                        false => impulse,
+                    })
                 }) else {
                     continue;
                 };
                 sim.apply_impulse(body_id, impulse, mine);
+                // Clamp omega to the joint's own budget: contact or
+                // torque runaway must not feed back into next tick's
+                // `point_velocity`.
+                if let Some(body) = sim.body_mut(body_id) {
+                    body.angular_velocity = Radians::new(body.angular_velocity.as_f64().clamp(-LINK_CONSTRAINT_MAX_OMEGA, LINK_CONSTRAINT_MAX_OMEGA));
+                }
             }
         }
     }
@@ -4724,6 +4806,10 @@ impl FloatingBoard {
                     // stale-marker diff teleports the body and drops
                     // its momentum; the sim follows authority, never
                     // fights it.
+                    // PROBE(fold-fling)
+                    if (position - entry.sim_synced_position.get()).magnitude().as_f64() > 100.0 {
+                        warn!(card = %entry.card.id(), from = ?entry.sim_synced_position.get(), to = ?position, "sim_reconcile: large teleport");
+                    }
                     body.position = position;
                     body.angle = angle;
                     body.velocity = Vec2::ZERO;
@@ -4757,6 +4843,10 @@ impl FloatingBoard {
         let (position, angle) = (body.position, body.angle);
         if position == entry.sim_synced_position.get() && angle == entry.sim_synced_rotation.get() {
             return false;
+        }
+        // PROBE(fold-fling)
+        if (position - Vec2::<Pixels>::from(entry.position.get())).magnitude().as_f64() > 100.0 {
+            warn!(card = %entry.card.id(), from = ?entry.position.get(), to = ?position, "sim_write_back: large jump");
         }
         entry.position.set(CardPosition::from(position));
         entry.rotation.set(angle);
@@ -4853,6 +4943,42 @@ impl FloatingBoard {
         match entry.card.folded() {
             true => entry.card.folded_natural_size(),
             false => entry.card.unfolded_natural_size(),
+        }
+    }
+
+    /// The card's live measured `(minimum, natural)` sizes, hardened
+    /// against the fold morph's transitional measure: mid-morph the
+    /// shapes' measure path can spike degenerate or oversized values,
+    /// which would otherwise poison footprints, clamps and slot
+    /// anchors. While a morph runs its own start->end span bounds the
+    /// measurement; outside morphs the live measure passes through.
+    /// (Measuring the *other* fold state instead - e.g. via
+    /// `folded_natural_size` - is not an option here: it swaps the
+    /// card's presentation, real visibility churn every tick that
+    /// cancels in-flight click sequences on the content.)
+    fn live_measure(&self, entry: &CardEntry) -> (Vec2<Pixels>, Vec2<Pixels>) {
+        let (minimum, natural) = entry.card.measure_size();
+        let (minimum, natural) = (minimum.to_f64().with_unit::<Pixels>(), natural.to_f64().with_unit::<Pixels>());
+        let span = entry
+            .fold_animation
+            .try_borrow()
+            .ok()
+            .and_then(|slot| slot.as_ref().map(|anim| (anim.start_size, anim.end_size)));
+        match span {
+            Some((start, end)) => {
+                let (lo_x, hi_x) = (start.x.min(end.x), start.x.max(end.x));
+                let (lo_y, hi_y) = (start.y.min(end.y), start.y.max(end.y));
+                let clamped = (
+                    Vec2::new(minimum.x.clamp(lo_x, hi_x), minimum.y.clamp(lo_y, hi_y)),
+                    Vec2::new(natural.x.clamp(lo_x, hi_x), natural.y.clamp(lo_y, hi_y)),
+                );
+                // PROBE(fold-fling)
+                if (natural - clamped.1).magnitude().as_f64() > 30.0 {
+                    warn!(card = %entry.card.id(), raw = ?natural, clamped = ?clamped.1, span = ?(start, end), "live_measure: morph spike");
+                }
+                clamped
+            }
+            None => (minimum, natural),
         }
     }
 

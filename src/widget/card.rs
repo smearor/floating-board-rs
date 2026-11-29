@@ -608,10 +608,17 @@ impl Card {
     /// footprint *before* the real swap when an `Overlap` morph starts
     /// mid-close.
     pub(crate) fn folded_natural_size(&self) -> Vec2<Pixels> {
+        let imp = self.imp();
+        // `apply_folded_presentation` clears `morph_measure` as
+        // stale-pin cleanup - correct at steady state, fatal mid-morph:
+        // a running fold animation would lose its footprint tween for
+        // the remaining frames. Keep the pin across the swap.
+        let pinned = imp.morph_measure.get();
         let folded = self.folded();
         self.apply_folded_presentation(true);
         let folded_natural = self.natural_via_layout();
         self.apply_folded_presentation(folded);
+        imp.morph_measure.set(pinned);
         folded_natural
     }
 
@@ -621,10 +628,15 @@ impl Card {
     /// derives collider and mass from the target presentation, not
     /// the in-flight interpolation.
     pub(crate) fn unfolded_natural_size(&self) -> Vec2<Pixels> {
+        let imp = self.imp();
+        // Same pin conservation as `folded_natural_size` - the swaps
+        // must not wipe a running morph's measure override.
+        let pinned = imp.morph_measure.get();
         let folded = self.folded();
         self.apply_folded_presentation(false);
         let unfolded_natural = self.natural_via_layout();
         self.apply_folded_presentation(folded);
+        imp.morph_measure.set(pinned);
         unfolded_natural
     }
 
