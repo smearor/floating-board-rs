@@ -58,6 +58,7 @@ flowchart LR
 | Diagnostics | `rendered_bounds()`, `placed_position()`, `ancestor_chain()`, `footprint()`, `content()` |
 
 Signals: `card-moved`, `card-rotated`, `card-scaled`, `card-raised`,
-`card-folded`, `card-seat-changed`. See [Usage](usage.md#signals) for
-the full table and [Gestures](gestures.md) for how user input turns
-into geometry.
+`card-folded`, `card-seat-changed`, plus the sim-driven `card-bumped`
+and `card-settled`. See [Usage](usage.md#signals) for the full table,
+[Gestures](gestures.md) for how user input turns into geometry and
+[Physics](physics.md) for the collision/rest events.

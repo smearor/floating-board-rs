@@ -418,6 +418,8 @@ card.connect_closure("card-moved", false,
 | `card-raised` | `Card` | raise to top |
 | `card-folded` | `Card` | fold state toggles |
 | `card-seat-changed` | `Card` | seat assignment changes (`set_seat`, pass to user) |
+| `card-bumped` | `Card` | sim reports a new contact on the card's body ([Physics](physics/signals.md)) |
+| `card-settled` | `Card` | the card's sim body came to rest ([Physics](physics/signals.md)) |
 | `card-added` / `card-removed` | `FloatingBoard` | card lifecycle (carries the `Card`) |
 | `card-visibility-changed` | `FloatingBoard` | `set_card_visible` toggles or `CardCloseAction::Hide` hides the card (carries the `Card`) |
 | `geometry-changed` | `FloatingBoard` | aggregate: any geometry mutation |
@@ -439,6 +441,7 @@ The crate ships a default stylesheet registered with
 | `.floating-card-collapsed` | added while folded with `folded_content` (chrome stripped) |
 | `.floating-card-folded-content` | wrapper around `folded_content` while folded |
 | `.floating-card-headerless` | added for `headerless` cards |
+| `.floating-card-bumped` | consumer-applied bump flash (`card-bumped`) — see [Signals](physics/signals.md) |
 
 The few crate-owned strings (untitled fallback, fold/close tooltips) are
 localized via Fluent (`i18n/{en,de}/main.ftl`, selected by `LANGUAGE`/`LANG`).
