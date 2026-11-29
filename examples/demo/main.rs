@@ -1,5 +1,6 @@
 mod table;
 
+use clap::Parser;
 use floating_board::BoardLayout;
 use floating_board::Card;
 use floating_board::CardAnchor;
@@ -38,6 +39,8 @@ use gtk4::Scale;
 use gtk4::Switch;
 use gtk4::glib::closure_local;
 use gtk4::prelude::*;
+use gtk4_layer_shell::Edge;
+use gtk4_layer_shell::LayerShell;
 use smearor_commons_color::Color;
 use smearor_commons_drawing::CairoTarget;
 use smearor_commons_drawing::DrawPrimitiveOps;
@@ -65,6 +68,7 @@ use smearor_commons_geometry::ScaleFactor;
 use smearor_commons_geometry::Size;
 use smearor_commons_geometry::Vec2;
 use smearor_commons_geometry::WidgetSizeExt;
+use smearor_commons_layer::SmearorLayer;
 use smearor_commons_layout::AnchorWeights;
 use smearor_commons_layout::EdgeStripLayout;
 use smearor_commons_layout::FlowLayout;
@@ -100,18 +104,56 @@ fn main() {
     if let Err(error) = floating_board::adw::init() {
         panic!("libadwaita init failed: {error}");
     }
+    let args = DemoArgs::parse();
     let application = gtk4::Application::new(Some("io.smearor.floating-board.demo"), Default::default());
-    application.connect_activate(build_ui);
-    application.run();
+    application.connect_activate(move |application| build_ui(application, args.layer));
+    // `run` would feed `--layer` to GApplication (which rejects
+    // unknown arguments) - clap already consumed argv, so GTK sees
+    // just the program name.
+    let program = std::env::args().next().unwrap_or_default();
+    application.run_with_args(&[program]);
 }
 
-fn build_ui(application: &gtk4::Application) {
+/// Interactive test application for the floating board.
+#[derive(clap::Parser)]
+#[command(version, about = "Interactive floating-board demo")]
+struct DemoArgs {
+    /// Run as a full-surface layer-shell surface on this layer instead
+    /// of a regular window: background, bottom, top or overlay.
+    ///
+    /// `FromStr` is pinned explicitly - the auto-inferred parser would
+    /// prefer `SmearorLayer`'s lenient `From<&str>` and silently fall
+    /// back to `Top` on typos.
+    #[arg(long, value_name = "LAYER", value_parser = |s: &str| s.parse::<SmearorLayer>())]
+    layer: Option<SmearorLayer>,
+}
+
+fn build_ui(application: &gtk4::Application, layer: Option<SmearorLayer>) {
     // Mutable user roster: seat markers are draggable in seat mode, so
     // badges and the pass roster read this live state, not USERS.
     let users: Rc<RefCell<Vec<DemoUser>>> = Rc::new(RefCell::new(USERS.to_vec()));
     let window = gtk4::ApplicationWindow::new(application);
     window.set_title(Some("floating-board demo"));
-    window.set_default_size(1920, 1080);
+    match layer {
+        Some(layer) if gtk4_layer_shell::is_supported() => {
+            // Full-surface layer-shell: anchored to all four edges the
+            // surface spans the whole output, the compositor stacks it
+            // by layer. No exclusive zone - the demo floats above
+            // regular content instead of pushing it aside.
+            window.init_layer_shell();
+            window.set_layer(layer.into());
+            window.set_namespace(Some("floating-board-demo"));
+            for edge in [Edge::Top, Edge::Bottom, Edge::Left, Edge::Right] {
+                window.set_anchor(edge, true);
+            }
+            window.set_exclusive_zone(0);
+        }
+        Some(_) => {
+            tracing::warn!("layer-shell unsupported on this display - running as a regular window");
+            window.set_default_size(1920, 1080);
+        }
+        None => window.set_default_size(1920, 1080),
+    }
 
     // --- Bottom layer: ordinary application content -------------------------
     // Clicks on empty areas of the card layer fall through to these widgets.
