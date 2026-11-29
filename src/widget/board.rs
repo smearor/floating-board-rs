@@ -2982,9 +2982,7 @@ impl FloatingBoard {
                 _ => size,
             };
             let footprint = match anchor {
-                SeatAnchor::View => {
-                    canonical(self.rendered_size(entry), Rotation::quantized(entry.rotation.get() + view.rotation)).rotated_bounds(target_rad)
-                }
+                SeatAnchor::View => canonical(self.rendered_size(entry), Rotation::quantized(entry.rotation.get() + view.rotation)).rotated_bounds(target_rad),
                 SeatAnchor::Workspace => canonical(self.workspace_card_size(entry), geometry.rotation).rotated_bounds(target_rad),
             };
             (
