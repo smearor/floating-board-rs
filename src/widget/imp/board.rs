@@ -1,4 +1,6 @@
+use crate::SimConfig;
 use crate::domain::CardId;
+use crate::domain::FrameStamp;
 use crate::domain::GenerationCounter;
 use crate::domain::SeatAnchor;
 use crate::domain::SequenceNumber;
@@ -91,11 +93,12 @@ pub struct FloatingBoardImpl {
     /// `concepts/planned/PHYSICS_INTEGRATION.md`.
     pub sim: RefCell<World<Pixels>>,
     /// Whether the sim drives card poses - default `false`, see
-    /// `FloatingBoard::set_sim_enabled`.
-    pub sim_enabled: Cell<bool>,
+    /// Impulse-sim tuning set via `FloatingBoard::set_sim_config` -
+    /// `enabled` inside acts as the former `sim_enabled` switch.
+    pub sim_config: Cell<SimConfig>,
     /// `frame_clock.frame_time()` of the last sim tick, used to derive
     /// the step `dt` - `0` until the first tick ran.
-    pub sim_last_frame: Cell<i64>,
+    pub sim_last_frame: Cell<FrameStamp>,
     /// `Static` wall bodies ringing the non-sticky clamp bounds -
     /// dynamic cards bounce off the board edge (restitution) instead
     /// of being hard-clamped. Rebuilt when the bounds move.
@@ -124,8 +127,8 @@ impl Default for FloatingBoardImpl {
             view_rotate_delta: Cell::new(RotationRad::ZERO),
             seat_anchor: Cell::new(SeatAnchor::default()),
             sim: RefCell::new(World::default()),
-            sim_enabled: Cell::new(false),
-            sim_last_frame: Cell::new(0),
+            sim_config: Cell::new(crate::domain::SimConfig::default()),
+            sim_last_frame: Cell::new(FrameStamp::ZERO),
             sim_walls: RefCell::new(Vec::new()),
             sim_wall_bounds: Cell::new(None),
         }

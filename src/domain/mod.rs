@@ -8,11 +8,14 @@ pub(crate) mod satellite;
 
 pub use board::BoardError;
 pub use board::BoardLayout;
+pub use board::FrameStamp;
 pub use board::GenerationCounter;
 pub use board::GotoRotation;
 pub use board::GotoTransition;
 pub use board::SeatAnchor;
+pub use board::SegmentCount;
 pub use board::SequenceNumber;
+pub use board::SimConfig;
 pub use card::ANCHOR_MARGIN;
 pub use card::BoundsMode;
 pub use card::CardAnchor;

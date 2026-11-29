@@ -8,11 +8,14 @@ use crate::domain::CardId;
 use crate::domain::CardPlacement;
 use crate::domain::CardPosition;
 use crate::domain::CardShape;
+use crate::domain::FrameStamp;
 use crate::domain::GenerationCounter;
 use crate::domain::GotoRotation;
 use crate::domain::GotoTransition;
 use crate::domain::ScaleFactor;
 use crate::domain::SeatAnchor;
+use crate::domain::SegmentCount;
+use crate::domain::SimConfig;
 use crate::domain::TurnDirection;
 use crate::l10n::l10n;
 use crate::widget::board_signal::BoardSignal;
@@ -94,10 +97,7 @@ use smearor_commons_physics::Body;
 use smearor_commons_physics::Circle;
 use smearor_commons_physics::Collider;
 use smearor_commons_physics::Convex;
-use smearor_commons_physics::Damping;
-use smearor_commons_physics::Friction;
 use smearor_commons_physics::Mass;
-use smearor_commons_physics::Material;
 use smearor_commons_physics::Mobility;
 use smearor_commons_physics::MomentOfInertia;
 use smearor_commons_physics::Obb;
@@ -139,61 +139,32 @@ const QUAD_ANGLE_JUMP: RotationRad = RotationRad::new(std::f64::consts::PI / 3.0
 /// How long a tracked touch may stay silent before it counts as dead - its
 /// `TouchEnd` was routed to a claiming gesture or lost on the wire. Real
 /// resting fingers still produce sensor jitter, so they never go silent.
-const QUAD_STALE_MS: u64 = 1500;
+const QUAD_STALE: Duration = Duration::from_millis(1500);
 
 /// Zoom factor applied per click of the corner `+` button (`-` uses
 /// its reciprocal).
-const VIEW_BUTTON_ZOOM_STEP: f64 = 1.25;
+const VIEW_BUTTON_ZOOM_STEP: ViewScaleFactor = ViewScaleFactor::new(1.25);
 
 /// `goto_card` frames the card's footprint grown by this factor, so
 /// the card lands slightly inset instead of filling the screen.
-const GOTO_CARD_PADDING: f64 = 1.5;
-
-/// Sim paper feel: collisions bounce only weakly - resting cards
-/// should not ricochet like billiard balls.
-const SIM_RESTITUTION: f64 = 0.3;
-
-/// Coulomb-style friction between card colliders - the suite default.
-const SIM_FRICTION: f64 = 0.5;
-
-/// Exponential velocity damping per second (`1/(1+dt*d)` per step) -
-/// ~2.5 halves a throw in roughly a quarter second, so cards glide
-/// and settle instead of sliding forever.
-const SIM_DAMPING: f64 = 2.5;
-
-/// How far the smoothed pointer velocity follows each fresh drag
-/// sample - single event bursts spike raw deltas on flicky moves.
-const SIM_VELOCITY_SMOOTHING: f64 = 0.4;
-
-/// Hard cap on the measured pointer velocity (px/s) - bounds a wild
-/// fling until P2 adds wall colliders and robust containment.
-const SIM_MAX_VELOCITY: f64 = 6000.0;
-
-/// Longest `dt` one sim tick integrates - frame stalls beyond this
-/// are dropped instead of tunneling cards through each other.
-const SIM_MAX_DT: Duration = Duration::from_millis(50);
-
-/// Wall thickness (px) ringing the non-sticky clamp bounds - deep
-/// enough that even a capped-velocity throw cannot tunnel through a
-/// wall within `SIM_MAX_DT`.
-const SIM_WALL_THICKNESS: f64 = 400.0;
+const GOTO_CARD_PADDING: ViewScaleFactor = ViewScaleFactor::new(1.5);
 
 /// Segments sampling the dome's half-arc for a `Semicircle` collider
 /// - 9 vertices, strictly convex.
-const SIM_DOME_ARC_SEGMENTS: usize = 8;
+const SIM_DOME_ARC_SEGMENTS: SegmentCount = SegmentCount::new(8);
 
 /// Segments approximating the `Annulus` outer ring - the collider is
 /// the ring's convex hull; the hole is not modeled.
-const SIM_RING_SEGMENTS: usize = 24;
+const SIM_RING_SEGMENTS: SegmentCount = SegmentCount::new(24);
 
 /// Local-space vertex ring approximating the dome inscribed in
 /// `bounds`: `SIM_DOME_ARC_SEGMENTS + 1` points along the half-arc
 /// (the diameter endpoints included), strictly convex.
 fn dome_vertices(bounds: &Rect<Pixels>) -> Vec<Vec2<Pixels>> {
     let dome = Semicircle::inscribed_in(bounds);
-    (0..=SIM_DOME_ARC_SEGMENTS)
+    (0..=SIM_DOME_ARC_SEGMENTS.as_usize())
         .map(|segment| {
-            let angle = std::f64::consts::PI + f64::from(segment as i32) * std::f64::consts::PI / SIM_DOME_ARC_SEGMENTS as f64;
+            let angle = std::f64::consts::PI + f64::from(segment as i32) * std::f64::consts::PI / f64::from(SIM_DOME_ARC_SEGMENTS);
             dome.center + Vec2::from_polar(dome.radius, RotationRad::new(angle))
         })
         .collect()
@@ -202,8 +173,13 @@ fn dome_vertices(bounds: &Rect<Pixels>) -> Vec<Vec2<Pixels>> {
 /// Local-space vertex ring approximating a circle of `radius`: a
 /// regular `SIM_RING_SEGMENTS`-gon, strictly convex.
 fn ring_vertices(radius: f64) -> Vec<Vec2<Pixels>> {
-    (0..SIM_RING_SEGMENTS)
-        .map(|segment| Vec2::from_polar(radius, RotationRad::new(f64::from(segment as i32) * 2.0 * std::f64::consts::PI / SIM_RING_SEGMENTS as f64)))
+    (0..SIM_RING_SEGMENTS.as_usize())
+        .map(|segment| {
+            Vec2::from_polar(
+                radius,
+                RotationRad::new(f64::from(segment as i32) * 2.0 * std::f64::consts::PI / f64::from(SIM_RING_SEGMENTS)),
+            )
+        })
         .collect()
 }
 
@@ -1483,12 +1459,12 @@ impl FloatingBoard {
             // Slot ids recycle: a mark older than the stale window can
             // only belong to a press that already ended - expire it so
             // the next touch on the same slot is not shadowed.
-            entry.claimed.borrow_mut().retain(|_, ts| ts.elapsed() < Duration::from_millis(QUAD_STALE_MS));
+            entry.claimed.borrow_mut().retain(|_, ts| ts.elapsed() < QUAD_STALE);
             let pruned = {
                 let mut touches = entry.quad_touches.borrow_mut();
                 let claimed = entry.claimed.borrow();
                 let before = touches.len();
-                touches.retain(|touch| touch.last_event.elapsed() < Duration::from_millis(QUAD_STALE_MS) && !claimed.contains_key(&touch.sequence));
+                touches.retain(|touch| touch.last_event.elapsed() < QUAD_STALE && !claimed.contains_key(&touch.sequence));
                 before - touches.len()
             };
             if pruned > 0 {
@@ -2342,9 +2318,9 @@ impl FloatingBoard {
                     .map(|corner| from.to_workspace(corner, widget))
                     .collect::<Vec<_>>();
                 let behind = Rect::from_points(corners).unwrap_or(rendered);
-                Rect::centered(behind.center(), behind.size * ViewScaleFactor::new(GOTO_CARD_PADDING))
+                Rect::centered(behind.center(), behind.size * GOTO_CARD_PADDING)
             }
-            false => Rect::centered(footprint.center(), footprint.size * ViewScaleFactor::new(GOTO_CARD_PADDING)),
+            false => Rect::centered(footprint.center(), footprint.size * GOTO_CARD_PADDING),
         };
         let target = View {
             region,
@@ -2591,13 +2567,13 @@ impl FloatingBoard {
         let board_weak = self.downgrade();
         zoom_in.connect_clicked(move |_| {
             if let Some(board) = board_weak.upgrade() {
-                board.zoom_view(board.view_center(), ViewScaleFactor::new(VIEW_BUTTON_ZOOM_STEP));
+                board.zoom_view(board.view_center(), VIEW_BUTTON_ZOOM_STEP);
             }
         });
         let board_weak = self.downgrade();
         zoom_out.connect_clicked(move |_| {
             if let Some(board) = board_weak.upgrade() {
-                board.zoom_view(board.view_center(), ViewScaleFactor::new(1.0 / VIEW_BUTTON_ZOOM_STEP));
+                board.zoom_view(board.view_center(), VIEW_BUTTON_ZOOM_STEP.inverse());
             }
         });
         let board_weak = self.downgrade();
@@ -2950,18 +2926,36 @@ impl FloatingBoard {
         }
     }
 
-    /// Enables or disables the impulse simulation. Enabling inserts a
-    /// body per card (sticky cards enter as `Static` obstacles) and
-    /// lets the sim tick drive free cards - dragged cards push others
-    /// with the pointer's momentum, releases throw. Disabling removes
-    /// all bodies and returns the board to purely consumer-driven
-    /// poses. The sim stays *advisory* throughout: `apply_position`
-    /// and clamps keep final say and their result is fed back.
+    /// Enables or disables the impulse simulation - shorthand for
+    /// flipping [`SimConfig::enabled`] via [`Self::set_sim_config`].
     pub fn set_sim_enabled(&self, enabled: bool) {
-        if self.imp().sim_enabled.replace(enabled) == enabled {
+        let mut config = self.sim_config();
+        config.enabled = enabled;
+        self.set_sim_config(&config);
+    }
+
+    /// Replaces the sim tuning. Enabling inserts a body per card
+    /// (sticky cards enter as `Static` obstacles) and lets the sim
+    /// tick drive free cards - dragged cards push others with the
+    /// pointer's momentum, releases above `throw_min_speed` throw.
+    /// Disabling removes all bodies and returns the board to purely
+    /// consumer-driven poses. Walls, materials and pointer sampling
+    /// apply live: existing bodies pick up the new material on the
+    /// next tick and the wall ring is rebuilt. The sim stays
+    /// *advisory* throughout: `apply_position` and clamps keep final
+    /// say and their result is fed back.
+    pub fn set_sim_config(&self, config: &SimConfig) {
+        let old = self.imp().sim_config.replace(*config);
+        if old == *config {
             return;
         }
-        if enabled {
+        // Wall flags/material/thickness and bounds changes all funnel
+        // through `sim_sync_walls` - forgetting the ring forces it.
+        self.imp().sim_wall_bounds.set(None);
+        if old.enabled == config.enabled {
+            return;
+        }
+        if config.enabled {
             let mut sim = self.imp().sim.borrow_mut();
             for entry in self.imp().cards.borrow().values() {
                 self.sim_ensure_body(&mut sim, entry);
@@ -2971,7 +2965,6 @@ impl FloatingBoard {
             for body_id in self.imp().sim_walls.borrow_mut().drain(..) {
                 sim.remove(body_id);
             }
-            self.imp().sim_wall_bounds.set(None);
             for entry in self.imp().cards.borrow().values() {
                 if let Some(body_id) = entry.body_id.take() {
                     sim.remove(body_id);
@@ -2983,9 +2976,14 @@ impl FloatingBoard {
         }
     }
 
+    /// The current sim tuning.
+    pub fn sim_config(&self) -> SimConfig {
+        self.imp().sim_config.get()
+    }
+
     /// Whether the impulse simulation drives card poses.
     pub fn is_sim_enabled(&self) -> bool {
-        self.imp().sim_enabled.get()
+        self.sim_config().enabled
     }
 
     /// Installs the sim frame callback - one tick per rendered frame,
@@ -3004,15 +3002,16 @@ impl FloatingBoard {
     /// `Static` bodies are pose assertions, not proposals - only
     /// `Dynamic` writes back.
     fn sim_tick(&self, frame_clock: &gtk4::gdk::FrameClock) {
-        if !self.imp().sim_enabled.get() {
-            self.imp().sim_last_frame.set(0);
+        let config = self.sim_config();
+        if !config.enabled {
+            self.imp().sim_last_frame.set(FrameStamp::ZERO);
             return;
         }
-        let now = frame_clock.frame_time();
+        let now = FrameStamp::new(frame_clock.frame_time());
         let last = self.imp().sim_last_frame.replace(now);
         let dt = match last {
-            0 => Duration::ZERO,
-            _ => Duration::from_micros(u64::try_from((now - last).clamp(0, i64::try_from(SIM_MAX_DT.as_micros()).unwrap_or(i64::MAX))).unwrap_or(0)),
+            FrameStamp::ZERO => Duration::ZERO,
+            _ => now.duration_since(last, config.max_frame_dt),
         };
         let mut sim = self.imp().sim.borrow_mut();
         let mut changed = false;
@@ -3055,6 +3054,7 @@ impl FloatingBoard {
             entry.body_id.set(None);
             return;
         };
+        let mut just_flipped = false;
         if entry.sticky.get() {
             if !matches!(body.mobility, Mobility::Static) {
                 body.mobility = Mobility::Static;
@@ -3067,6 +3067,14 @@ impl FloatingBoard {
             let (mass, inertia) = self.card_mass_inertia(entry);
             body.mobility = Mobility::Dynamic { mass, inertia };
             body.resting = false;
+            just_flipped = true;
+            // Release momentum: drops below `throw_min_speed` (or with
+            // throws off) settle where they were let go.
+            let config = self.sim_config();
+            if !config.throw || body.velocity.magnitude_f64() < config.throw_min_speed.as_f64() {
+                body.velocity = Vec2::ZERO;
+                body.angular_velocity = Radians::ZERO;
+            }
         }
         let (position, angle) = self.sim_body_pose(entry);
         match body.mobility {
@@ -3083,17 +3091,28 @@ impl FloatingBoard {
                 body.angular_velocity = Radians::ZERO;
             }
             Mobility::Dynamic { .. } => {
-                // An outside writer (anchor resolution, layout,
-                // programmatic set) moved or turned the card - the
-                // stale-marker diff teleports the body and drops its
-                // momentum; the sim follows authority, never fights it.
-                if position != entry.sim_synced_position.get() || angle != entry.sim_synced_rotation.get() {
+                if just_flipped {
+                    // Fresh out of the kinematic phase: the entry pose
+                    // is the newest authority (the release point) -
+                    // adopt it but keep the released momentum.
+                    body.position = position;
+                    body.angle = angle;
+                } else if position != entry.sim_synced_position.get() || angle != entry.sim_synced_rotation.get() {
+                    // An outside writer (anchor resolution, layout,
+                    // programmatic set) moved or turned the card - the
+                    // stale-marker diff teleports the body and drops
+                    // its momentum; the sim follows authority, never
+                    // fights it.
                     body.position = position;
                     body.angle = angle;
                     body.velocity = Vec2::ZERO;
                     body.angular_velocity = Radians::ZERO;
                 }
             }
+        }
+        let material = self.sim_config().card_material;
+        if body.material != material {
+            body.material = material;
         }
         self.sim_refresh_collider(body, entry);
         entry.sim_synced_position.set(position);
@@ -3141,8 +3160,9 @@ impl FloatingBoard {
     /// dynamic card alike - the crate has no collision filtering yet,
     /// so `Loose` cards bounce off the table edge too.
     fn sim_sync_walls(&self, sim: &mut World<Pixels>) {
+        let config = self.sim_config();
         let infinite = matches!(self.imp().workspace_size.get(), WorkspaceSize::Infinite);
-        let bounds = match infinite {
+        let bounds = match infinite || !config.walls {
             true => None,
             false => {
                 let bounds = self.nonsticky_clamp_bounds();
@@ -3162,11 +3182,11 @@ impl FloatingBoard {
         let Some(bounds) = bounds else {
             return;
         };
-        let thickness = SIM_WALL_THICKNESS;
+        let thickness = config.wall_thickness.as_f64();
         let center = bounds.center();
         let horizontal = Vec2::new(bounds.width() / 2.0 + thickness, thickness / 2.0);
         let vertical = Vec2::new(thickness / 2.0, bounds.height() / 2.0 + thickness);
-        let material = Material::new(Fraction::new(SIM_RESTITUTION), Friction::new(SIM_FRICTION), Damping::ZERO);
+        let material = config.wall_material;
         for (wall_center, half) in [
             (Vec2::new(center.x, bounds.min.y - thickness / 2.0), horizontal),
             (Vec2::new(center.x, bounds.min.y + bounds.height() + thickness / 2.0), horizontal),
@@ -3273,7 +3293,7 @@ impl FloatingBoard {
         let Some(collider) = self.card_collider(entry) else {
             return false;
         };
-        let material = Material::new(Fraction::new(SIM_RESTITUTION), Friction::new(SIM_FRICTION), Damping::new(SIM_DAMPING));
+        let material = self.sim_config().card_material;
         let mut body = if entry.sticky.get() {
             Body::static_body(collider, material)
         } else {
@@ -3311,10 +3331,11 @@ impl FloatingBoard {
             return;
         }
         let fresh = (now - previous_point) / dt;
-        let blended = entry.sim_velocity.get() * (1.0 - SIM_VELOCITY_SMOOTHING) + fresh * SIM_VELOCITY_SMOOTHING;
+        let config = self.sim_config();
+        let blended = entry.sim_velocity.get() * (1.0 - config.pointer_smoothing.as_f64()) + fresh * config.pointer_smoothing.as_f64();
         let magnitude = blended.magnitude_f64();
-        entry.sim_velocity.set(match magnitude > SIM_MAX_VELOCITY {
-            true => blended * (SIM_MAX_VELOCITY / magnitude),
+        entry.sim_velocity.set(match magnitude > config.max_pointer_velocity.as_f64() {
+            true => blended * (config.max_pointer_velocity.as_f64() / magnitude),
             false => blended,
         });
     }

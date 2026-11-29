@@ -302,20 +302,53 @@ fn build_ui(application: &gtk4::Application) {
         },
     );
 
-    // Settings: camera and goto behavior.
+    // Settings: view gestures, seats, navigation and physics,
+    // grouped into topic tabs - each page explains its controls.
     let settings_card = gtk4::Box::new(Orientation::Vertical, 4);
-    let settings_row = gtk4::Box::new(Orientation::Horizontal, 4);
-    settings_row.append(&gestures_check);
-    settings_row.append(&buttons_check);
-    settings_card.append(&settings_row);
-    let goto_row = gtk4::Box::new(Orientation::Horizontal, 4);
-    goto_row.append(&seat_anchor_check);
-    goto_row.append(&prezi_check);
-    goto_row.append(&upright_check);
-    settings_card.append(&goto_row);
-    settings_card.append(&explain(
-        "View gestures: pan/zoom/rotate on empty space.\nView buttons: the camera card bottom-right.\nPrezi goto: pull back to an overview first.\nGoto upright: turn the target card readable.",
+    let settings_tabs = gtk4::Notebook::new();
+    settings_card.append(&settings_tabs);
+    gestures_check.set_halign(Align::Start);
+    let gestures_page = gtk4::Box::new(Orientation::Vertical, 4);
+    gestures_page.append(&gestures_check);
+    gestures_page.append(&explain("View gestures: pan/zoom/rotate\non empty space."));
+    settings_tabs.append_page(&gestures_page, Some(&Label::new(Some("Gestures"))));
+    seat_anchor_check.set_halign(Align::Start);
+    let seats_page = gtk4::Box::new(Orientation::Vertical, 4);
+    seats_page.append(&seat_anchor_check);
+    seats_page.append(&explain("Seats @ view: passes land at the\nvisible edge - off: seats anchor\nat the workspace extent."));
+    settings_tabs.append_page(&seats_page, Some(&Label::new(Some("Seats"))));
+    buttons_check.set_halign(Align::Start);
+    prezi_check.set_halign(Align::Start);
+    upright_check.set_halign(Align::Start);
+    let navigation_page = gtk4::Box::new(Orientation::Vertical, 4);
+    navigation_page.append(&buttons_check);
+    navigation_page.append(&prezi_check);
+    navigation_page.append(&upright_check);
+    navigation_page.append(&explain(
+        "View buttons: the camera card bottom-right.\nPrezi goto: pull back to an overview first.\nGoto upright: turn the target card readable.",
     ));
+    settings_tabs.append_page(&navigation_page, Some(&Label::new(Some("Navigation"))));
+    let sim_config = board.sim_config();
+    let sim_enabled_check = CheckButton::with_label("Sim enabled");
+    sim_enabled_check.set_halign(Align::Start);
+    sim_enabled_check.set_active(sim_config.enabled);
+    sim_enabled_check.set_tooltip_text(Some("Impulse physics: free cards collide, glide and knock each other"));
+    let sim_walls_check = CheckButton::with_label("Walls");
+    sim_walls_check.set_halign(Align::Start);
+    sim_walls_check.set_active(sim_config.walls);
+    sim_walls_check.set_tooltip_text(Some("Cards bounce off the board edge"));
+    let sim_throw_check = CheckButton::with_label("Throw");
+    sim_throw_check.set_halign(Align::Start);
+    sim_throw_check.set_active(sim_config.throw);
+    sim_throw_check.set_tooltip_text(Some("Cards let go above a flick speed keep gliding"));
+    let physics_page = gtk4::Box::new(Orientation::Vertical, 4);
+    physics_page.append(&sim_enabled_check);
+    physics_page.append(&sim_walls_check);
+    physics_page.append(&sim_throw_check);
+    physics_page.append(&explain(
+        "Sim enabled: impulse physics on free cards.\nWalls: cards bounce off the board edge.\nThrow: releases above a flick speed glide on.",
+    ));
+    settings_tabs.append_page(&physics_page, Some(&Label::new(Some("Physics"))));
     // Folds into a single round burger-menu button.
     let settings_folded = Button::from_icon_name("open-menu-symbolic");
     settings_folded.add_css_class("round-button");
@@ -372,6 +405,26 @@ fn build_ui(application: &gtk4::Application) {
         let board = board.clone();
         seat_anchor_check.connect_toggled(move |check| {
             board.set_seat_anchor(if check.is_active() { SeatAnchor::View } else { SeatAnchor::Workspace });
+        });
+    }
+    {
+        let board = board.clone();
+        sim_enabled_check.connect_toggled(move |check| board.set_sim_enabled(check.is_active()));
+    }
+    {
+        let board = board.clone();
+        sim_walls_check.connect_toggled(move |check| {
+            let mut config = board.sim_config();
+            config.walls = check.is_active();
+            board.set_sim_config(&config);
+        });
+    }
+    {
+        let board = board.clone();
+        sim_throw_check.connect_toggled(move |check| {
+            let mut config = board.sim_config();
+            config.throw = check.is_active();
+            board.set_sim_config(&config);
         });
     }
 
