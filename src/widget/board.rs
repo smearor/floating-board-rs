@@ -5044,10 +5044,9 @@ impl FloatingBoard {
         if position == entry.sim_synced_position.get() && angle == entry.sim_synced_rotation.get() {
             return false;
         }
-        // PROBE(fold-fling)
-        if (position - Vec2::<Pixels>::from(entry.position.get())).magnitude().as_f64() > 100.0 {
-            warn!(card = %entry.card.id(), from = ?entry.position.get(), to = ?position, "sim_write_back: large jump");
-        }
+        // if (position - Vec2::<Pixels>::from(entry.position.get())).magnitude().as_f64() > 100.0 {
+        //     warn!(card = %entry.card.id(), from = ?entry.position.get(), to = ?position, "sim_write_back: large jump");
+        // }
         entry.position.set(CardPosition::from(position));
         entry.rotation.set(angle);
         self.sync_rendered_transform(entry);
