@@ -1,5 +1,6 @@
 use crate::domain::OpScope;
 use crate::domain::SnapConfig;
+use smearor_commons_geometry::Pixels;
 
 /// Per-card policy deciding which operations act on the member and which on
 /// its [`CardGroup`](crate::domain::CardGroup), configured via
@@ -27,9 +28,13 @@ pub struct CoupleOps {
     /// `Group`: raising a member lifts the group as a block (members keep
     /// their relative z-order).
     pub raise_scope: OpScope,
-    /// Whether dragging a coupled card past the force threshold decouples
+    /// Whether dragging a coupled card past `tear_off_radius` decouples
     /// it instead of moving the group.
     pub tear_off: bool,
+    /// Workspace distance the pointer must travel past the grab point
+    /// before a coupled card rips free of its links - the "force
+    /// threshold" for `tear_off`.
+    pub tear_off_radius: Pixels,
     /// Magnetic snap-on-drag configuration.
     pub snap: SnapConfig,
 }
@@ -45,6 +50,7 @@ impl Default for CoupleOps {
             fold_scope: OpScope::Member,
             raise_scope: OpScope::Group,
             tear_off: true,
+            tear_off_radius: Pixels::new(64.0),
             snap: SnapConfig::default(),
         }
     }

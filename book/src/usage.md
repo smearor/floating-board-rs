@@ -447,6 +447,7 @@ The crate ships a default stylesheet registered with
 | `.floating-card-folded-content` | wrapper around `folded_content` while folded |
 | `.floating-card-headerless` | added for `headerless` cards |
 | `.floating-card-bumped` | consumer-applied bump flash (`card-bumped`) — see [Signals](physics/signals.md) |
+| `.floating-board-slots` | snap overlay — `color` is the slot-marker/ghost accent while a couple drag is in flight |
 
 The few crate-owned strings (untitled fallback, fold/close tooltips) are
 localized via Fluent (`i18n/{en,de}/main.ftl`, selected by `LANGUAGE`/`LANG`).

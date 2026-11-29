@@ -12,4 +12,5 @@ pub(crate) mod shape_clip;
 pub(crate) mod silhouette_box;
 pub(crate) mod silhouette_contains;
 pub(crate) mod silhouette_stage;
+pub(crate) mod snap_drag;
 pub(crate) mod tracked_touch;

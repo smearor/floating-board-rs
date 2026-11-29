@@ -22,6 +22,9 @@ use floating_board::MinVisible;
 use floating_board::SatelliteConfig;
 use floating_board::ScaleBounds;
 use floating_board::SeatAnchor;
+use floating_board::SlotConfig;
+use floating_board::SlotPlacement;
+use floating_board::SlotPolarity;
 use floating_board::TurnDirection;
 use gtk4::Align;
 use gtk4::Button;
@@ -872,6 +875,10 @@ minimize docked below, star = custom
                         palette.insert(CardColor::Background, shape_color(shape));
                         palette
                     }),
+                    // Couple slots: every edge (rim points on the
+                    // curved shapes) docks, alternating polarity so
+                    // neighbouring anchors match.
+                    slots: shape_slots(shape),
                     ..Default::default()
                 },
             );
@@ -1236,6 +1243,37 @@ minimize docked below, star = custom
 /// marker palette (`table::USERS` colors): the Cards-tab buttons show
 /// a silhouette swatch in it, and the spawned card reuses it as its
 /// content background.
+/// Free couple slots for a spawned shape card: one per polygon edge
+/// (rim points on circle/annulus). The first half of the slots is
+/// `Positive`, the second `Negative` - opposite edges always pair with
+/// opposite polarity, so top docks bottom and left docks right.
+fn shape_slots(shape: CardShape) -> Vec<SlotConfig> {
+    let edge_count = match shape {
+        CardShape::Rectangle => 4,
+        CardShape::Hexagon => 6,
+        CardShape::Octagon => 8,
+        CardShape::Circle | CardShape::Annulus | CardShape::Semicircle => 0,
+    };
+    let polarity = |index: usize, count: usize| match index < count / 2 {
+        true => SlotPolarity::Positive,
+        false => SlotPolarity::Negative,
+    };
+    match edge_count {
+        0 => (0..6)
+            .map(|index| SlotConfig {
+                placement: SlotPlacement::Rim(smearor_commons_geometry::RotationRad::from_degrees(index as f64 * 60.0)),
+                polarity: polarity(index, 6),
+            })
+            .collect(),
+        count => (0..count)
+            .map(|index| SlotConfig {
+                placement: SlotPlacement::Edge(index as u8),
+                polarity: polarity(index, count),
+            })
+            .collect(),
+    }
+}
+
 fn shape_color(shape: CardShape) -> Color<f64> {
     Color::<f64>::from(match shape {
         CardShape::Rectangle => Color::<u8>::new(0x35, 0x84, 0xe4),

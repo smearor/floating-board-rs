@@ -1,3 +1,8 @@
+/* Snap overlay (`couple` slot markers + ghost pose): `color` is the
+   accent the overlay draws with. */
+.floating-board-slots {
+    color: #4c9aff;
+}
 .floating-card {
     background-color: #2e3440;
     color: #eceff4;

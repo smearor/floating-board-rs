@@ -79,6 +79,10 @@ pub const CLASS_ROTATE_GRIP: &str = "floating-card-rotate-grip";
 /// (`FloatingBoard::set_view_buttons`).
 pub const CLASS_VIEW_CONTROLS: &str = "floating-board-view-controls";
 
+/// CSS class of the snap overlay (`couple` slot markers and the ghost
+/// pose drawn during a drag) - its `color` is the marker/ghost accent.
+pub const CLASS_SLOT_OVERLAY: &str = "floating-board-slots";
+
 /// Sequence number suffixing the per-card palette class, so two
 /// palette cards never share a selector.
 static PALETTE_SEQUENCE: AtomicU64 = AtomicU64::new(0);

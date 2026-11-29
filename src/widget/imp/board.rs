@@ -10,12 +10,15 @@ use crate::widget::board_signal::BOARD_SIGNALS;
 use crate::widget::card_layer::CardLayer;
 use crate::widget::css::CLASS_BOARD;
 use crate::widget::css::CLASS_CARD_LAYER;
+use crate::widget::css::CLASS_SLOT_OVERLAY;
 use crate::widget::floating_board_layout::FloatingBoardLayout;
 use crate::widget::imp::card_entry::CardEntry;
+use crate::widget::imp::snap_drag::SnapDrag;
 use glib::subclass::Signal;
 use gtk4::Orientation;
 use gtk4::glib;
 use gtk4::prelude::BoxExt;
+use gtk4::prelude::DrawingAreaExtManual;
 use gtk4::prelude::OrientableExt;
 use gtk4::prelude::WidgetExt;
 use gtk4::subclass::prelude::BoxImpl;
@@ -110,6 +113,12 @@ pub struct FloatingBoardImpl {
     /// The coupling graph: cards' slots, links and the groups they form.
     /// Pure data - the board owns the geometry and signals.
     pub(crate) couples: RefCell<CoupleGraph>,
+    /// The in-flight magnetic snap drag (dragged card + candidate),
+    /// `None` outside snap-capable drags.
+    pub(crate) snap_drag: RefCell<Option<SnapDrag>>,
+    /// Transparent overlay drawing free-slot markers and the ghost pose
+    /// during a snap drag.
+    pub(crate) slot_overlay: OnceCell<gtk4::DrawingArea>,
 }
 
 impl Default for FloatingBoardImpl {
@@ -136,6 +145,8 @@ impl Default for FloatingBoardImpl {
             sim_walls: RefCell::new(Vec::new()),
             sim_wall_bounds: Cell::new(None),
             couples: RefCell::new(CoupleGraph::default()),
+            snap_drag: RefCell::new(None),
+            slot_overlay: OnceCell::new(),
         }
     }
 }
@@ -177,8 +188,27 @@ impl ObjectImpl for FloatingBoardImpl {
         card_layer.set_vexpand(true);
         overlay.add_overlay(&card_layer);
 
+        // Snap overlay: transparent layer drawing free-slot markers and
+        // the ghost pose during a magnetic snap drag. Never a pick
+        // target - it must not steal input from the cards below.
+        let slot_overlay = gtk4::DrawingArea::new();
+        slot_overlay.add_css_class(CLASS_SLOT_OVERLAY);
+        slot_overlay.set_can_target(false);
+        slot_overlay.set_hexpand(true);
+        slot_overlay.set_vexpand(true);
+        {
+            let board_weak = board.downgrade();
+            slot_overlay.set_draw_func(move |_, context, _, _| {
+                if let Some(board) = board_weak.upgrade() {
+                    board.draw_slot_overlay(context);
+                }
+            });
+        }
+        overlay.add_overlay(&slot_overlay);
+
         board.append(&overlay);
         let _ = self.card_layer.set(card_layer);
+        let _ = self.slot_overlay.set(slot_overlay);
         let _ = self.overlay.set(overlay);
 
         board.wire_view_gestures();

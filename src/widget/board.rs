@@ -19,10 +19,12 @@ use crate::domain::GroupEvent;
 use crate::domain::Link;
 use crate::domain::LinkId;
 use crate::domain::LinkKind;
+use crate::domain::OpScope;
 use crate::domain::ScaleFactor;
 use crate::domain::SeatAnchor;
 use crate::domain::SegmentCount;
 use crate::domain::SimConfig;
+use crate::domain::SlotConfig;
 use crate::domain::SlotIndex;
 use crate::domain::SlotPlacement;
 use crate::domain::TurnDirection;
@@ -39,6 +41,8 @@ use crate::widget::imp::board::FloatingBoardImpl;
 use crate::widget::imp::card_entry::CardEntry;
 use crate::widget::imp::fold_animation::FoldAnimation;
 use crate::widget::imp::quad_baseline::QuadBaseline;
+use crate::widget::imp::snap_drag::SnapCandidate;
+use crate::widget::imp::snap_drag::SnapDrag;
 use crate::widget::imp::tracked_touch::TrackedTouch;
 use crate::widget::scaling::ScalingWidget;
 use glib::ControlFlow;
@@ -117,6 +121,7 @@ use smearor_wrot_rotation::RotationWidget;
 use smearor_wrot_rotation::SmearorRotation;
 use std::cell::Cell;
 use std::cell::RefCell;
+use std::collections::BTreeSet;
 use std::collections::HashMap;
 use std::collections::HashSet;
 use std::time::Duration;
@@ -179,6 +184,81 @@ const COUPLE_ALIGNMENT: RotationRad = RotationRad::new(0.26);
 /// collision during `couple` - edge-touching cards stay legal.
 const COUPLE_OVERLAP_EPSILON: f64 = 1.0;
 
+/// How fast (workspace px/s) a linked component follows a dragged
+/// member: the compliance of the link. Slow pulls stay under the cap -
+/// the group tracks 1:1, unbounded. Faster pulls outrun the formation,
+/// the slot pair stretches, and `tear_off_radius` rips it.
+const COUPLE_FOLLOW_SPEED: f64 = 2400.0;
+
+/// Approach speed per unit gap of the magnetic attraction (1/s): the
+/// servo drives the candidate body's slot-point velocity toward
+/// `gap * FREQ` - proportional pull-in that eases to a stop at
+/// coincidence instead of slamming into the dragged card.
+const SNAP_ATTRACTION_FREQ: f64 = 7.0;
+
+/// Approach speed cap (px/s) of the magnetic attraction - bounds how
+/// hard the target can arrive, keeping contact bounces small.
+const SNAP_ATTRACTION_MAX_SPEED: f64 = 260.0;
+
+/// Fraction of the velocity error the servo corrects per tick - below
+/// full correction stays stable across tick rates.
+const SNAP_SERVO_GAIN: f64 = 0.4;
+
+/// Dead zone (px) around coincidence: inside it the contact solver,
+/// not the magnet, holds the pair - avoids the attraction fighting
+/// the contact response into jitter.
+const SNAP_ATTRACTION_DEAD_ZONE: f64 = 3.0;
+
+/// Angular servo of the magnetic attraction (1/s): desired angular
+/// velocity proportional to the normal misalignment, so the target
+/// card *turns* into dock orientation while it approaches.
+const SNAP_ATTRACTION_ANG_FREQ: f64 = 6.0;
+
+/// Angular approach cap (rad/s) of the magnetic attraction.
+const SNAP_ATTRACTION_MAX_OMEGA: f64 = 6.0;
+
+/// Fraction of the orientation error the dragged card corrects per
+/// update inside `orientation_radius` - an eased alignment instead of
+/// a hard rotation snap.
+const SNAP_ALIGN_GAIN: f64 = 0.5;
+
+/// Per-update ease of a free target's pose toward the dock when the
+/// simulation is off - the kinematic counterpart of the attraction
+/// servo.
+const SNAP_KINEMATIC_PULL: f64 = 0.12;
+
+/// How far the magnetic field reaches, as a multiple of
+/// `SnapConfig::radius`: attraction engages before the cards touch so
+/// an angled approach does not bump the target away first.
+const SNAP_FIELD_RATIO: f64 = 2.5;
+
+/// Velocity servo of the permanent link constraint (1/s): desired
+/// closing speed proportional to the anchor gap. Linked cards behave
+/// like one rigid body - each anchor chases its partner.
+const LINK_CONSTRAINT_FREQ: f64 = 10.0;
+
+/// Follow cap (px/s) of the link constraint: the same ceiling as
+/// `COUPLE_FOLLOW_SPEED`, so a fast yank stretches the link
+/// elastically until `tear_off_radius` rips it - identical tear
+/// semantics with and without the simulation.
+const LINK_CONSTRAINT_MAX_SPEED: f64 = COUPLE_FOLLOW_SPEED;
+
+/// Impulse gain of the link constraint - a velocity servo, so it
+/// converges without overshoot instead of pushing past coincidence.
+const LINK_CONSTRAINT_GAIN: f64 = 0.5;
+
+/// Angular servo of the link constraint (1/s) and its cap (rad/s):
+/// desired angular velocity proportional to the normal misalignment,
+/// locking the relative rotation of the pair - a slot anchor plus an
+/// antiparallel normal is a rigid joint in 2D.
+const LINK_CONSTRAINT_ANG_FREQ: f64 = 8.0;
+const LINK_CONSTRAINT_MAX_OMEGA: f64 = 8.0;
+
+/// Anchor distance (px) below which the link constraint stops
+/// pulling - the contact solver holds the snug fit, and the servo
+/// avoids fighting it into jitter.
+const LINK_CONSTRAINT_DEAD_ZONE: f64 = 0.3;
+
 /// Wraps an angle into the shortest-arc range `(-PI, PI]` - used for
 /// the rigid link transform's rotation delta.
 fn signed_arc(angle: RotationRad) -> RotationRad {
@@ -203,6 +283,57 @@ fn rect_vertices(bounds: &Rect<Pixels>) -> [Vec2<Pixels>; 4] {
         center + half,
         center + Vec2::new(-half.x, half.y),
     ]
+}
+
+/// Draws one free-slot marker at `point` (widget coordinates): an open
+/// ring for a coupleable anchor, a filled disc with halo for the
+/// active snap pair.
+fn draw_slot_marker(context: &gtk4::cairo::Context, point: Vec2<Pixels>, accent: gtk4::gdk::RGBA, paired: bool) {
+    let (x, y) = (point.x, point.y);
+    let (red, green, blue) = (f64::from(accent.red()), f64::from(accent.green()), f64::from(accent.blue()));
+    match paired {
+        true => {
+            context.arc(x, y, 6.0, 0.0, std::f64::consts::TAU);
+            context.set_source_rgba(red, green, blue, 0.95);
+            let _ = context.fill();
+            context.arc(x, y, 10.0, 0.0, std::f64::consts::TAU);
+            context.set_source_rgba(red, green, blue, 0.35);
+            let _ = context.stroke();
+        }
+        false => {
+            context.arc(x, y, 4.0, 0.0, std::f64::consts::TAU);
+            context.set_source_rgba(red, green, blue, 0.9);
+            let _ = context.stroke();
+        }
+    }
+}
+
+/// Separating-axis overlap of two convex world-space polygons. Edge
+/// contact is not an overlap: a touching pair reads a zero projection
+/// gap on the touching edge's axis, only a gap beyond
+/// `COUPLE_OVERLAP_EPSILON` separates - so docked cards pass while real
+/// interpenetration rejects.
+fn silhouettes_overlap(a: &[Vec2<Pixels>], b: &[Vec2<Pixels>]) -> bool {
+    let project = |polygon: &[Vec2<Pixels>], axis: &Vec2<Pixels>| {
+        polygon.iter().fold((f64::MAX, f64::MIN), |(min, max), vertex| {
+            let projection = axis.dot(vertex);
+            (min.min(projection), max.max(projection))
+        })
+    };
+    for polygon in [a, b] {
+        for index in 0..polygon.len() {
+            let axis = (polygon[(index + 1) % polygon.len()] - polygon[index]).perpendicular();
+            if axis.magnitude().as_f64() <= f64::EPSILON {
+                continue;
+            }
+            let (a_min, a_max) = project(a, &axis);
+            let (b_min, b_max) = project(b, &axis);
+            if a_max <= b_min + COUPLE_OVERLAP_EPSILON || b_max <= a_min + COUPLE_OVERLAP_EPSILON {
+                return false;
+            }
+        }
+    }
+    true
 }
 
 /// Midpoint plus outward normal of the `index`-th polygon edge. The
@@ -665,14 +796,12 @@ impl FloatingBoard {
                     rotation: Rotation::quantized((geometry.rotation.to_rotation_rad() + theta).normalized()),
                     scale: geometry.scale,
                 };
+                let outline = self.couple_outline(entry, &moved);
                 for other in &anchored {
                     let Some(other_entry) = cards.get(other) else {
                         continue;
                     };
-                    let overlap = self
-                        .couple_footprint(entry, &moved)
-                        .intersection(&self.couple_footprint(other_entry, &self.entry_geometry(other_entry)));
-                    if overlap.is_some_and(|rect| rect.width() > COUPLE_OVERLAP_EPSILON && rect.height() > COUPLE_OVERLAP_EPSILON) {
+                    if silhouettes_overlap(&outline, &self.couple_outline(other_entry, &self.entry_geometry(other_entry))) {
                         return Err(CoupleError::MergeOverlap(member.clone(), other.clone()));
                     }
                 }
@@ -688,12 +817,18 @@ impl FloatingBoard {
         Ok(())
     }
 
-    /// Footprint rect of `entry` under a hypothetical `geometry` - the
-    /// settled silhouette at the geometry's scale and rotation, used by
-    /// the merge-overlap check.
-    fn couple_footprint(&self, entry: &CardEntry, geometry: &CardGeometry) -> Rect<Pixels> {
-        let size = (self.sim_settled_size(entry) * geometry.scale.value()).rotated_bounds(geometry.rotation.to_rotation_rad());
-        Rect::centered(geometry.position.into(), size)
+    /// World-space silhouette outline of `entry` under a hypothetical
+    /// `geometry` - the merge-overlap test shape. A polygon, not a
+    /// rect: bounding boxes of slanted docks overlap heavily although
+    /// the silhouettes only touch edge to edge.
+    fn couple_outline(&self, entry: &CardEntry, geometry: &CardGeometry) -> Vec<Vec2<Pixels>> {
+        let scale = geometry.scale.value();
+        let rotation = geometry.rotation.to_rotation_rad();
+        let position = Vec2::from(geometry.position);
+        self.silhouette_vertices(entry)
+            .into_iter()
+            .map(|vertex| position + rotate_vec(vertex * scale, rotation))
+            .collect()
     }
 
     /// The slot's anchor in the card's unscaled local frame (center
@@ -731,6 +866,509 @@ impl FloatingBoard {
             if let Ok(card) = self.card(&master) {
                 self.emit_by_name::<()>(signal.name(), &[&card]);
             }
+        }
+    }
+
+    /// The card's slots that do not take part in a link - the
+    /// coupleable anchors a snap drag can grab.
+    fn free_slots(&self, id: &CardId, entry: &CardEntry) -> Vec<(SlotIndex, SlotConfig)> {
+        let couples = self.imp().couples.borrow();
+        entry
+            .config
+            .slots
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| !couples.slot_occupied(id, SlotIndex::new(*index)))
+            .map(|(index, slot)| (SlotIndex::new(index), *slot))
+            .collect()
+    }
+
+    /// Magnetic-snap handling for an in-flight card drag.
+    ///
+    /// A linked card tracks the pointer while its component follows at
+    /// a bounded speed (compliant link): slow drags move the group 1:1,
+    /// a pull that outruns the follow stretches the slot pair, and a
+    /// stretch past `tear_off_radius` releases every link (deferred to
+    /// `torn_links` - `decouple` mutates the graph and emits signals).
+    /// Free cards search for the nearest free slot pair inside
+    /// `SnapConfig::radius` and pull toward it - translation first, the
+    /// orientation snap once inside `orientation_radius`.
+    fn update_snap_drag(
+        &self,
+        id: &CardId,
+        entry: &CardEntry,
+        _gesture: &GestureDrag,
+        position: &mut CardPosition,
+        rotation_delta: &mut RotationRad,
+        torn_links: &mut Vec<LinkId>,
+    ) {
+        let dt = {
+            let mut guard = self.imp().snap_drag.borrow_mut();
+            let Some(drag) = guard.as_mut().filter(|drag| drag.dragged == *id) else {
+                return;
+            };
+            let dt = drag.last.elapsed().as_secs_f64().min(0.1);
+            drag.last = Instant::now();
+            dt
+        };
+        let links = self.imp().couples.borrow().links_of(id);
+        let torn = self.imp().snap_drag.borrow().as_ref().is_some_and(|drag| drag.torn);
+        if !links.is_empty() && !torn {
+            let ops = entry.config.couple_ops;
+            let pull = Vec2::from(*position) - Vec2::from(entry.position.get());
+            // A link is compliant, not rigid: the formation follows
+            // the pull at bounded speed while the card tracks the
+            // pointer. A slow drag keeps every slot pair closed - the
+            // group moves 1:1, unbounded. A pull that outruns the
+            // follow stretches the slot pair, and a stretch beyond
+            // `tear_off_radius` rips the card free (deferred to
+            // `torn_links` - `decouple` mutates the graph and emits
+            // signals).
+            let magnitude = pull.magnitude().as_f64();
+            let member_step = match (ops.move_scope, ops.tear_off) {
+                // With the sim on the members stay dynamic and the
+                // link constraint carries them - no kinematic step.
+                _ if self.sim_config().enabled => Vec2::ZERO,
+                (OpScope::Group, false) => pull,
+                (OpScope::Group, true) => {
+                    let allowed = COUPLE_FOLLOW_SPEED * dt;
+                    match magnitude > allowed && magnitude > f64::EPSILON {
+                        true => pull * (allowed / magnitude),
+                        false => pull,
+                    }
+                }
+                (OpScope::Member, _) => Vec2::ZERO,
+            };
+            if member_step.magnitude().as_f64() > 0.0 {
+                let component = self.imp().couples.borrow().component_of(id);
+                let cards = self.imp().cards.borrow();
+                for member in component.iter().filter(|member| *member != id) {
+                    if let Some(member_entry) = cards.get(member) {
+                        member_entry.position.set(member_entry.position.get().translated(member_step));
+                        self.apply_position(member_entry);
+                    }
+                }
+            }
+            // `Member` without tear-off is fully rigid: the card itself
+            // stays pinned, its links never let it move.
+            if matches!((ops.move_scope, ops.tear_off), (OpScope::Member, false)) {
+                *position = entry.position.get();
+            }
+            // The stretch the pull leaves: the card's slot anchor at
+            // the pointer pose versus each partner's anchor after the
+            // follow step - beyond `tear_off_radius` the link rips.
+            if ops.tear_off {
+                let target = Vec2::from(*position);
+                let rotation = entry.rotation.get();
+                let scale = entry.scale.get().value();
+                let cards = self.imp().cards.borrow();
+                let stretched = links.iter().any(|link| {
+                    let (mine, theirs) = match link.a.card == *id {
+                        true => (&link.a, &link.b),
+                        false => (&link.b, &link.a),
+                    };
+                    let Some(partner_entry) = cards.get(&theirs.card) else {
+                        return false;
+                    };
+                    let (Ok((offset_mine, _)), Ok((offset_theirs, _))) = (
+                        self.slot_local_geometry(id, entry, mine.slot),
+                        self.slot_local_geometry(&theirs.card, partner_entry, theirs.slot),
+                    ) else {
+                        return false;
+                    };
+                    let anchor_mine = target + rotate_vec(offset_mine * scale, rotation);
+                    let anchor_theirs =
+                        Vec2::from(partner_entry.position.get()) + rotate_vec(offset_theirs * partner_entry.scale.get().value(), partner_entry.rotation.get());
+                    anchor_mine.distance_f64(&anchor_theirs) > ops.tear_off_radius.as_f64()
+                });
+                if stretched {
+                    if let Some(drag) = self.imp().snap_drag.borrow_mut().as_mut() {
+                        drag.torn = true;
+                    }
+                    torn_links.extend(links.iter().map(|link| link.id));
+                }
+            }
+            self.queue_slot_overlay();
+            return;
+        }
+
+        let snap = entry.config.couple_ops.snap;
+        let candidate = match self
+            .snap_candidate(id, entry, position)
+            .filter(|candidate| candidate.distance <= snap.radius.as_f64())
+        {
+            Some(candidate) => Some(candidate),
+            // Hysteresis: once engaged, the pair holds until the raw
+            // intent leaves the field - a threshold straddling the
+            // engage radius would flap the card between its pulled
+            // and raw pose every update.
+            None => self
+                .imp()
+                .snap_drag
+                .borrow()
+                .as_ref()
+                .and_then(|drag| drag.candidate.clone())
+                .and_then(|engaged| {
+                    self.snap_pair_distance(id, entry, position, &engaged)
+                        .filter(|distance| *distance <= snap.radius.as_f64() * SNAP_FIELD_RATIO)
+                        .map(|distance| SnapCandidate { distance, ..engaged })
+                }),
+        };
+        let mut aligned = false;
+        if let Some(candidate) = &candidate
+            && let (Ok((offset_a, normal_a)), Ok(anchor_b)) =
+                (self.slot_local_geometry(id, entry, candidate.slot_a), self.slot_anchor(&candidate.card_b, candidate.slot_b))
+        {
+            let rotation = entry.rotation.get();
+            let anchor_a = Vec2::from(*position) + rotate_vec(offset_a * entry.scale.get().value(), rotation);
+            let normal_a = (rotation + normal_a).normalized();
+            if candidate.distance <= snap.orientation_radius.as_f64() {
+                // Orientation stage: ease toward antiparallel normals
+                // (a fraction per update) instead of a hard snap -
+                // the card settles into dock orientation.
+                let theta = signed_arc(anchor_b.1 + RotationRad::HALF_TURN - normal_a) * SNAP_ALIGN_GAIN;
+                *position = CardPosition::from(anchor_b.0 + rotate_vec(Vec2::from(*position) - anchor_a, theta));
+                *rotation_delta = theta;
+                aligned = true;
+            } else {
+                // Translation stage: close the gap between the slots.
+                *position = CardPosition::from(Vec2::from(*position) + (anchor_b.0 - anchor_a));
+            }
+            self.snap_target_alignment(id, entry, candidate, normal_a);
+        }
+        if let Some(drag) = self.imp().snap_drag.borrow_mut().as_mut() {
+            drag.candidate = candidate.map(|mut candidate| {
+                candidate.aligned = aligned;
+                candidate
+            });
+        }
+        self.queue_slot_overlay();
+    }
+
+    /// The nearest free-slot pair between the dragged card and a card
+    /// outside its component, polarity-compatible and sticky-space
+    /// matched - `None` without candidates.
+    fn snap_candidate(&self, id: &CardId, entry: &CardEntry, position: &CardPosition) -> Option<SnapCandidate> {
+        let dragged_free = self.free_slots(id, entry);
+        if dragged_free.is_empty() {
+            return None;
+        }
+        let component = self.imp().couples.borrow().component_of(id);
+        // After a tear-off the former component stays off-limits for
+        // the rest of this drag - re-snapping to the just-ripped group
+        // would feel like the move got stuck.
+        let torn_peers = match self.imp().snap_drag.borrow().as_ref() {
+            Some(drag) if drag.torn && drag.dragged == *id => drag.peers.iter().cloned().collect::<BTreeSet<CardId>>(),
+            _ => BTreeSet::new(),
+        };
+        let cards = self.imp().cards.borrow();
+        let rotation = entry.rotation.get();
+        let scale = entry.scale.get().value();
+        let mut best: Option<SnapCandidate> = None;
+        for (slot_a, config_a) in &dragged_free {
+            let Ok((offset_a, _)) = self.slot_local_geometry(id, entry, *slot_a) else {
+                continue;
+            };
+            let anchor_a = Vec2::from(*position) + rotate_vec(offset_a * scale, rotation);
+            for (other_id, other) in cards.iter() {
+                if other_id == id || component.contains(other_id) || torn_peers.contains(other_id) || other.sticky.get() != entry.sticky.get() {
+                    continue;
+                }
+                for (slot_b, config_b) in self.free_slots(other_id, other) {
+                    if !config_a.polarity.accepts(config_b.polarity) {
+                        continue;
+                    }
+                    let Ok((offset_b, _)) = self.slot_local_geometry(other_id, other, slot_b) else {
+                        continue;
+                    };
+                    let anchor_b = Vec2::from(other.position.get()) + rotate_vec(offset_b * other.scale.get().value(), other.rotation.get());
+                    let distance = anchor_a.distance_f64(&anchor_b);
+                    if best.as_ref().is_none_or(|candidate| distance < candidate.distance) {
+                        best = Some(SnapCandidate {
+                            slot_a: *slot_a,
+                            card_b: other_id.clone(),
+                            slot_b,
+                            distance,
+                            aligned: false,
+                        });
+                    }
+                }
+            }
+        }
+        best
+    }
+
+    /// Raw distance of a previously engaged slot pair - `None` once it
+    /// stopped being coupleable (slot taken, partner gone, sticky
+    /// flip). Keeps the engaged candidate alive through the hysteresis
+    /// band between engage radius and field edge.
+    fn snap_pair_distance(&self, id: &CardId, entry: &CardEntry, position: &CardPosition, candidate: &SnapCandidate) -> Option<f64> {
+        {
+            let couples = self.imp().couples.borrow();
+            if couples.slot_occupied(id, candidate.slot_a) || couples.slot_occupied(&candidate.card_b, candidate.slot_b) {
+                return None;
+            }
+        }
+        let cards = self.imp().cards.borrow();
+        let other = cards.get(&candidate.card_b)?;
+        if other.sticky.get() != entry.sticky.get() {
+            return None;
+        }
+        let (offset_a, _) = self.slot_local_geometry(id, entry, candidate.slot_a).ok()?;
+        let (offset_b, _) = self.slot_local_geometry(&candidate.card_b, other, candidate.slot_b).ok()?;
+        let anchor_a = Vec2::from(*position) + rotate_vec(offset_a * entry.scale.get().value(), entry.rotation.get());
+        let anchor_b = Vec2::from(other.position.get()) + rotate_vec(offset_b * other.scale.get().value(), other.rotation.get());
+        Some(anchor_a.distance_f64(&anchor_b))
+    }
+
+    /// Gently turns a free-moving snap *target* into dock alignment
+    /// while the dragged card approaches - the kinematic counterpart
+    /// of `sim_snap_attraction`, engaged only when the simulation is
+    /// off. Singleton, non-sticky targets only: a linked target can
+    /// only move coherently with its component, which belongs to the
+    /// group ops (P3), not to the drag.
+    fn snap_target_alignment(&self, id: &CardId, entry: &CardEntry, candidate: &SnapCandidate, normal_a: RotationRad) {
+        if self.sim_config().enabled {
+            return;
+        }
+        if !self.imp().couples.borrow().links_of(&candidate.card_b).is_empty() {
+            return;
+        }
+        let cards = self.imp().cards.borrow();
+        let Some(other) = cards.get(&candidate.card_b) else {
+            return;
+        };
+        if other.sticky.get() != entry.sticky.get() || other.card.id() == *id {
+            return;
+        }
+        let Ok((offset_b, normal_b)) = self.slot_local_geometry(&candidate.card_b, other, candidate.slot_b) else {
+            return;
+        };
+        let Ok((offset_a, _)) = self.slot_local_geometry(id, entry, candidate.slot_a) else {
+            return;
+        };
+        let rotation = other.rotation.get();
+        let scale = other.scale.get().value();
+        let anchor_b = Vec2::from(other.position.get()) + rotate_vec(offset_b * scale, rotation);
+        let anchor_a = Vec2::from(entry.position.get()) + rotate_vec(offset_a * entry.scale.get().value(), entry.rotation.get());
+        let theta = signed_arc(normal_a + RotationRad::HALF_TURN - (rotation + normal_b).normalized()) * SNAP_KINEMATIC_PULL;
+        if theta.as_f64().abs() > f64::EPSILON {
+            let rendered = rotation + theta + self.card_view(other).rotation;
+            other.rotation_widget.set_rotation(SmearorRotation::from(rendered));
+        }
+        let gap = anchor_a - anchor_b;
+        if gap.magnitude().as_f64() > SNAP_ATTRACTION_DEAD_ZONE {
+            other.position.set(other.position.get().translated(gap * SNAP_KINEMATIC_PULL));
+            self.apply_position(other);
+        }
+    }
+
+    /// Every free-slot pair between the dragged card and any other card
+    /// that already coincides at release - distance within
+    /// `COUPLE_COINCIDENCE`, normals antiparallel within
+    /// `COUPLE_ALIGNMENT`, nearest first. A vertex-docked card (the hex
+    /// pocket) can mate two links at once; `couple` re-verifies each
+    /// pair, so stale entries degrade to rejected instead of corrupt.
+    fn snap_commit_pairs(&self, id: &CardId, entry: &CardEntry) -> Vec<(SlotIndex, CardId, SlotIndex)> {
+        let dragged_free = self.free_slots(id, entry);
+        let cards = self.imp().cards.borrow();
+        let rotation = entry.rotation.get();
+        let scale = entry.scale.get().value();
+        let mut pairs: Vec<(f64, SlotIndex, CardId, SlotIndex)> = Vec::new();
+        for (slot_a, config_a) in &dragged_free {
+            let Ok((offset_a, normal_a)) = self.slot_local_geometry(id, entry, *slot_a) else {
+                continue;
+            };
+            let anchor_a = Vec2::from(entry.position.get()) + rotate_vec(offset_a * scale, rotation);
+            let normal_a = (rotation + normal_a).normalized();
+            for (other_id, other) in cards.iter() {
+                if other_id == id || other.sticky.get() != entry.sticky.get() {
+                    continue;
+                }
+                for (slot_b, config_b) in self.free_slots(other_id, other) {
+                    if !config_a.polarity.accepts(config_b.polarity) {
+                        continue;
+                    }
+                    let Ok((offset_b, normal_b)) = self.slot_local_geometry(other_id, other, slot_b) else {
+                        continue;
+                    };
+                    let anchor_b = Vec2::from(other.position.get()) + rotate_vec(offset_b * other.scale.get().value(), other.rotation.get());
+                    let distance = anchor_a.distance_f64(&anchor_b);
+                    let antiparallel = signed_arc((other.rotation.get() + normal_b).normalized() + RotationRad::HALF_TURN - normal_a)
+                        .as_f64()
+                        .abs();
+                    if distance <= COUPLE_COINCIDENCE.as_f64() && antiparallel <= COUPLE_ALIGNMENT.as_f64() {
+                        pairs.push((distance, *slot_a, other_id.clone(), slot_b));
+                    }
+                }
+            }
+        }
+        pairs.sort_by(|a, b| a.0.total_cmp(&b.0));
+        pairs.into_iter().map(|(_, slot_a, card_b, slot_b)| (slot_a, card_b, slot_b)).collect()
+    }
+
+    /// Redraws the snap overlay (slot markers + ghost pose).
+    pub(crate) fn queue_slot_overlay(&self) {
+        if let Some(area) = self.imp().slot_overlay.get() {
+            area.queue_draw();
+        }
+    }
+
+    /// Closes the residual anchor gaps of every link in the card's
+    /// component: relaxation passes distributing each gap
+    /// half-and-half between the pair (the whole step onto the
+    /// non-sticky side when one is sticky). Multi-link pockets settle
+    /// flush across all their slots at once. The sim's link
+    /// constraint does this continuously; with the sim off this runs
+    /// once at commit.
+    fn snug_component_links(&self, id: &CardId) {
+        let links: Vec<Link> = {
+            let couples = self.imp().couples.borrow();
+            let component = couples.component_of(id);
+            couples.links().filter(|link| component.contains(&link.a.card)).cloned().collect()
+        };
+        if links.is_empty() {
+            return;
+        }
+        let cards = self.imp().cards.borrow();
+        let mut moved: BTreeSet<CardId> = BTreeSet::new();
+        for _ in 0..6 {
+            for link in &links {
+                let (Some(entry_a), Some(entry_b)) = (cards.get(&link.a.card), cards.get(&link.b.card)) else {
+                    continue;
+                };
+                let (Ok((offset_a, _)), Ok((offset_b, _))) = (
+                    self.slot_local_geometry(&link.a.card, entry_a, link.a.slot),
+                    self.slot_local_geometry(&link.b.card, entry_b, link.b.slot),
+                ) else {
+                    continue;
+                };
+                let anchor = |entry: &CardEntry, offset: Vec2<Pixels>| {
+                    Vec2::from(entry.position.get()) + rotate_vec(offset * entry.scale.get().value(), entry.rotation.get())
+                };
+                let gap = anchor(entry_a, offset_a) - anchor(entry_b, offset_b);
+                if gap.magnitude().as_f64() < 0.1 {
+                    continue;
+                }
+                // Sticky anchors absolutely - the free side closes the
+                // whole gap.
+                let step = gap * 0.5;
+                let (step_a, step_b) = match (entry_a.sticky.get(), entry_b.sticky.get()) {
+                    (false, true) => (-gap, Vec2::ZERO),
+                    (true, false) => (Vec2::ZERO, gap),
+                    _ => (-step, step),
+                };
+                for (entry, step) in [(entry_a, step_a), (entry_b, step_b)] {
+                    if step.magnitude().as_f64() <= f64::EPSILON {
+                        continue;
+                    }
+                    entry.position.set(entry.position.get().translated(step));
+                    self.apply_position(entry);
+                    moved.insert(entry.card.id());
+                }
+            }
+        }
+        drop(cards);
+        for card_id in moved {
+            if let Some(entry) = self.imp().cards.borrow().get(&card_id) {
+                entry.card.emit_card_moved();
+            }
+        }
+    }
+
+    /// `DrawingArea` draw function of the snap overlay: free-slot
+    /// markers on every coupleable card plus the ghost pose of the
+    /// snap candidate while a snap drag is in flight.
+    pub(crate) fn draw_slot_overlay(&self, context: &gtk4::cairo::Context) {
+        let Some(drag) = self.imp().snap_drag.borrow().clone() else {
+            return;
+        };
+        let cards = self.imp().cards.borrow();
+        let Some(dragged) = cards.get(&drag.dragged) else {
+            return;
+        };
+        let accent = self
+            .imp()
+            .slot_overlay
+            .get()
+            .map(|area| area.color())
+            .unwrap_or_else(|| gtk4::gdk::RGBA::new(0.3, 0.6, 1.0, 1.0));
+        let widget = self.widget_bounds();
+        let component = self.imp().couples.borrow().component_of(&drag.dragged);
+        context.set_line_width(2.0);
+        for (other_id, other) in cards.iter() {
+            // Same-component slots cannot be linked - no marker.
+            if component.contains(other_id) && other_id != &drag.dragged {
+                continue;
+            }
+            for (slot, _config) in self.free_slots(other_id, other) {
+                let Ok((offset, _)) = self.slot_local_geometry(other_id, other, slot) else {
+                    continue;
+                };
+                let anchor = Vec2::from(other.position.get()) + rotate_vec(offset * other.scale.get().value(), other.rotation.get());
+                let point = self.card_view(other).to_widget(anchor, widget);
+                let paired = drag.candidate.as_ref().is_some_and(|candidate| {
+                    (*other_id == drag.dragged && candidate.slot_a == slot) || (*other_id == candidate.card_b && candidate.slot_b == slot)
+                });
+                draw_slot_marker(context, point, accent, paired);
+            }
+        }
+        if let Some(candidate) = &drag.candidate
+            && dragged.config.couple_ops.snap.preview
+        {
+            self.draw_snap_ghost(context, dragged, candidate, accent, widget);
+        }
+    }
+
+    /// The ghost: the dragged card's silhouette at its landing pose -
+    /// the rigid link transform resolved against the candidate slot.
+    fn draw_snap_ghost(&self, context: &gtk4::cairo::Context, entry: &CardEntry, candidate: &SnapCandidate, accent: gtk4::gdk::RGBA, widget: Rect<Pixels>) {
+        let (Ok((offset_a, normal_a)), Ok(anchor_b)) = (
+            self.slot_local_geometry(&entry.card.id(), entry, candidate.slot_a),
+            self.slot_anchor(&candidate.card_b, candidate.slot_b),
+        ) else {
+            return;
+        };
+        let rotation = entry.rotation.get();
+        let scale = entry.scale.get().value();
+        let anchor_a = Vec2::from(entry.position.get()) + rotate_vec(offset_a * scale, rotation);
+        let theta = signed_arc(anchor_b.1 + RotationRad::HALF_TURN - (rotation + normal_a).normalized());
+        let ghost_position = anchor_b.0 + rotate_vec(Vec2::from(entry.position.get()) - anchor_a, theta);
+        let ghost_rotation = rotation + theta;
+        let view = self.card_view(entry);
+        let mut first = true;
+        context.new_path();
+        for vertex in self.silhouette_vertices(entry) {
+            let point = view.to_widget(ghost_position + rotate_vec(vertex * scale, ghost_rotation), widget);
+            match first {
+                true => {
+                    context.move_to(point.x, point.y);
+                    first = false;
+                }
+                false => context.line_to(point.x, point.y),
+            }
+        }
+        context.close_path();
+        context.set_source_rgba(accent.red().into(), accent.green().into(), accent.blue().into(), 0.18);
+        let _ = context.fill_preserve();
+        context.set_source_rgba(accent.red().into(), accent.green().into(), accent.blue().into(), 0.85);
+        context.set_dash(&[6.0, 4.0], 0.0);
+        context.set_line_width(2.0);
+        let _ = context.stroke();
+        context.set_dash(&[], 0.0);
+    }
+
+    /// The card's silhouette as a local-space polygon (unscaled, center
+    /// origin): exact for polygonal shapes, sampled for the curved
+    /// ones - the ghost outline.
+    fn silhouette_vertices(&self, entry: &CardEntry) -> Vec<Vec2<Pixels>> {
+        let bounds = Rect::centered(Vec2::ZERO, self.sim_settled_size(entry));
+        match entry.config.shape {
+            CardShape::Rectangle => rect_vertices(&bounds).to_vec(),
+            CardShape::Circle | CardShape::Annulus => ring_vertices(bounds.width() / 2.0),
+            CardShape::Semicircle => dome_vertices(&bounds),
+            CardShape::Hexagon => Hexagon::inscribed_in(&bounds, PolygonOrientation::FlatTop).vertices().to_vec(),
+            CardShape::Octagon => Octagon::inscribed_in(&bounds, PolygonOrientation::FlatTop).vertices().to_vec(),
         }
     }
 
@@ -2026,6 +2664,45 @@ impl FloatingBoard {
             entry.sim_dragging.set(true);
             entry.sim_velocity.set(Vec2::ZERO);
             entry.sim_sample.replace(None);
+            // Snap tracking engages when the drag can couple (free slots)
+            // or tear off (existing links).
+            let linked = !self.imp().couples.borrow().links_of(id).is_empty();
+            if linked || !self.free_slots(id, entry).is_empty() {
+                // A group move drives the other component members by
+                // pose: pin them pose-owned so the simulation follows
+                // instead of writing its stale body poses back. With
+                // the sim on they stay `Dynamic` instead - the link
+                // constraint carries them physically, collisions
+                // included.
+                let sim_on = self.sim_config().enabled;
+                let cards = self.imp().cards.borrow();
+                let peers: Vec<CardId> = self
+                    .imp()
+                    .couples
+                    .borrow()
+                    .component_of(id)
+                    .into_iter()
+                    .filter(|member| member != id)
+                    .filter(|member| {
+                        if let Some(member_entry) = cards.get(member) {
+                            if !sim_on {
+                                member_entry.pose_owners.set(member_entry.pose_owners.get() + 1);
+                            }
+                            true
+                        } else {
+                            false
+                        }
+                    })
+                    .collect();
+                self.imp().snap_drag.replace(Some(SnapDrag {
+                    dragged: id.clone(),
+                    candidate: None,
+                    torn: false,
+                    peers,
+                    last: Instant::now(),
+                }));
+                self.queue_slot_overlay();
+            }
         }
     }
 
@@ -2040,26 +2717,50 @@ impl FloatingBoard {
     /// taken straight from the event's surface coordinates, which are
     /// independent of the widget's own transform.
     fn on_card_drag_update(&self, id: &CardId, gesture: &GestureDrag, offset: Vec2<Pixels>) {
+        let mut torn_links = Vec::new();
         {
             let cards = self.imp().cards.borrow();
             let Some(entry) = cards.get(id) else {
                 return;
             };
             let delta = self.drag_delta(gesture, offset, entry);
-            let position = entry.drag_start.get().translated(delta);
+            let mut position = entry.drag_start.get().translated(delta);
+            let mut rotation_delta = RotationRad::ZERO;
+            self.update_snap_drag(id, entry, gesture, &mut position, &mut rotation_delta, &mut torn_links);
             debug!(card = %id, delta = ?delta, position = ?(position.x().as_f64(), position.y().as_f64()), "drag update");
             entry.position.set(position);
             self.apply_position(entry);
+            if rotation_delta != RotationRad::ZERO {
+                let rendered = entry.rotation.get() + rotation_delta + self.card_view(entry).rotation;
+                entry.rotation_widget.set_rotation(SmearorRotation::from(rendered));
+            }
             if entry.config.bounds_mode == BoundsMode::Contained {
                 self.clamp_entry(entry);
             }
             self.track_sim_velocity(entry, gesture);
+        }
+        // Deferred out of the `cards` borrow: `decouple` mutates the graph
+        // and emits signals whose handlers may call back into the board.
+        for link in torn_links {
+            if let Err(error) = self.decouple(link) {
+                warn!(card = %id, %error, "tear-off decouple failed");
+            }
         }
         self.emit_geometry_changed();
     }
 
     fn on_card_drag_end(&self, id: &CardId, gesture: &GestureDrag, offset: Vec2<Pixels>) {
         self.on_card_drag_update(id, gesture, offset);
+        let snap = self.imp().snap_drag.borrow_mut().take();
+        if let Some(drag) = &snap {
+            let cards = self.imp().cards.borrow();
+            for peer in &drag.peers {
+                if let Some(member_entry) = cards.get(peer) {
+                    member_entry.pose_owners.set(member_entry.pose_owners.get().saturating_sub(1));
+                }
+            }
+        }
+        self.queue_slot_overlay();
         let card = {
             let cards = self.imp().cards.borrow();
             let Some(entry) = cards.get(id) else {
@@ -2067,8 +2768,12 @@ impl FloatingBoard {
             };
             // The end event's gesture offset can be unreliable (its
             // reference space moved with the card): the last workspace
-            // pointer sample is the trustworthy release point.
-            if let (Some((_, now)), Some(grab)) = (*entry.sim_sample.borrow(), entry.drag_grab.get()) {
+            // pointer sample is the trustworthy release point. With an
+            // engaged snap candidate the pulled pose wins instead - it
+            // is where the card visually stands and where `couple`
+            // below expects it.
+            let snapped = snap.as_ref().is_some_and(|drag| drag.candidate.is_some());
+            if let (Some((_, now)), Some(grab), false) = (*entry.sim_sample.borrow(), entry.drag_grab.get(), snapped) {
                 entry.position.set(entry.drag_start.get().translated(now - grab));
                 self.apply_position(entry);
             }
@@ -2080,6 +2785,39 @@ impl FloatingBoard {
         };
         card.emit_card_moved();
         self.emit_geometry_changed();
+        // Snap commit: the engaged candidate links first (the magnet
+        // held it into place), then every other coincident slot pair -
+        // a vertex-docked card can close two links at once (the hex
+        // pocket). `couple` re-verifies and rejects stale candidates.
+        if let Some(drag) = snap.filter(|drag| drag.dragged == *id) {
+            let mut pairs: Vec<(SlotIndex, CardId, SlotIndex)> = Vec::new();
+            if let Some(candidate) = &drag.candidate {
+                pairs.push((candidate.slot_a, candidate.card_b.clone(), candidate.slot_b));
+            }
+            {
+                let cards = self.imp().cards.borrow();
+                if let Some(entry) = cards.get(id) {
+                    for pair in self.snap_commit_pairs(id, entry) {
+                        if !pairs.contains(&pair) {
+                            pairs.push(pair);
+                        }
+                    }
+                }
+            }
+            let mut linked = false;
+            for (slot_a, card_b, slot_b) in pairs {
+                match self.couple(id, slot_a, &card_b, slot_b) {
+                    Ok(_) => linked = true,
+                    Err(error) => debug!(card = %id, %error, "snap commit rejected"),
+                }
+            }
+            // Without the sim, snug the committed component flush in
+            // one relaxation pass - with the sim the link constraint
+            // settles it continuously.
+            if linked && !self.sim_config().enabled {
+                self.snug_component_links(id);
+            }
+        }
     }
 
     /// Captures the pointer's board position and the current scale at
@@ -3359,6 +4097,8 @@ impl FloatingBoard {
             }
             self.sim_sync_walls(&mut sim);
             if dt > Duration::ZERO {
+                self.sim_snap_attraction(&mut sim, &cards);
+                self.sim_link_constraints(&mut sim, &cards);
                 sim.step(dt);
             }
 
@@ -3379,6 +4119,12 @@ impl FloatingBoard {
         }
         if changed {
             self.emit_geometry_changed();
+            // Sim motion moved card poses (attraction, bumps): the
+            // slot markers must track - the overlay otherwise only
+            // redraws on drag updates and would freeze mid-drag.
+            if self.imp().snap_drag.borrow().is_some() {
+                self.queue_slot_overlay();
+            }
         }
     }
 
@@ -3411,6 +4157,172 @@ impl FloatingBoard {
             .filter_map(|body| cards.values().find(|entry| entry.body_id.get() == Some(body)))
             .map(|entry| entry.card.clone())
             .collect()
+    }
+
+    /// The dock servo of the magnetic coupling: while a snap
+    /// candidate stands inside the field (`SnapConfig::radius` x
+    /// `SNAP_FIELD_RATIO`), a velocity servo drives the slot anchors
+    /// of both cards toward coincidence and their normals toward
+    /// antiparallel - impulses applied at the slot anchors, so the
+    /// pull also torques the cards into dock orientation. `Dynamic`
+    /// bodies only; the kinematic drag is immune by nature. Each
+    /// side's impulse is divided by its component's member count, so
+    /// docking against an existing group pulls gently - the link
+    /// constraint inside the group redistributes the pull.
+    fn sim_snap_attraction(&self, sim: &mut World<Pixels>, cards: &std::cell::Ref<'_, std::collections::BTreeMap<CardId, CardEntry>>) {
+        let Some(drag) = self.imp().snap_drag.borrow().clone() else {
+            return;
+        };
+        let Some(entry) = cards.get(&drag.dragged) else {
+            return;
+        };
+        let Some(candidate) = self.snap_candidate(&drag.dragged, entry, &entry.position.get()) else {
+            return;
+        };
+        let field = entry.config.couple_ops.snap.radius.as_f64() * SNAP_FIELD_RATIO;
+        if candidate.distance > field {
+            return;
+        }
+        let Some(target) = cards.get(&candidate.card_b) else {
+            return;
+        };
+        if target.sticky.get() != entry.sticky.get() {
+            return;
+        }
+        let (Ok((offset_a, normal_a)), Ok((offset_b, normal_b))) = (
+            self.slot_local_geometry(&drag.dragged, entry, candidate.slot_a),
+            self.slot_local_geometry(&candidate.card_b, target, candidate.slot_b),
+        ) else {
+            return;
+        };
+        let normal_a = (entry.rotation.get() + normal_a).normalized();
+        let normal_b = (target.rotation.get() + normal_b).normalized();
+        let world_anchor =
+            |entry: &CardEntry, offset: Vec2<Pixels>| Vec2::from(entry.position.get()) + rotate_vec(offset * entry.scale.get().value(), entry.rotation.get());
+        let anchors = [world_anchor(entry, offset_a), world_anchor(target, offset_b)];
+        // Each side is pulled toward the *other's* anchor, its share
+        // divided by the component's member count - a link constraint
+        // inside the group carries the pull to every member, and
+        // docking against a heavy group stays gentle.
+        let couples = self.imp().couples.borrow();
+        for (body_id, card, my_anchor, other_anchor, my_normal, other_normal) in [
+            (entry.body_id.get(), &drag.dragged, anchors[0], anchors[1], normal_a, normal_b),
+            (target.body_id.get(), &candidate.card_b, anchors[1], anchors[0], normal_b, normal_a),
+        ] {
+            let Some(body_id) = body_id else {
+                continue;
+            };
+            let share = couples.component_of(card).len().max(1) as f64;
+            let Some(impulse) = ({
+                let Some(body) = sim.body_mut(body_id) else {
+                    continue;
+                };
+                let Mobility::Dynamic { mass, .. } = body.mobility else {
+                    continue;
+                };
+                let gap = other_anchor - my_anchor;
+                let lever = my_anchor - body.position;
+                let point_velocity = body.velocity + lever.perpendicular() * body.angular_velocity.as_f64();
+                // Linear servo: desired speed proportional to the
+                // gap, capped, easing to zero at coincidence.
+                let mut desired = gap * SNAP_ATTRACTION_FREQ;
+                if desired.magnitude().as_f64() > SNAP_ATTRACTION_MAX_SPEED {
+                    desired = desired * (SNAP_ATTRACTION_MAX_SPEED / desired.magnitude().as_f64());
+                }
+                // Angular servo: desired angular velocity proportional
+                // to the normal misalignment - the card turns into
+                // dock orientation while it approaches.
+                let misalign = signed_arc(other_normal + RotationRad::HALF_TURN - my_normal).as_f64();
+                let desired_omega = (misalign * SNAP_ATTRACTION_ANG_FREQ).clamp(-SNAP_ATTRACTION_MAX_OMEGA, SNAP_ATTRACTION_MAX_OMEGA);
+                body.angular_velocity = Radians::new(body.angular_velocity.as_f64() + (desired_omega - body.angular_velocity.as_f64()) * SNAP_SERVO_GAIN);
+                (gap.magnitude().as_f64() > SNAP_ATTRACTION_DEAD_ZONE).then(|| (desired - point_velocity) * (mass.as_f64() / share) * SNAP_SERVO_GAIN)
+            }) else {
+                continue;
+            };
+            sim.apply_impulse(body_id, impulse, my_anchor);
+        }
+        drop(couples);
+    }
+
+    /// Every `Link` behaves like a rigid joint: a velocity servo at
+    /// each slot anchor keeps the anchor pair coincident, and an
+    /// angular servo keeps the normals antiparallel - anchor plus
+    /// locked orientation is a rigid joint in 2D. `Dynamic` bodies
+    /// only: a kinematic endpoint (the dragged card, or a pinned
+    /// peer while the sim is off) is the reference the dynamic side
+    /// is pulled toward. The follow cap equals `COUPLE_FOLLOW_SPEED`,
+    /// so a fast yank stretches the link elastically until
+    /// `tear_off_radius` rips it - the same contract the kinematic
+    /// follow enforces with the sim off, plus real force propagation
+    /// through a component (pulling one member carries its group)
+    /// and a permanently snug fit across multi-link pockets.
+    fn sim_link_constraints(&self, sim: &mut World<Pixels>, cards: &std::cell::Ref<'_, std::collections::BTreeMap<CardId, CardEntry>>) {
+        // Under a `Member`-scope drag the dragged (kinematic) card
+        // resists its links instead of carrying the component: skip
+        // its links so the servo does not fake a group move - the
+        // peers stay, the stretch grows, the link tears.
+        let member_drag = self
+            .imp()
+            .snap_drag
+            .borrow()
+            .as_ref()
+            .filter(|drag| !drag.torn)
+            .map(|drag| drag.dragged.clone())
+            .filter(|dragged| cards.get(dragged).is_some_and(|entry| entry.config.couple_ops.move_scope == OpScope::Member));
+        let links: Vec<Link> = self.imp().couples.borrow().links().cloned().collect();
+        for link in links {
+            if member_drag.as_ref().is_some_and(|dragged| link.a.card == *dragged || link.b.card == *dragged) {
+                continue;
+            }
+            let (Some(entry_a), Some(entry_b)) = (cards.get(&link.a.card), cards.get(&link.b.card)) else {
+                continue;
+            };
+            let (Ok((offset_a, normal_a)), Ok((offset_b, normal_b))) = (
+                self.slot_local_geometry(&link.a.card, entry_a, link.a.slot),
+                self.slot_local_geometry(&link.b.card, entry_b, link.b.slot),
+            ) else {
+                continue;
+            };
+            let world = |entry: &CardEntry, offset: Vec2<Pixels>, normal: RotationRad| {
+                (
+                    Vec2::from(entry.position.get()) + rotate_vec(offset * entry.scale.get().value(), entry.rotation.get()),
+                    (entry.rotation.get() + normal).normalized(),
+                )
+            };
+            let (anchor_a, normal_a) = world(entry_a, offset_a, normal_a);
+            let (anchor_b, normal_b) = world(entry_b, offset_b, normal_b);
+            for (body_id, mine, theirs, my_normal, other_normal) in [
+                (entry_a.body_id.get(), anchor_a, anchor_b, normal_a, normal_b),
+                (entry_b.body_id.get(), anchor_b, anchor_a, normal_b, normal_a),
+            ] {
+                let Some(body_id) = body_id else {
+                    continue;
+                };
+                let Some(impulse) = ({
+                    let Some(body) = sim.body_mut(body_id) else {
+                        continue;
+                    };
+                    let Mobility::Dynamic { mass, .. } = body.mobility else {
+                        continue;
+                    };
+                    let gap = theirs - mine;
+                    let lever = mine - body.position;
+                    let point_velocity = body.velocity + lever.perpendicular() * body.angular_velocity.as_f64();
+                    let mut desired = gap * LINK_CONSTRAINT_FREQ;
+                    if desired.magnitude().as_f64() > LINK_CONSTRAINT_MAX_SPEED {
+                        desired = desired * (LINK_CONSTRAINT_MAX_SPEED / desired.magnitude().as_f64());
+                    }
+                    let misalign = signed_arc(other_normal + RotationRad::HALF_TURN - my_normal).as_f64();
+                    let desired_omega = (misalign * LINK_CONSTRAINT_ANG_FREQ).clamp(-LINK_CONSTRAINT_MAX_OMEGA, LINK_CONSTRAINT_MAX_OMEGA);
+                    body.angular_velocity =
+                        Radians::new(body.angular_velocity.as_f64() + (desired_omega - body.angular_velocity.as_f64()) * LINK_CONSTRAINT_GAIN);
+                    (gap.magnitude().as_f64() > LINK_CONSTRAINT_DEAD_ZONE).then(|| (desired - point_velocity) * mass.as_f64() * LINK_CONSTRAINT_GAIN)
+                }) else {
+                    continue;
+                };
+                sim.apply_impulse(body_id, impulse, mine);
+            }
+        }
     }
 
     /// Reconciles one card's body with its pose owner: inserts the
@@ -4002,5 +4914,45 @@ impl FloatingBoard {
             ControlFlow::Continue
         });
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn square(center_x: f64, size: f64) -> Vec<Vec2<Pixels>> {
+        let half = size / 2.0;
+        [
+            Vec2::new(center_x - half, -half),
+            Vec2::new(center_x + half, -half),
+            Vec2::new(center_x + half, half),
+            Vec2::new(center_x - half, half),
+        ]
+        .to_vec()
+    }
+
+    #[test]
+    fn silhouettes_overlap_edge_touching_does_not_count() {
+        // Two squares sharing one edge exactly - the docked case.
+        assert!(!silhouettes_overlap(&square(0.0, 10.0), &square(10.0, 10.0)));
+    }
+
+    #[test]
+    fn silhouettes_overlap_interpenetrating_counts() {
+        assert!(silhouettes_overlap(&square(0.0, 10.0), &square(8.0, 10.0)));
+    }
+
+    #[test]
+    fn silhouettes_overlap_separated_does_not_count() {
+        assert!(!silhouettes_overlap(&square(0.0, 10.0), &square(15.0, 10.0)));
+    }
+
+    #[test]
+    fn silhouettes_overlap_rotated_touch_does_not_count() {
+        // A diamond against the right edge of a square: bounding boxes
+        // would overlap, the silhouettes only touch at a corner point.
+        let diamond = [Vec2::new(10.0, -5.0), Vec2::new(15.0, 0.0), Vec2::new(10.0, 5.0), Vec2::new(5.0, 0.0)].to_vec();
+        assert!(!silhouettes_overlap(&square(0.0, 10.0), &diamond));
     }
 }

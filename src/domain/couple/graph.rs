@@ -196,6 +196,12 @@ impl CoupleGraph {
     }
 
     /// All links the card takes part in, ordered by link id.
+    /// Every link in the graph - passes over the whole link set
+    /// (the per-tick constraint solver) take this view.
+    pub(crate) fn links(&self) -> impl Iterator<Item = &Link> {
+        self.links.values()
+    }
+
     pub(crate) fn links_of(&self, card: &CardId) -> Vec<Link> {
         self.card_links
             .get(card)
