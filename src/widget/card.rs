@@ -437,6 +437,39 @@ impl Card {
         self.board().is_some_and(|board| board.card_is_group_locked(&self.id()))
     }
 
+    /// The card's [`GroupContext`] - the flag bundle
+    /// [`SlotCondition`]s evaluate against (`in_group`,
+    /// `group_master`, `group_locked`).
+    pub(crate) fn group_context(&self) -> crate::domain::GroupContext {
+        crate::domain::GroupContext {
+            in_group: self.in_group(),
+            group_master: self.is_group_master(),
+            group_locked: self.is_group_locked(),
+        }
+    }
+
+    /// Re-evaluates every `ChromeSlot::condition` against the card's
+    /// current [`GroupContext`] and toggles the mounted widgets'
+    /// `visible` flags - the header/arc items stay mounted (their
+    /// slots keep their order), an unsatisfied condition just hides
+    /// the widget. Called by the board after every group mutation
+    /// (`couple`, `decouple`, `set_group_master`, `set_group_locked`);
+    /// satellites resync through `FloatingBoard::sync_satellites`.
+    pub(crate) fn sync_slot_conditions(&self) {
+        let ctx = self.group_context();
+        let imp = self.imp();
+        for items in [imp.arc_items.borrow(), imp.bar_items.borrow(), imp.top_items.borrow()] {
+            for (widget, slot) in items.iter() {
+                if let Some(condition) = slot.condition {
+                    widget.set_visible(condition.satisfied_by(&ctx));
+                }
+            }
+        }
+        for (condition, widget) in imp.conditioned_chrome.borrow().iter() {
+            widget.set_visible(condition.satisfied_by(&ctx));
+        }
+    }
+
     /// The card's group, when it takes part in a link component.
     pub fn group(&self) -> Option<CardGroup> {
         let board = self.board()?;

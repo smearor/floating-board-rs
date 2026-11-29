@@ -26,6 +26,7 @@ use floating_board::SlotConfig;
 use floating_board::SlotPlacement;
 use floating_board::SlotPolarity;
 use floating_board::TurnDirection;
+use floating_board::domain::SlotSet;
 use gtk4::Align;
 use gtk4::Button;
 use gtk4::CheckButton;
@@ -878,7 +879,7 @@ minimize docked below, star = custom
                     // Couple slots: every edge (rim points on the
                     // curved shapes) docks, alternating polarity so
                     // neighbouring anchors match.
-                    slots: shape_slots(shape),
+                    slots: SlotSet::Custom(shape_slots(shape)),
                     ..Default::default()
                 },
             );

@@ -1,6 +1,7 @@
 use crate::domain::CardGeometry;
 use crate::domain::SatelliteId;
 use crate::domain::SatelliteKind;
+use crate::domain::SlotCondition;
 use crate::widget::scaling::ScalingWidget;
 use gtk4::Widget;
 use smearor_commons_animation::Span;
@@ -24,6 +25,10 @@ pub(crate) struct SatelliteEntry {
     /// Fixed anchor angle for `SatelliteDistribution::Anchored`
     /// (radial matter, Phase 3).
     pub anchor: Option<Rotation>,
+    /// Group-context gate ([`SlotCondition`]): an unsatisfied
+    /// satellite drops out of the resolved layout - `None` = always
+    /// shown.
+    pub condition: Option<SlotCondition>,
     /// The satellite's own widget (chrome button or consumer widget).
     pub widget: Widget,
     /// Outer transform: scale wrapper placed on the `gtk4::Fixed` layer.

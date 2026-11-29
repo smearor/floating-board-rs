@@ -98,6 +98,7 @@ impl FloatingBoard {
                 id: satellite.id,
                 kind: satellite.kind,
                 anchor: satellite.anchor,
+                condition: satellite.condition,
                 widget,
                 scaling,
                 rotation_widget,
@@ -128,7 +129,7 @@ impl FloatingBoard {
             return;
         };
         let (settings, _) = entry.config.effective_satellites();
-        let items = satellite_items(&satellites);
+        let items = satellite_items(&satellites, &entry.card.group_context());
         let geometry = self.entry_geometry(entry);
         let (_, natural) = entry.card.measure_size();
         let footprint = natural.to_f64().with_unit::<Pixels>();
@@ -317,7 +318,7 @@ impl FloatingBoard {
             return;
         }
         let (settings, _) = entry.config.effective_satellites();
-        let items = satellite_items(&satellites);
+        let items = satellite_items(&satellites, &entry.card.group_context());
         let geometry = self.entry_geometry(entry);
         let (_, natural) = entry.card.measure_size();
         let footprint = natural.to_f64().with_unit::<Pixels>();
@@ -595,9 +596,12 @@ fn transition_opacity(satellite: &SatelliteEntry) -> f64 {
 
 /// Live resolver input for the mounted satellites: ids, current natural
 /// sizes and anchored angles.
-fn satellite_items(satellites: &[SatelliteEntry]) -> Vec<SatelliteItem> {
+fn satellite_items(satellites: &[SatelliteEntry], ctx: &crate::domain::GroupContext) -> Vec<SatelliteItem> {
     satellites
         .iter()
+        // Condition-gated satellites leave the layout entirely when
+        // unsatisfied - the rest of the set repacks around the gap.
+        .filter(|satellite| satellite.condition.is_none_or(|condition| condition.satisfied_by(ctx)))
         .map(|satellite| SatelliteItem {
             id: satellite.id.clone(),
             size: satellite.widget.measure_size().1.to_f64().with_unit::<Pixels>(),

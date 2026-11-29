@@ -1,4 +1,6 @@
+use crate::domain::CardGroup;
 use crate::domain::CardPlacement;
+use crate::domain::Link;
 use crate::domain::SeatAnchor;
 use smearor_commons_geometry::Pixels;
 use smearor_commons_layout::View;
@@ -34,6 +36,15 @@ pub struct BoardLayout {
     pub seat_anchor: SeatAnchor,
     /// Per-card placements in stable (id-sorted) order.
     pub cards: Vec<CardPlacement>,
+    /// Couple links between cards, in stable (id-sorted) order.
+    /// Restored after the placements - a link whose slots are already
+    /// occupied fails soft (logged, skipped), never a panic.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub links: Vec<Link>,
+    /// Couple groups, carried so `locked`/`master` survive a restore;
+    /// membership is implied by the links and recomputed.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub groups: Vec<CardGroup>,
 }
 
 /// Current layout format version.
@@ -48,6 +59,8 @@ impl BoardLayout {
             view: None,
             seat_anchor: SeatAnchor::default(),
             cards: Vec::new(),
+            links: Vec::new(),
+            groups: Vec::new(),
         }
     }
 
@@ -59,6 +72,8 @@ impl BoardLayout {
             view: None,
             seat_anchor: SeatAnchor::default(),
             cards,
+            links: Vec::new(),
+            groups: Vec::new(),
         }
     }
 

@@ -605,7 +605,11 @@ impl FloatingBoard {
             sim_dragging: Cell::new(false),
             sim_sample: RefCell::new(None),
         };
-        self.imp().couples.borrow_mut().register_card(id.clone(), config.slots.clone());
+        self.imp().couples.borrow_mut().register_card(id.clone(), config.effective_slots());
+        // Conditioned chrome evaluates once at mount - an
+        // `in_group`-gated widget on a fresh card hides right away
+        // instead of waiting for the first group mutation.
+        entry.card.sync_slot_conditions();
         self.imp().cards.borrow_mut().insert(id.clone(), entry);
 
         // Satellite mount reveal (P5.2): an initially-open set emerges
@@ -790,7 +794,13 @@ impl FloatingBoard {
     /// Reassigns a group's master to one of its members - the
     /// explicit arm of the merge-master rule.
     pub fn set_group_master(&self, group: CardGroupId, card: &CardId) -> Result<(), CoupleError> {
-        self.imp().couples.borrow_mut().set_master(group, card)
+        let members = {
+            let mut couples = self.imp().couples.borrow_mut();
+            couples.set_master(group, card)?;
+            couples.group(group).map(|group| group.members.clone()).unwrap_or_default()
+        };
+        self.refresh_slot_conditions(members);
+        Ok(())
     }
 
     /// Whether the card belongs to a link component of two or more -
@@ -817,12 +827,15 @@ impl FloatingBoard {
             couples.set_locked(group, locked)?;
             couples.group(group).map(|group| group.members.clone()).unwrap_or_default()
         };
-        let cards = self.imp().cards.borrow();
-        for member in &members {
-            if let Some(entry) = cards.get(member) {
-                self.emit_by_name::<()>(BoardSignal::GroupLockChanged.name(), &[&entry.card]);
+        {
+            let cards = self.imp().cards.borrow();
+            for member in &members {
+                if let Some(entry) = cards.get(member) {
+                    self.emit_by_name::<()>(BoardSignal::GroupLockChanged.name(), &[&entry.card]);
+                }
             }
         }
+        self.refresh_slot_conditions(members);
         Ok(())
     }
 
@@ -905,10 +918,16 @@ impl FloatingBoard {
     /// The slot's anchor in the card's unscaled local frame (center
     /// origin): placement resolved against the card's settled silhouette.
     fn slot_local_geometry(&self, card: &CardId, entry: &CardEntry, slot: SlotIndex) -> Result<(Vec2<Pixels>, RotationRad), CoupleError> {
-        let config = entry
-            .config
-            .slots
+        // Registered slots (the config's `effective_slots` resolved at
+        // `add_card`) are authoritative - the graph rejects unknown
+        // indices at `couple` already.
+        let config = self
+            .imp()
+            .couples
+            .borrow()
+            .slots(card)
             .get(slot.get())
+            .copied()
             .ok_or_else(|| CoupleError::UnknownSlot { card: card.clone(), slot })?;
         // Anchors live on the *visible* silhouette: the live measured
         // size follows the fold morph, so a (un)folding card's slots
@@ -1079,16 +1098,39 @@ impl FloatingBoard {
             if let Ok(card) = self.card(&master) {
                 self.emit_by_name::<()>(signal.name(), &[&card]);
             }
+            // Group membership/master changed - conditioned chrome and
+            // satellites re-evaluate their `SlotCondition` gates.
+            let members = match event {
+                GroupEvent::Formed(group_id) | GroupEvent::Merged(group_id) => self.imp().couples.borrow().group(*group_id).map(|group| group.members.clone()),
+                GroupEvent::Split { master, .. } => Some(self.imp().couples.borrow().component_of(master).into_iter().collect()),
+            };
+            if let Some(members) = members {
+                self.refresh_slot_conditions(members);
+            }
+        }
+    }
+
+    /// Re-evaluates `ChromeSlot::condition`/`SatelliteConfig::condition`
+    /// gates on `members`: chrome widgets toggle `visible`, satellites
+    /// re-sync their layout (an unsatisfied satellite drops out of the
+    /// resolved set).
+    fn refresh_slot_conditions(&self, members: impl IntoIterator<Item = CardId>) {
+        let cards = self.imp().cards.borrow();
+        for id in members {
+            let Some(entry) = cards.get(&id) else {
+                continue;
+            };
+            entry.card.sync_slot_conditions();
+            self.sync_satellites(entry);
         }
     }
 
     /// The card's slots that do not take part in a link - the
     /// coupleable anchors a snap drag can grab.
-    fn free_slots(&self, id: &CardId, entry: &CardEntry) -> Vec<(SlotIndex, SlotConfig)> {
+    fn free_slots(&self, id: &CardId) -> Vec<(SlotIndex, SlotConfig)> {
         let couples = self.imp().couples.borrow();
-        entry
-            .config
-            .slots
+        couples
+            .slots(id)
             .iter()
             .enumerate()
             .filter(|(index, _)| !couples.slot_occupied(id, SlotIndex::new(*index)))
@@ -1315,7 +1357,7 @@ impl FloatingBoard {
     /// outside its component, polarity-compatible and sticky-space
     /// matched - `None` without candidates.
     fn snap_candidate(&self, id: &CardId, entry: &CardEntry, position: &CardPosition) -> Option<SnapCandidate> {
-        let dragged_free = self.free_slots(id, entry);
+        let dragged_free = self.free_slots(id);
         if dragged_free.is_empty() {
             return None;
         }
@@ -1340,7 +1382,7 @@ impl FloatingBoard {
                 if other_id == id || component.contains(other_id) || torn_peers.contains(other_id) || other.sticky.get() != entry.sticky.get() {
                     continue;
                 }
-                for (slot_b, config_b) in self.free_slots(other_id, other) {
+                for (slot_b, config_b) in self.free_slots(other_id) {
                     if !config_a.polarity.accepts(config_b.polarity) {
                         continue;
                     }
@@ -1436,7 +1478,7 @@ impl FloatingBoard {
     /// pocket) can mate two links at once; `couple` re-verifies each
     /// pair, so stale entries degrade to rejected instead of corrupt.
     fn snap_commit_pairs(&self, id: &CardId, entry: &CardEntry) -> Vec<(SlotIndex, CardId, SlotIndex)> {
-        let dragged_free = self.free_slots(id, entry);
+        let dragged_free = self.free_slots(id);
         let cards = self.imp().cards.borrow();
         let rotation = entry.rotation.get();
         let scale = entry.scale.get().value();
@@ -1451,7 +1493,7 @@ impl FloatingBoard {
                 if other_id == id || other.sticky.get() != entry.sticky.get() {
                     continue;
                 }
-                for (slot_b, config_b) in self.free_slots(other_id, other) {
+                for (slot_b, config_b) in self.free_slots(other_id) {
                     if !config_a.polarity.accepts(config_b.polarity) {
                         continue;
                     }
@@ -1567,7 +1609,7 @@ impl FloatingBoard {
             if component.contains(other_id) && other_id != &drag.dragged {
                 continue;
             }
-            for (slot, _config) in self.free_slots(other_id, other) {
+            for (slot, _config) in self.free_slots(other_id) {
                 let Ok((offset, _)) = self.slot_local_geometry(other_id, other, slot) else {
                     continue;
                 };
@@ -1681,6 +1723,11 @@ impl FloatingBoard {
         layout.workspace = self.imp().workspace_size.get();
         layout.view = *self.imp().view.borrow();
         layout.seat_anchor = self.imp().seat_anchor.get();
+        {
+            let couples = self.imp().couples.borrow();
+            layout.links = couples.links().cloned().collect();
+            layout.groups = couples.groups().cloned().collect();
+        }
         layout
     }
 
@@ -1733,6 +1780,25 @@ impl FloatingBoard {
                 self.apply_position(entry);
                 self.clamp_entry(entry);
             }
+        }
+        // Couple topology rides the layout: links restore after the
+        // placements so slot anchors resolve against settled geometry.
+        // A link that no longer fits (occupied slot, unknown card,
+        // polarity) fails soft - logged, the rest still applies.
+        for link in &layout.links {
+            if let Err(error) = self.couple(&link.a.card, link.a.slot, &link.b.card, link.b.slot) {
+                warn!(link = ?link.id, %error, "skipping link in layout restore");
+            }
+        }
+        // Group state beyond membership (which the links recompute):
+        // master and the tear lock. Ids re-allocate on rebuild, so the
+        // stored group matches by master membership.
+        for stored in &layout.groups {
+            let Some(current) = self.imp().couples.borrow().group_of(&stored.master).map(|group| group.id) else {
+                continue;
+            };
+            let _ = self.set_group_master(current, &stored.master);
+            let _ = self.set_group_locked(current, stored.locked);
         }
         self.emit_geometry_changed();
     }
@@ -3112,7 +3178,7 @@ impl FloatingBoard {
             // Snap tracking engages when the drag can couple (free slots)
             // or tear off (existing links).
             let linked = !self.imp().couples.borrow().links_of(id).is_empty();
-            if linked || !self.free_slots(id, entry).is_empty() {
+            if linked || !self.free_slots(id).is_empty() {
                 // A group move drives the other component members by
                 // pose: pin them pose-owned so the simulation follows
                 // instead of writing its stale body poses back. With

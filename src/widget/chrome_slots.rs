@@ -239,6 +239,7 @@ mod tests {
             .iter()
             .map(|placement| ChromeSlot {
                 element: ChromeElement::Minimize,
+                condition: None,
                 placement: *placement,
             })
             .collect()

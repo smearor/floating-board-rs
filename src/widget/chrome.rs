@@ -30,6 +30,7 @@ use crate::widget::css::CLASS_HEADER;
 use crate::widget::css::CLASS_RESIZE_GRIP;
 use crate::widget::css::CLASS_ROTATE_GRIP;
 use crate::widget::imp::card::ARC_CHROME_BAND;
+use crate::widget::imp::card::CardImpl;
 
 use crate::widget::silhouette_box::SilhouetteBox;
 use glib::object::Cast;
@@ -242,6 +243,15 @@ impl Card {
         *imp.top_items.borrow_mut() = top_items;
     }
 
+    /// Records `widget` under its slot's group-context condition -
+    /// `Card::sync_slot_conditions` toggles `visible` on group
+    /// mutations. Unconditioned slots are never tracked.
+    fn track_condition(imp: &CardImpl, slot: &ChromeSlot, widget: &Widget) {
+        if let Some(condition) = slot.condition {
+            imp.conditioned_chrome.borrow_mut().push((condition, widget.clone()));
+        }
+    }
+
     /// `Builtin` renderer: header strip as a `gtk4::Box` of inline
     /// chrome slots, grips on the content overlay. Reproduces the
     /// historical card look one-to-one (P1.3 regression baseline).
@@ -270,30 +280,54 @@ impl Card {
             match slot.element {
                 ChromeElement::DragHandle => {
                     let handle = drag_handle_label();
-                    target.push(handle.clone().upcast());
+                    let widget: Widget = handle.clone().upcast();
+                    Self::track_condition(imp, slot, &widget);
+                    target.push(widget);
                     let _ = imp.handle_label.set(handle);
                 }
                 ChromeElement::Title => {
                     let label = title_label(title);
-                    target.push(label.clone().upcast());
+                    let widget: Widget = label.clone().upcast();
+                    Self::track_condition(imp, slot, &widget);
+                    target.push(widget);
                     let _ = imp.title_label.set(label);
                 }
                 ChromeElement::Minimize => {
                     let button = self.build_minimize_button(ICON_MINIMIZE_INLINE);
-                    target.push(button.clone().upcast());
+                    let widget: Widget = button.clone().upcast();
+                    Self::track_condition(imp, slot, &widget);
+                    target.push(widget);
                     let _ = imp.fold_button.set(button);
                 }
                 ChromeElement::Close => {
                     let button = self.build_close_button();
-                    target.push(button.clone().upcast());
+                    let widget: Widget = button.clone().upcast();
+                    Self::track_condition(imp, slot, &widget);
+                    target.push(widget);
                     let _ = imp.close_button.set(button);
                 }
-                ChromeElement::RotateClockwise => target.push(self.build_rotate_button(RotationDirection::Clockwise).upcast()),
-                ChromeElement::RotateCounterClockwise => target.push(self.build_rotate_button(RotationDirection::CounterClockwise).upcast()),
-                ChromeElement::NextSeat => target.push(self.build_pass_button(TurnDirection::Clockwise).upcast()),
-                ChromeElement::PreviousSeat => target.push(self.build_pass_button(TurnDirection::CounterClockwise).upcast()),
-                ChromeElement::ResizeGrip => self.mount_grip(ChromeElement::ResizeGrip),
-                ChromeElement::RotateGrip => self.mount_grip(ChromeElement::RotateGrip),
+                ChromeElement::RotateClockwise => {
+                    let widget: Widget = self.build_rotate_button(RotationDirection::Clockwise).upcast();
+                    Self::track_condition(imp, slot, &widget);
+                    target.push(widget);
+                }
+                ChromeElement::RotateCounterClockwise => {
+                    let widget: Widget = self.build_rotate_button(RotationDirection::CounterClockwise).upcast();
+                    Self::track_condition(imp, slot, &widget);
+                    target.push(widget);
+                }
+                ChromeElement::NextSeat => {
+                    let widget: Widget = self.build_pass_button(TurnDirection::Clockwise).upcast();
+                    Self::track_condition(imp, slot, &widget);
+                    target.push(widget);
+                }
+                ChromeElement::PreviousSeat => {
+                    let widget: Widget = self.build_pass_button(TurnDirection::CounterClockwise).upcast();
+                    Self::track_condition(imp, slot, &widget);
+                    target.push(widget);
+                }
+                ChromeElement::ResizeGrip => self.mount_grip(ChromeElement::ResizeGrip, slot.condition),
+                ChromeElement::RotateGrip => self.mount_grip(ChromeElement::RotateGrip, slot.condition),
             }
         }
         let header_children = start_children.len() + middle_children.len() + end_children.len();
@@ -313,7 +347,7 @@ impl Card {
     /// Mounts the grip widget for `element` on the card's content
     /// overlay and records it in the matching `CardImpl` cell.
     /// Non-grip elements are ignored.
-    fn mount_grip(&self, element: ChromeElement) {
+    fn mount_grip(&self, element: ChromeElement, condition: Option<crate::domain::SlotCondition>) {
         let imp = self.imp();
         let Some(overlay) = imp.content_overlay.get() else {
             return;
@@ -323,6 +357,9 @@ impl Card {
             ChromeElement::RotateGrip => (rotate_grip(), &imp.rotate_grip),
             _ => return,
         };
+        if let Some(condition) = condition {
+            imp.conditioned_chrome.borrow_mut().push((condition, grip.clone().upcast()));
+        }
         overlay.add_overlay(&grip);
         let _ = cell.set(grip);
     }
@@ -775,6 +812,7 @@ mod adwaita {
                 match slot.element {
                     ChromeElement::DragHandle => {
                         let handle = drag_handle_label();
+                        Self::track_condition(imp, slot, &handle.clone().upcast());
                         match slot.placement {
                             ChromePlacement::InlineEnd => header.pack_end(&handle),
                             _ => header.pack_start(&handle),
@@ -784,6 +822,7 @@ mod adwaita {
                     }
                     ChromeElement::Title => {
                         let title_widget = adw::WindowTitle::new(title, "");
+                        Self::track_condition(imp, slot, &title_widget.clone().upcast());
                         title_widget.set_visible(!config.headerless);
                         match slot.placement {
                             ChromePlacement::InlineStart => header.pack_start(&title_widget),
@@ -803,11 +842,11 @@ mod adwaita {
                             ChromeElement::NextSeat => (self.build_pass_button(TurnDirection::Clockwise), "next-seat"),
                             ChromeElement::PreviousSeat => (self.build_pass_button(TurnDirection::CounterClockwise), "previous-seat"),
                             ChromeElement::ResizeGrip => {
-                                self.mount_grip(ChromeElement::ResizeGrip);
+                                self.mount_grip(ChromeElement::ResizeGrip, slot.condition);
                                 continue;
                             }
                             ChromeElement::RotateGrip => {
-                                self.mount_grip(ChromeElement::RotateGrip);
+                                self.mount_grip(ChromeElement::RotateGrip, slot.condition);
                                 continue;
                             }
                             ChromeElement::DragHandle | ChromeElement::Title => continue,
@@ -820,6 +859,7 @@ mod adwaita {
                         // class themes key colors off.
                         button.remove_css_class("flat");
                         button.add_css_class(class);
+                        Self::track_condition(imp, slot, &button.clone().upcast());
                         match slot.placement {
                             ChromePlacement::InlineStart => start_extras.push(button.clone()),
                             ChromePlacement::InlineEnd => end_extras.push(button.clone()),

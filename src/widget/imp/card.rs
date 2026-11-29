@@ -4,6 +4,7 @@ use crate::domain::CardOutline;
 use crate::domain::CardShape;
 use crate::domain::ChromeSlot;
 use crate::domain::DomeInsets;
+use crate::domain::SlotCondition;
 use crate::domain::hexagon_content_for;
 use crate::domain::hexagon_fill_extent;
 use crate::domain::hexagon_fill_radius_for;
@@ -184,6 +185,11 @@ pub struct CardImpl {
     /// `ArcTop*` slots placed on the straight top bar's mid line by
     /// `hexagon_allocate`.
     pub top_items: RefCell<Vec<(Widget, ChromeSlot)>>,
+    /// Conditioned chrome widgets outside the tracked item lists -
+    /// builtin/adwaita header children and grips mounted under a
+    /// `ChromeSlot::condition`. `Card::sync_slot_conditions` toggles
+    /// their `visible` flag as the card's group context changes.
+    pub conditioned_chrome: RefCell<Vec<(SlotCondition, Widget)>>,
 }
 
 impl Default for CardImpl {
@@ -222,6 +228,7 @@ impl Default for CardImpl {
             bar_items: RefCell::new(Vec::new()),
             top_band: OnceCell::new(),
             top_items: RefCell::new(Vec::new()),
+            conditioned_chrome: RefCell::new(Vec::new()),
             face: OnceCell::new(),
         }
     }

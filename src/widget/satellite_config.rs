@@ -1,5 +1,6 @@
 use crate::domain::SatelliteId;
 use crate::domain::SatelliteKind;
+use crate::domain::SlotCondition;
 use gtk4::Widget;
 use smearor_commons_geometry::Rotation;
 
@@ -25,6 +26,12 @@ pub struct SatelliteConfig {
     /// warning. Not serialized (like `folded_content`).
     #[cfg_attr(feature = "serde", serde(skip))]
     pub widget: Option<Widget>,
+    /// Group-context gate ([`SlotCondition`]): an unsatisfied
+    /// satellite leaves the layout entirely - the remaining set
+    /// repacks around its absence - instead of just hiding in place.
+    /// `None` = always shown.
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "Option::is_none"))]
+    pub condition: Option<SlotCondition>,
 }
 
 impl SatelliteConfig {
@@ -35,6 +42,7 @@ impl SatelliteConfig {
             kind: SatelliteKind::Chrome(element),
             anchor: None,
             widget: None,
+            condition: None,
         }
     }
 
@@ -45,6 +53,7 @@ impl SatelliteConfig {
             kind: SatelliteKind::Custom,
             anchor: None,
             widget: Some(widget.into()),
+            condition: None,
         }
     }
 
@@ -53,6 +62,13 @@ impl SatelliteConfig {
     /// `Rotation::QuarterTurn(..)`); ignored by `Even`.
     pub fn with_anchor(mut self, anchor: Rotation) -> Self {
         self.anchor = Some(anchor);
+        self
+    }
+
+    /// Gates the satellite on `condition` ([`SlotCondition`]) - an
+    /// unsatisfied satellite drops out of the resolved layout.
+    pub fn with_condition(mut self, condition: SlotCondition) -> Self {
+        self.condition = Some(condition);
         self
     }
 }

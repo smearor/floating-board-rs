@@ -1,5 +1,6 @@
 use crate::domain::ChromeElement;
 use crate::domain::ChromePlacement;
+use crate::domain::SlotCondition;
 
 /// One slot of a card's chrome: which [`ChromeElement`] renders and
 /// at which [`ChromePlacement`].
@@ -13,6 +14,12 @@ pub struct ChromeSlot {
     pub element: ChromeElement,
     /// Where the element is mounted.
     pub placement: ChromePlacement,
+    /// Group-context gate ([`SlotCondition`]): the mounted widget
+    /// toggles `visible` as the card's group state changes - a
+    /// decouple affordance conditioned on `in_group` hides itself
+    /// when the card stands alone. `None` = always shown.
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "Option::is_none"))]
+    pub condition: Option<SlotCondition>,
 }
 
 impl ChromeSlot {
@@ -20,6 +27,7 @@ impl ChromeSlot {
     pub const fn inline(element: ChromeElement) -> Self {
         Self {
             element,
+            condition: None,
             placement: ChromePlacement::Inline,
         }
     }
@@ -28,6 +36,7 @@ impl ChromeSlot {
     pub const fn inline_start(element: ChromeElement) -> Self {
         Self {
             element,
+            condition: None,
             placement: ChromePlacement::InlineStart,
         }
     }
@@ -36,6 +45,7 @@ impl ChromeSlot {
     pub const fn inline_end(element: ChromeElement) -> Self {
         Self {
             element,
+            condition: None,
             placement: ChromePlacement::InlineEnd,
         }
     }
@@ -45,6 +55,7 @@ impl ChromeSlot {
     pub const fn arc_top(element: ChromeElement) -> Self {
         Self {
             element,
+            condition: None,
             placement: ChromePlacement::ArcTop,
         }
     }
@@ -54,6 +65,7 @@ impl ChromeSlot {
     pub const fn arc_top_start(element: ChromeElement) -> Self {
         Self {
             element,
+            condition: None,
             placement: ChromePlacement::ArcTopStart,
         }
     }
@@ -63,6 +75,7 @@ impl ChromeSlot {
     pub const fn arc_top_end(element: ChromeElement) -> Self {
         Self {
             element,
+            condition: None,
             placement: ChromePlacement::ArcTopEnd,
         }
     }
@@ -73,6 +86,7 @@ impl ChromeSlot {
     pub const fn bar(element: ChromeElement) -> Self {
         Self {
             element,
+            condition: None,
             placement: ChromePlacement::Bar,
         }
     }
@@ -83,6 +97,7 @@ impl ChromeSlot {
     pub const fn bar_start(element: ChromeElement) -> Self {
         Self {
             element,
+            condition: None,
             placement: ChromePlacement::BarStart,
         }
     }
@@ -92,6 +107,7 @@ impl ChromeSlot {
     pub const fn bar_end(element: ChromeElement) -> Self {
         Self {
             element,
+            condition: None,
             placement: ChromePlacement::BarEnd,
         }
     }
@@ -100,7 +116,16 @@ impl ChromeSlot {
     pub const fn satellite(element: ChromeElement) -> Self {
         Self {
             element,
+            condition: None,
             placement: ChromePlacement::Satellite,
+        }
+    }
+
+    /// The slot gated by `condition` ([`SlotCondition`]).
+    pub const fn with_condition(self, condition: SlotCondition) -> Self {
+        Self {
+            condition: Some(condition),
+            ..self
         }
     }
 }

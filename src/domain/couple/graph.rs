@@ -212,6 +212,12 @@ impl CoupleGraph {
             .unwrap_or_default()
     }
 
+    /// Every group in the graph, ordered by group id (layout
+    /// snapshots take this view).
+    pub(crate) fn groups(&self) -> impl Iterator<Item = &CardGroup> {
+        self.groups.values()
+    }
+
     /// The group `card` belongs to.
     pub(crate) fn group_of(&self, card: &CardId) -> Option<&CardGroup> {
         self.groups.values().find(|group| group.contains(card))
@@ -243,6 +249,12 @@ impl CoupleGraph {
         }
         group_ref.master = member.clone();
         Ok(())
+    }
+
+    /// The card's registered slot list (`CardConfig::effective_slots`
+    /// at registration).
+    pub(crate) fn slots(&self, card: &CardId) -> &[SlotConfig] {
+        self.cards.get(card).map(Vec::as_slice).unwrap_or(&[])
     }
 
     /// Whether `slot` on `card` already takes part in a link.

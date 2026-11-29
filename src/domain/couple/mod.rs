@@ -21,6 +21,7 @@ mod slot_index;
 mod slot_placement;
 mod slot_polarity;
 mod slot_ref;
+mod slot_set;
 mod snap_config;
 mod unregister_outcome;
 
@@ -41,5 +42,6 @@ pub use slot_index::SlotIndex;
 pub use slot_placement::SlotPlacement;
 pub use slot_polarity::SlotPolarity;
 pub use slot_ref::SlotRef;
+pub use slot_set::SlotSet;
 pub use snap_config::SnapConfig;
 pub(crate) use unregister_outcome::UnregisterOutcome;

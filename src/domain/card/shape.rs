@@ -1,4 +1,6 @@
 use crate::domain::CardOutline;
+use crate::domain::SlotConfig;
+use crate::domain::SlotPlacement;
 use smearor_commons_geometry::Annulus;
 use smearor_commons_geometry::Circle;
 use smearor_commons_geometry::Degrees;
@@ -132,6 +134,30 @@ impl CardShape {
                 Octagon::with_inradius(Vec2::<Pixels>::new(footprint.x / 2.0, footprint.y / 2.0), footprint.x / 2.0, PolygonOrientation::FlatTop).circumradius,
             ),
             Self::Rectangle => Distance::new(footprint.magnitude_f64() / 2.0),
+        }
+    }
+
+    /// The default couple slots for the shape (P4): every edge on
+    /// polygons, equidistant rim points on the curved shapes - six on
+    /// `Circle`, four cardinals on `Annulus` - and the flat edge plus
+    /// three dome rim points on `Semicircle`. `CardConfig::slots`
+    /// overrides this set entirely.
+    pub fn default_slots(&self) -> Vec<SlotConfig> {
+        match self {
+            CardShape::Rectangle => (0..4).map(|index| SlotConfig::new(SlotPlacement::Edge(index))).collect(),
+            CardShape::Hexagon => (0..6).map(|index| SlotConfig::new(SlotPlacement::Edge(index))).collect(),
+            CardShape::Octagon => (0..8).map(|index| SlotConfig::new(SlotPlacement::Edge(index))).collect(),
+            CardShape::Circle => (0..6)
+                .map(|index| SlotConfig::new(SlotPlacement::Rim(RotationRad::from_degrees(index as f64 * 60.0))))
+                .collect(),
+            CardShape::Annulus => (0..4)
+                .map(|index| SlotConfig::new(SlotPlacement::Rim(RotationRad::from_degrees(index as f64 * 90.0))))
+                .collect(),
+            CardShape::Semicircle => {
+                let mut slots = vec![SlotConfig::new(SlotPlacement::Edge(0))];
+                slots.extend([45.0, 90.0, 135.0].map(|degrees| SlotConfig::new(SlotPlacement::Rim(RotationRad::from_degrees(degrees)))));
+                slots
+            }
         }
     }
 
