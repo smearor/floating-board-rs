@@ -23,11 +23,13 @@ use gtk4::subclass::prelude::ObjectSubclassExt;
 use gtk4::subclass::prelude::WidgetClassExt;
 use gtk4::subclass::prelude::WidgetImpl;
 use smearor_commons_geometry::Pixels;
+use smearor_commons_geometry::Rect;
 use smearor_commons_geometry::RotationRad;
 use smearor_commons_geometry::ScaleFactor;
 use smearor_commons_geometry::Vec2;
 use smearor_commons_layout::View;
 use smearor_commons_layout::WorkspaceSize;
+use smearor_commons_physics::BodyId;
 use smearor_commons_physics::World;
 use std::cell::Cell;
 use std::cell::OnceCell;
@@ -94,6 +96,13 @@ pub struct FloatingBoardImpl {
     /// `frame_clock.frame_time()` of the last sim tick, used to derive
     /// the step `dt` - `0` until the first tick ran.
     pub sim_last_frame: Cell<i64>,
+    /// `Static` wall bodies ringing the non-sticky clamp bounds -
+    /// dynamic cards bounce off the board edge (restitution) instead
+    /// of being hard-clamped. Rebuilt when the bounds move.
+    pub sim_walls: RefCell<Vec<BodyId>>,
+    /// Bounds the current walls were built around - `None` while no
+    /// walls exist (degenerate or `Infinite` workspace).
+    pub sim_wall_bounds: Cell<Option<Rect<Pixels>>>,
 }
 
 impl Default for FloatingBoardImpl {
@@ -117,6 +126,8 @@ impl Default for FloatingBoardImpl {
             sim: RefCell::new(World::default()),
             sim_enabled: Cell::new(false),
             sim_last_frame: Cell::new(0),
+            sim_walls: RefCell::new(Vec::new()),
+            sim_wall_bounds: Cell::new(None),
         }
     }
 }

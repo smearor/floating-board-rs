@@ -180,6 +180,9 @@ pub(crate) struct CardEntry {
     /// live scale diverges (resize grip, quad transform,
     /// programmatic scale).
     pub sim_synced_scale: Cell<ScaleFactor>,
+    /// Fold state the current collider was built for - rebuilt on
+    /// the flip (fold swap; the morph itself plays out unsimulated).
+    pub sim_synced_folded: Cell<bool>,
     /// Pointer velocity measured during the card-move drag, fed into
     /// the kinematic state each tick so the card pushes dynamics -
     /// and kept when the drag ends so the body releases with

@@ -72,12 +72,16 @@ use smearor_commons_animation::ThreePhaseSpan;
 use smearor_commons_animation::TimedAnimation;
 use smearor_commons_animation::Trajectory;
 use smearor_commons_geometry::Fraction;
+use smearor_commons_geometry::Hexagon;
+use smearor_commons_geometry::Octagon;
 use smearor_commons_geometry::Pixels;
+use smearor_commons_geometry::PolygonOrientation;
 use smearor_commons_geometry::Radians;
 use smearor_commons_geometry::Rect;
 use smearor_commons_geometry::Rotation;
 use smearor_commons_geometry::RotationRad;
 use smearor_commons_geometry::ScaleFactor as ViewScaleFactor;
+use smearor_commons_geometry::Semicircle;
 use smearor_commons_geometry::SimilarityTransform;
 use smearor_commons_geometry::Vec2;
 use smearor_commons_geometry::WidgetSizeExt;
@@ -89,6 +93,7 @@ use smearor_commons_layout::WorkspaceSize;
 use smearor_commons_physics::Body;
 use smearor_commons_physics::Circle;
 use smearor_commons_physics::Collider;
+use smearor_commons_physics::Convex;
 use smearor_commons_physics::Damping;
 use smearor_commons_physics::Friction;
 use smearor_commons_physics::Mass;
@@ -167,6 +172,40 @@ const SIM_MAX_VELOCITY: f64 = 6000.0;
 /// Longest `dt` one sim tick integrates - frame stalls beyond this
 /// are dropped instead of tunneling cards through each other.
 const SIM_MAX_DT: Duration = Duration::from_millis(50);
+
+/// Wall thickness (px) ringing the non-sticky clamp bounds - deep
+/// enough that even a capped-velocity throw cannot tunnel through a
+/// wall within `SIM_MAX_DT`.
+const SIM_WALL_THICKNESS: f64 = 400.0;
+
+/// Segments sampling the dome's half-arc for a `Semicircle` collider
+/// - 9 vertices, strictly convex.
+const SIM_DOME_ARC_SEGMENTS: usize = 8;
+
+/// Segments approximating the `Annulus` outer ring - the collider is
+/// the ring's convex hull; the hole is not modeled.
+const SIM_RING_SEGMENTS: usize = 24;
+
+/// Local-space vertex ring approximating the dome inscribed in
+/// `bounds`: `SIM_DOME_ARC_SEGMENTS + 1` points along the half-arc
+/// (the diameter endpoints included), strictly convex.
+fn dome_vertices(bounds: &Rect<Pixels>) -> Vec<Vec2<Pixels>> {
+    let dome = Semicircle::inscribed_in(bounds);
+    (0..=SIM_DOME_ARC_SEGMENTS)
+        .map(|segment| {
+            let angle = std::f64::consts::PI + f64::from(segment as i32) * std::f64::consts::PI / SIM_DOME_ARC_SEGMENTS as f64;
+            dome.center + Vec2::from_polar(dome.radius, RotationRad::new(angle))
+        })
+        .collect()
+}
+
+/// Local-space vertex ring approximating a circle of `radius`: a
+/// regular `SIM_RING_SEGMENTS`-gon, strictly convex.
+fn ring_vertices(radius: f64) -> Vec<Vec2<Pixels>> {
+    (0..SIM_RING_SEGMENTS)
+        .map(|segment| Vec2::from_polar(radius, RotationRad::new(f64::from(segment as i32) * 2.0 * std::f64::consts::PI / SIM_RING_SEGMENTS as f64)))
+        .collect()
+}
 
 /// Denies every sequence a gesture currently tracks (`set_state` is like
 /// `set_sequence_state(.., Denied)` on all handled sequences; the per-sequence
@@ -296,6 +335,7 @@ impl FloatingBoard {
             sim_synced_position: Cell::new(Vec2::ZERO),
             sim_synced_rotation: Cell::new(RotationRad::ZERO),
             sim_synced_scale: Cell::new(ScaleFactor::default()),
+            sim_synced_folded: Cell::new(false),
             sim_velocity: Cell::new(Vec2::ZERO),
             sim_dragging: Cell::new(false),
             sim_sample: RefCell::new(None),
@@ -1714,6 +1754,13 @@ impl FloatingBoard {
             let Some(entry) = cards.get(id) else {
                 return;
             };
+            // The end event's gesture offset can be unreliable (its
+            // reference space moved with the card): the last workspace
+            // pointer sample is the trustworthy release point.
+            if let (Some((_, now)), Some(grab)) = (*entry.sim_sample.borrow(), entry.drag_grab.get()) {
+                entry.position.set(entry.drag_start.get().translated(now - grab));
+                self.apply_position(entry);
+            }
             entry.pose_owners.set(entry.pose_owners.get().saturating_sub(1));
             entry.sim_dragging.set(false);
             entry.sim_sample.replace(None);
@@ -2857,6 +2904,13 @@ impl FloatingBoard {
         if entry.sticky.get() {
             return self.widget_bounds();
         }
+        self.nonsticky_clamp_bounds()
+    }
+
+    /// The clamp domain of a regular (non-sticky) card: the workspace
+    /// extent union the shown region under `SeatAnchor::View` - the
+    /// rect the sim walls ring as well.
+    fn nonsticky_clamp_bounds(&self) -> Rect<Pixels> {
         let workspace = self.workspace_bounds();
         match self.imp().seat_anchor.get() {
             SeatAnchor::View => {
@@ -2914,6 +2968,10 @@ impl FloatingBoard {
             }
         } else {
             let mut sim = self.imp().sim.borrow_mut();
+            for body_id in self.imp().sim_walls.borrow_mut().drain(..) {
+                sim.remove(body_id);
+            }
+            self.imp().sim_wall_bounds.set(None);
             for entry in self.imp().cards.borrow().values() {
                 if let Some(body_id) = entry.body_id.take() {
                     sim.remove(body_id);
@@ -2963,9 +3021,11 @@ impl FloatingBoard {
             for entry in cards.values() {
                 self.sim_reconcile(&mut sim, entry);
             }
+            self.sim_sync_walls(&mut sim);
             if dt > Duration::ZERO {
                 sim.step(dt);
             }
+
             for entry in cards.values() {
                 changed |= self.sim_write_back(&mut sim, entry);
             }
@@ -3035,12 +3095,7 @@ impl FloatingBoard {
                 }
             }
         }
-        if entry.scale.get() != entry.sim_synced_scale.get() {
-            if let Some(collider) = self.card_collider(entry) {
-                body.collider = collider;
-            }
-            entry.sim_synced_scale.set(entry.scale.get());
-        }
+        self.sim_refresh_collider(body, entry);
         entry.sim_synced_position.set(position);
         entry.sim_synced_rotation.set(angle);
     }
@@ -3079,6 +3134,54 @@ impl FloatingBoard {
         true
     }
 
+    /// Keeps the `Static` wall ring around the non-sticky clamp
+    /// bounds current: built lazily, rebuilt when the bounds move
+    /// (view pan/zoom under `SeatAnchor::View`, resizes), dropped for
+    /// `Infinite` workspaces and degenerate bounds. Walls bound every
+    /// dynamic card alike - the crate has no collision filtering yet,
+    /// so `Loose` cards bounce off the table edge too.
+    fn sim_sync_walls(&self, sim: &mut World<Pixels>) {
+        let infinite = matches!(self.imp().workspace_size.get(), WorkspaceSize::Infinite);
+        let bounds = match infinite {
+            true => None,
+            false => {
+                let bounds = self.nonsticky_clamp_bounds();
+                match bounds.is_degenerate() {
+                    true => None,
+                    false => Some(bounds),
+                }
+            }
+        };
+        if bounds == self.imp().sim_wall_bounds.get() {
+            return;
+        }
+        for body_id in self.imp().sim_walls.borrow_mut().drain(..) {
+            sim.remove(body_id);
+        }
+        self.imp().sim_wall_bounds.set(bounds);
+        let Some(bounds) = bounds else {
+            return;
+        };
+        let thickness = SIM_WALL_THICKNESS;
+        let center = bounds.center();
+        let horizontal = Vec2::new(bounds.width() / 2.0 + thickness, thickness / 2.0);
+        let vertical = Vec2::new(thickness / 2.0, bounds.height() / 2.0 + thickness);
+        let material = Material::new(Fraction::new(SIM_RESTITUTION), Friction::new(SIM_FRICTION), Damping::ZERO);
+        for (wall_center, half) in [
+            (Vec2::new(center.x, bounds.min.y - thickness / 2.0), horizontal),
+            (Vec2::new(center.x, bounds.min.y + bounds.height() + thickness / 2.0), horizontal),
+            (Vec2::new(bounds.min.x - thickness / 2.0, center.y), vertical),
+            (Vec2::new(bounds.min.x + bounds.width() + thickness / 2.0, center.y), vertical),
+        ] {
+            let Ok(obb) = Obb::new(half) else {
+                continue;
+            };
+            let mut wall = Body::static_body(Collider::Obb(obb), material);
+            wall.position = wall_center;
+            self.imp().sim_walls.borrow_mut().push(sim.insert(wall));
+        }
+    }
+
     /// Whether an external owner drives the card's pose right now - a
     /// drag/resize/rotate owner counter, an active quad transform or
     /// an in-flight glide. Owned cards run `Kinematic`.
@@ -3099,9 +3202,12 @@ impl FloatingBoard {
     }
 
     /// The collider matching the card's shape and live scale:
-    /// `Rectangle` -> `Obb`, every other shape falls back to its
-    /// bounding circle (`CardShape::bounding_radius` - exact for
-    /// `Circle`, the circumradius elsewhere) until P2 adds `Convex`.
+    /// `Rectangle` -> `Obb`, `Circle` -> `Circle`, the flat-top
+    /// polygons -> `Convex` of their inscribed vertices, `Semicircle`
+    /// -> `Convex` sampling the dome's arc, `Annulus` -> `Convex`
+    /// approximating the outer ring (the hole is not modeled). The
+    /// verts are local space centered on the card - matching how the
+    /// body pose anchors the collider.
     /// `None` while the card measures degenerate (not yet realized).
     fn card_collider(&self, entry: &CardEntry) -> Option<Collider<Pixels>> {
         let (_, natural) = entry.card.measure_size();
@@ -3109,10 +3215,37 @@ impl FloatingBoard {
         if size.x <= 0.0 || size.y <= 0.0 {
             return None;
         }
+        let bounds = Rect::centered(Vec2::ZERO, size);
         match entry.config.shape {
             CardShape::Rectangle => Obb::new(size / 2.0).map(Collider::Obb).ok(),
-            shape => Circle::new(shape.bounding_radius(size).as_f64()).map(Collider::Circle).ok(),
+            CardShape::Circle => Circle::new(size.x / 2.0).map(Collider::Circle).ok(),
+            CardShape::Hexagon => Convex::new(Hexagon::inscribed_in(&bounds, PolygonOrientation::FlatTop).vertices().to_vec())
+                .map(Collider::Convex)
+                .ok(),
+            CardShape::Octagon => Convex::new(Octagon::inscribed_in(&bounds, PolygonOrientation::FlatTop).vertices().to_vec())
+                .map(Collider::Convex)
+                .ok(),
+            CardShape::Semicircle => Convex::new(dome_vertices(&bounds)).map(Collider::Convex).ok(),
+            CardShape::Annulus => Convex::new(ring_vertices(bounds.width() / 2.0)).map(Collider::Convex).ok(),
         }
+    }
+
+    /// Rebuilds the body collider when the card's folded state or
+    /// scale diverged from the synced markers.
+    fn sim_refresh_collider(&self, body: &mut Body<Pixels>, entry: &CardEntry) {
+        let folded = entry.card.folded();
+        if entry.scale.get() == entry.sim_synced_scale.get() && folded == entry.sim_synced_folded.get() {
+            return;
+        }
+        if let Some(collider) = self.card_collider(entry) {
+            body.collider = collider;
+        }
+        if let Mobility::Dynamic { .. } = body.mobility {
+            let (mass, inertia) = self.card_mass_inertia(entry);
+            body.mobility = Mobility::Dynamic { mass, inertia };
+        }
+        entry.sim_synced_scale.set(entry.scale.get());
+        entry.sim_synced_folded.set(folded);
     }
 
     /// Mass and moment of inertia from the scaled footprint: mass
