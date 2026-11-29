@@ -192,9 +192,9 @@
 <a href=#192 id=192 data-nosnippet>192</a>    /// velocity source flag; `drag_grab` itself stays set past the
 <a href=#193 id=193 data-nosnippet>193</a>    /// drag for the offset fallback, so it cannot mark activity.
 <a href=#194 id=194 data-nosnippet>194</a>    </span><span class="kw">pub </span>sim_dragging: Cell&lt;bool&gt;,
-<a href=#195 id=195 data-nosnippet>195</a>    <span class="doccomment">/// Last pointer sample (instant, workspace position) the
-<a href=#196 id=196 data-nosnippet>196</a>    /// smoothed `sim_velocity` is derived from.
-<a href=#197 id=197 data-nosnippet>197</a>    </span><span class="kw">pub </span>sim_sample: RefCell&lt;<span class="prelude-ty">Option</span>&lt;(Instant, Vec2&lt;Pixels&gt;)&gt;&gt;,
+<a href=#195 id=195 data-nosnippet>195</a>    <span class="doccomment">/// Last pointer sample (event time in seconds, workspace
+<a href=#196 id=196 data-nosnippet>196</a>    /// position) the smoothed `sim_velocity` is derived from.
+<a href=#197 id=197 data-nosnippet>197</a>    </span><span class="kw">pub </span>sim_sample: RefCell&lt;<span class="prelude-ty">Option</span>&lt;(f64, Vec2&lt;Pixels&gt;)&gt;&gt;,
 <a href=#198 id=198 data-nosnippet>198</a>}
 <a href=#199 id=199 data-nosnippet>199</a>
 <a href=#200 id=200 data-nosnippet>200</a><span class="doccomment">/// Smallest radial grab distance the resize drag accepts as its
