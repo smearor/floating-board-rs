@@ -40,8 +40,11 @@ use smearor_commons_geometry::RotationRad;
 use smearor_commons_geometry::ScaleFactor;
 use smearor_commons_geometry::Vec2;
 use smearor_commons_geometry::WidgetSizeExt;
+use smearor_commons_layout::AnchorWeights;
+use smearor_commons_layout::EdgeStripLayout;
 use smearor_commons_layout::FlowLayout;
 use smearor_commons_layout::Seat;
+use smearor_commons_layout::SeatLayout;
 use smearor_commons_layout::TableSide;
 use std::cell::Cell;
 use std::cell::RefCell;
@@ -102,10 +105,17 @@ fn build_ui(application: &gtk4::Application) {
 
     let content_button = Button::with_label("Content button (click-through)");
     let add_button = Button::with_label("Add card");
-    let rotate_button = Button::with_label("Rotate 90°");
-    let arrange_button = Button::with_label("Arrange");
-    let pass_button = Button::with_label("Pass card →");
-    let goto_button = Button::with_label("Goto card");
+    let pass_left_button = Button::with_label("← Pass card");
+    let pass_right_button = Button::with_label("Pass card →");
+    let goto_controls_button = Button::with_label("Goto Controls");
+    let goto_parameters_button = Button::with_label("Goto Parameters");
+    let goto_chrome_button = Button::with_label("Goto Chrome");
+    let rotate_plus_button = Button::with_label("Rotate all 90°");
+    let rotate_zero_button = Button::with_label("Rotate all to 0°");
+    let rotate_minus_button = Button::with_label("Rotate all -90°");
+    let arrange_center_button = Button::with_label("Arrange at center");
+    let arrange_seat_button = Button::with_label("Arrange at Seat");
+    let arrange_side_button = Button::with_label("Arrange at Table Side");
     let snapshot_button = Button::with_label("Snapshot");
     let restore_button = Button::with_label("Restore");
     restore_button.set_sensitive(false);
@@ -236,61 +246,98 @@ fn build_ui(application: &gtk4::Application) {
         label
     };
 
-    // User: the seat roster. Add/remove users, drag their markers
-    // along the table edge - passes target the next occupied seat.
-    // Folds into a compact icon row instead of the header strip.
-    let user_card = gtk4::Box::new(Orientation::Vertical, 4);
+    // Session: board content, seat roster and persistence, grouped
+    // into topic tabs - Cards spawns cards, User manages the seat
+    // roster, Snapshot/Restore round-trips the whole board.
+    let session_card = gtk4::Box::new(Orientation::Vertical, 4);
+    let session_tabs = gtk4::Notebook::new();
+    session_card.append(&session_tabs);
+    add_button.set_halign(Align::Start);
+    let cards_page = gtk4::Box::new(Orientation::Vertical, 4);
+    cards_page.append(&add_button);
+    cards_page.append(&explain("Add card: spawn a dynamic card (pass/goto/sticky\nbuttons inside)."));
+    session_tabs.append_page(&cards_page, Some(&Label::new(Some("Cards"))));
+    let user_page = gtk4::Box::new(Orientation::Vertical, 4);
     let user_row = gtk4::Box::new(Orientation::Horizontal, 4);
     user_row.append(&add_user_button);
     user_row.append(&remove_user_button);
-    user_card.append(&user_row);
-    user_card.append(&explain("Adds/removes a seat marker on the table\nedge. Passes land at the next occupied seat."));
-    let user_folded = gtk4::Box::new(Orientation::Horizontal, 0);
-    let folded_add = Button::from_icon_name("contact-new-symbolic");
-    folded_add.set_tooltip_text(Some("Add user"));
-    let folded_remove = Button::from_icon_name("edit-delete-symbolic");
-    folded_remove.set_tooltip_text(Some("Remove user"));
-    let folded_open = Button::from_icon_name("view-restore-symbolic");
-    folded_open.set_tooltip_text(Some("Unfold"));
-    user_folded.append(&folded_add);
-    user_folded.append(&folded_remove);
-    user_folded.append(&folded_open);
-    let user_id = board.add_card(
-        &user_card,
+    user_page.append(&user_row);
+    user_page.append(&explain("Adds/removes a seat marker on the table\nedge. Passes land at the next occupied seat."));
+    session_tabs.append_page(&user_page, Some(&Label::new(Some("User"))));
+    let snapshot_page = gtk4::Box::new(Orientation::Vertical, 4);
+    let snapshot_row = gtk4::Box::new(Orientation::Horizontal, 4);
+    snapshot_row.append(&snapshot_button);
+    snapshot_row.append(&restore_button);
+    snapshot_page.append(&snapshot_row);
+    snapshot_page.append(&explain("Snapshot/Restore round-trips geometry,\nseats, workspace and view."));
+    session_tabs.append_page(&snapshot_page, Some(&Label::new(Some("Snapshot/Restore"))));
+    // Folds into a single round burger-menu button.
+    let session_folded = Button::from_icon_name("open-menu-symbolic");
+    session_folded.add_css_class("round-button");
+    session_folded.set_tooltip_text(Some("Session"));
+    let session_id = board.add_card(
+        &session_card,
         CardConfig {
-            title: Some("User".to_string()),
+            title: Some("Session".to_string()),
             position: CardAnchor::TopLeft,
             sticky: true,
             foldable: true,
-            folded_content: Some(user_folded.clone().upcast()),
+            folded_content: Some(session_folded.clone().upcast()),
             ..Default::default()
         },
     );
-    let add_button_clone = add_user_button.clone();
-    folded_add.connect_clicked(move |_| add_button_clone.emit_clicked());
-    let remove_button_clone = remove_user_button.clone();
-    folded_remove.connect_clicked(move |_| remove_button_clone.emit_clicked());
-    if let Ok(card) = board.card(&user_id) {
-        folded_open.connect_clicked(move |_| card.set_folded(false));
+    if let Ok(card) = board.card(&session_id) {
+        session_folded.connect_clicked(move |_| card.set_folded(false));
     }
 
-    // Layout: how cards travel and align. The Seats switch picks the
-    // pass semantics, Seats @ view anchors seats at the screen edge.
+    // Layout: how cards travel and align, grouped into topic tabs -
+    // each page explains its controls.
     let layout_card = gtk4::Box::new(Orientation::Vertical, 4);
+    let layout_tabs = gtk4::Notebook::new();
+    layout_card.append(&layout_tabs);
+    let navigation_page = gtk4::Box::new(Orientation::Vertical, 4);
+    let navigation_row = gtk4::Box::new(Orientation::Horizontal, 4);
+    navigation_row.append(&pass_left_button);
+    navigation_row.append(&pass_right_button);
+    navigation_page.append(&navigation_row);
+    navigation_page.append(&explain("Passes the controls card to the previous/next\nseat (or table side in Table mode)."));
+    layout_tabs.append_page(&navigation_page, Some(&Label::new(Some("Navigation"))));
+    let goto_page = gtk4::Box::new(Orientation::Vertical, 4);
+    let goto_row = gtk4::Box::new(Orientation::Horizontal, 4);
+    goto_row.append(&goto_controls_button);
+    goto_row.append(&goto_parameters_button);
+    goto_row.append(&goto_chrome_button);
+    goto_page.append(&goto_row);
+    goto_page.append(&explain(
+        "Flies the camera onto a card - centered,\nslightly inset, upright unless the settings\nsay otherwise.",
+    ));
+    layout_tabs.append_page(&goto_page, Some(&Label::new(Some("Goto"))));
+    let rotate_page = gtk4::Box::new(Orientation::Vertical, 4);
+    let rotate_row = gtk4::Box::new(Orientation::Horizontal, 4);
+    rotate_row.append(&rotate_plus_button);
+    rotate_row.append(&rotate_zero_button);
+    rotate_row.append(&rotate_minus_button);
+    rotate_page.append(&rotate_row);
+    rotate_page.append(&explain("Turns every card by ±90° or back upright -\nwith the zoom-snap animation."));
+    layout_tabs.append_page(&rotate_page, Some(&Label::new(Some("Rotate"))));
+    let arrange_page = gtk4::Box::new(Orientation::Vertical, 4);
+    let arrange_row = gtk4::Box::new(Orientation::Horizontal, 4);
+    arrange_row.append(&arrange_center_button);
+    arrange_row.append(&arrange_seat_button);
+    arrange_row.append(&arrange_side_button);
+    arrange_page.append(&arrange_row);
+    arrange_page.append(&explain(
+        "Center: flow layout around the board middle.\nSeat: each card docks at its assigned seat.\nTable side: strips along the table edges.",
+    ));
+    layout_tabs.append_page(&arrange_page, Some(&Label::new(Some("Arrange"))));
+    let workspace_page = gtk4::Box::new(Orientation::Vertical, 4);
     let mode_row = gtk4::Box::new(Orientation::Horizontal, 4);
     mode_row.append(&Label::new(Some("Table")));
     mode_row.append(&mode_switch);
     mode_row.append(&mode_label);
-    layout_card.append(&mode_row);
-    let layout_row = gtk4::Box::new(Orientation::Horizontal, 4);
-    layout_row.append(&rotate_button);
-    layout_row.append(&arrange_button);
-    layout_row.append(&pass_button);
-    layout_row.append(&goto_button);
-    layout_card.append(&layout_row);
-    layout_card.append(&explain(
-        "Seats: passes hop to the next occupied seat; off: one side.\nSeats @ view: seats at the screen edge, off: workspace.\nRotate/Arrange all cards, Pass/Goto the controls card.",
-    ));
+    workspace_page.append(&mode_row);
+    workspace_page.append(&explain("Seats: passes hop to the next occupied seat.\nTable: passes step one table side."));
+    layout_tabs.append_page(&workspace_page, Some(&Label::new(Some("Workspace"))));
     let _layout_id = board.add_card(
         &layout_card,
         CardConfig {
@@ -367,27 +414,6 @@ fn build_ui(application: &gtk4::Application) {
     if let Ok(card) = board.card(&settings_id) {
         settings_folded.connect_clicked(move |_| card.set_folded(false));
     }
-
-    // Session: board content and persistence.
-    let session_card = gtk4::Box::new(Orientation::Vertical, 4);
-    let session_row = gtk4::Box::new(Orientation::Horizontal, 4);
-    session_row.append(&add_button);
-    session_row.append(&snapshot_button);
-    session_row.append(&restore_button);
-    session_card.append(&session_row);
-    session_card.append(&explain(
-        "Add card: spawn a dynamic card (pass/goto/sticky\nbuttons inside). Snapshot/Restore round-trips\ngeometry, seats, workspace and view.",
-    ));
-    let _session_id = board.add_card(
-        &session_card,
-        CardConfig {
-            title: Some("Session".to_string()),
-            position: CardAnchor::BottomLeft,
-            sticky: true,
-            foldable: true,
-            ..Default::default()
-        },
-    );
 
     // Opt-in view control: pan/zoom/rotate on empty space, corner
     // buttons - both off by default, toggled live by the checks.
@@ -773,44 +799,95 @@ minimize docked below, star = custom
         });
     }
 
-    // Rotates every card by +90 degrees with the zoom-snap animation
-    // (duration: `CardConfig::animation_speed_ms`, default 500 ms).
+    // Rotates every card by ±90 degrees or back upright with the
+    // zoom-snap animation (`CardConfig::animation_speed_ms`, 500 ms).
+    let rotate_all = {
+        let board = board.clone();
+        Rc::new(move |degrees: f64| {
+            for card in board.cards() {
+                let next = card.rotation().degrees() + degrees;
+                card.set_rotation_with_animation(Rotation::Free(RotationRad::from_degrees(next)));
+            }
+        }) as Rc<dyn Fn(f64)>
+    };
+    {
+        let rotate_all = rotate_all.clone();
+        rotate_plus_button.connect_clicked(move |_| rotate_all(90.0));
+    }
+    {
+        let rotate_all = rotate_all.clone();
+        rotate_minus_button.connect_clicked(move |_| rotate_all(-90.0));
+    }
     {
         let board = board.clone();
-        rotate_button.connect_clicked(move |_| {
+        rotate_zero_button.connect_clicked(move |_| {
             for card in board.cards() {
-                let next = card.rotation().degrees() + 90.0;
-                card.set_rotation_with_animation(Rotation::Free(RotationRad::from_degrees(next)));
+                card.rotate_to_zero();
             }
         });
     }
 
-    // Flows all visible cards into a non-overlapping row layout, gliding
-    // each card on the frame clock (`animation_speed_ms` per card).
-    {
+    // Arranges all visible cards with a layout strategy, gliding each
+    // card on the frame clock (`animation_speed_ms` per card).
+    let arrange = {
         let board = board.clone();
         let status = status.clone();
-        arrange_button.connect_clicked(move |_| match board.apply_layout(&FlowLayout::default(), None, true) {
-            Ok(()) => status.set_text("Arranged."),
-            Err(error) => status.set_text(&format!("Arrange failed: {error}")),
+        Rc::new(
+            move |strategy: &dyn smearor_commons_layout::LayoutStrategy<Pixels>| match board.apply_layout(strategy, None, true) {
+                Ok(()) => status.set_text("Arranged."),
+                Err(error) => status.set_text(&format!("Arrange failed: {error}")),
+            },
+        ) as Rc<dyn Fn(&dyn smearor_commons_layout::LayoutStrategy<Pixels>)>
+    };
+    {
+        let arrange = arrange.clone();
+        arrange_center_button.connect_clicked(move |_| {
+            arrange(&FlowLayout {
+                anchor: AnchorWeights::CENTER,
+                ..FlowLayout::default()
+            })
         });
     }
+    {
+        let arrange = arrange.clone();
+        arrange_seat_button.connect_clicked(move |_| arrange(&SeatLayout::default()));
+    }
+    {
+        let arrange = arrange.clone();
+        arrange_side_button.connect_clicked(move |_| arrange(&EdgeStripLayout::default()));
+    }
 
-    // Passes the controls card to the next user clockwise: it glides in
+    // Passes the controls card to the previous/next user: it glides in
     // front of their seat edge and rotates to their reading
     // orientation; its seat assignment advances with it.
     {
         let controls_id = controls_id.clone();
         let pass_card = pass_card.clone();
-        pass_button.connect_clicked(move |_| pass_card(&controls_id, TurnDirection::Clockwise));
+        pass_left_button.connect_clicked(move |_| pass_card(&controls_id, TurnDirection::CounterClockwise));
+    }
+    {
+        let controls_id = controls_id.clone();
+        let pass_card = pass_card.clone();
+        pass_right_button.connect_clicked(move |_| pass_card(&controls_id, TurnDirection::Clockwise));
     }
 
-    // Flies the camera onto the controls card - centered, slightly
-    // inset and upright unless the toggles pick the transit or the
+    // Flies the camera onto a card - centered, slightly inset and
+    // upright unless the toggles pick the transit or the
     // keep-rotation mode.
     {
         let controls_id = controls_id.clone();
-        goto_button.connect_clicked(move |_| goto_card(&controls_id));
+        let goto_card = goto_card.clone();
+        goto_controls_button.connect_clicked(move |_| goto_card(&controls_id));
+    }
+    {
+        let parameters_id = parameters_id.clone();
+        let goto_card = goto_card.clone();
+        goto_parameters_button.connect_clicked(move |_| goto_card(&parameters_id));
+    }
+    {
+        let chrome_id = chrome_id.clone();
+        let goto_card = goto_card.clone();
+        goto_chrome_button.connect_clicked(move |_| goto_card(&chrome_id));
     }
 
     // --- Snapshot / restore (in-memory; persistence is consumer-side) -------
