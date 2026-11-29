@@ -190,6 +190,12 @@ const COUPLE_OVERLAP_EPSILON: f64 = 1.0;
 /// member: the compliance of the link. Slow pulls stay under the cap -
 /// the group tracks 1:1, unbounded. Faster pulls outrun the formation,
 /// the slot pair stretches, and `tear_off_radius` rips it.
+/// Pointer-velocity samples closer together than this are folded into
+/// the next sample instead of feeding `sim_velocity`: event-time
+/// quantization (coalesced touch events, sub-ms bursts) would
+/// otherwise turn a pixel of jitter into a phantom fling.
+const SIM_MIN_SAMPLE_DT: f64 = 0.002;
+
 const COUPLE_FOLLOW_SPEED: f64 = 2400.0;
 
 /// Acceleration bound of the compliant follow (px/s^2): the formation
@@ -5281,14 +5287,24 @@ impl FloatingBoard {
         let Some(now) = self.pointer_in_workspace(entry, gesture) else {
             return;
         };
-        let instant = Instant::now();
-        let Some((previous_instant, previous_point)) = entry.sim_sample.replace(Some((instant, now))) else {
+        // The event's own timestamp, not `Instant::now()`: coalesced
+        // events processed in the same frame share a wall-clock instant
+        // but carry distinct timestamps - measured per wall clock, a
+        // microsecond `dt` would amplify a pixel of jitter into a
+        // phantom fling.
+        let instant = f64::from(gesture.current_event_time()) / 1000.0;
+        let Some((previous_instant, previous_point)) = *entry.sim_sample.borrow() else {
+            entry.sim_sample.replace(Some((instant, now)));
             return;
         };
-        let dt = instant.duration_since(previous_instant).as_secs_f64();
-        if dt <= 0.0 {
+        let dt = instant - previous_instant;
+        if dt < SIM_MIN_SAMPLE_DT {
+            // Keep the stored sample - the next event's delta then
+            // averages over the longer span instead of feeding a
+            // quantized dt.
             return;
         }
+        entry.sim_sample.replace(Some((instant, now)));
         let fresh = (now - previous_point) / dt;
         let config = self.sim_config();
         let blended = entry.sim_velocity.get() * (1.0 - config.pointer_smoothing.as_f64()) + fresh * config.pointer_smoothing.as_f64();

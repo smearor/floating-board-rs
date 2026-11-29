@@ -192,9 +192,9 @@ pub(crate) struct CardEntry {
     /// velocity source flag; `drag_grab` itself stays set past the
     /// drag for the offset fallback, so it cannot mark activity.
     pub sim_dragging: Cell<bool>,
-    /// Last pointer sample (instant, workspace position) the
-    /// smoothed `sim_velocity` is derived from.
-    pub sim_sample: RefCell<Option<(Instant, Vec2<Pixels>)>>,
+    /// Last pointer sample (event time in seconds, workspace
+    /// position) the smoothed `sim_velocity` is derived from.
+    pub sim_sample: RefCell<Option<(f64, Vec2<Pixels>)>>,
 }
 
 /// Smallest radial grab distance the resize drag accepts as its
