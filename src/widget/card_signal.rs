@@ -18,6 +18,12 @@ pub(crate) enum CardSignal {
     /// Emitted when the seat assignment changes (explicit
     /// `set_card_seat` or a pass to the next user).
     SeatChanged,
+    /// Emitted once per `ContactKind::Began` the sim reports on the
+    /// card's body - the bump event for highlight/sound feedback.
+    Bumped,
+    /// Emitted once when the card's body flips to resting - the
+    /// persistence trigger (`rested()` edge, not every tick).
+    Settled,
 }
 
 /// Every signal of the card, for `ObjectImpl::signals()`.
@@ -28,6 +34,8 @@ pub(crate) const CARD_SIGNALS: &[CardSignal] = &[
     CardSignal::Raised,
     CardSignal::Folded,
     CardSignal::SeatChanged,
+    CardSignal::Bumped,
+    CardSignal::Settled,
 ];
 
 impl CardSignal {
@@ -40,6 +48,8 @@ impl CardSignal {
             Self::Raised => "card-raised",
             Self::Folded => "card-folded",
             Self::SeatChanged => "card-seat-changed",
+            Self::Bumped => "card-bumped",
+            Self::Settled => "card-settled",
         }
     }
 

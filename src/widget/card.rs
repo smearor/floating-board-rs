@@ -661,6 +661,18 @@ impl Card {
         self.emit_by_name::<()>(CardSignal::SeatChanged.name(), &[]);
     }
 
+    /// Emits `card-bumped` (called by the board when the sim reports a
+    /// new contact on the card's body - cards and walls alike).
+    pub(crate) fn emit_card_bumped(&self) {
+        self.emit_by_name::<()>(CardSignal::Bumped.name(), &[]);
+    }
+
+    /// Emits `card-settled` (called by the board when the card's body
+    /// comes to rest - the layout-persistence trigger).
+    pub(crate) fn emit_card_settled(&self) {
+        self.emit_by_name::<()>(CardSignal::Settled.name(), &[]);
+    }
+
     /// Widget acting as the bottom-right resize affordance, if built.
     pub(crate) fn resize_grip(&self) -> Option<Widget> {
         self.imp().resize_grip.get().cloned().map(|grip| grip.upcast())

@@ -3015,6 +3015,8 @@ impl FloatingBoard {
         };
         let mut sim = self.imp().sim.borrow_mut();
         let mut changed = false;
+        let mut bumped = Vec::new();
+        let mut settled = Vec::new();
         {
             let cards = self.imp().cards.borrow();
             for entry in cards.values() {
@@ -3028,11 +3030,52 @@ impl FloatingBoard {
             for entry in cards.values() {
                 changed |= self.sim_write_back(&mut sim, entry);
             }
+            if dt > Duration::ZERO {
+                bumped = self.sim_contact_cards(&sim, &cards);
+                settled = self.sim_rested_cards(&sim, &cards);
+            }
         }
         drop(sim);
+        for card in bumped {
+            card.emit_card_bumped();
+        }
+        for card in settled {
+            card.emit_card_settled();
+        }
         if changed {
             self.emit_geometry_changed();
         }
+    }
+
+    /// The cards whose bodies entered a contact in the last
+    /// [`World::step`] - both pair members get the bump, wall contacts
+    /// count for the card side only. Each card appears once no matter
+    /// how many contacts it began this tick.
+    fn sim_contact_cards(&self, sim: &World<Pixels>, cards: &std::cell::Ref<'_, std::collections::BTreeMap<CardId, CardEntry>>) -> Vec<Card> {
+        let mut bumped: Vec<Card> = Vec::new();
+        for contact in sim.contacts() {
+            if contact.kind != smearor_commons_physics::ContactKind::Began {
+                continue;
+            }
+            for body in [contact.pair.0, contact.pair.1] {
+                if let Some(entry) = cards.values().find(|entry| entry.body_id.get() == Some(body))
+                    && !bumped.iter().any(|card: &Card| card.id() == entry.card.id())
+                {
+                    bumped.push(entry.card.clone());
+                }
+            }
+        }
+        bumped
+    }
+
+    /// The cards whose bodies came to rest in the last
+    /// [`World::step`] - the `rested()` edge triggers persistence, not
+    /// every tick of stillness.
+    fn sim_rested_cards(&self, sim: &World<Pixels>, cards: &std::cell::Ref<'_, std::collections::BTreeMap<CardId, CardEntry>>) -> Vec<Card> {
+        sim.rested()
+            .filter_map(|body| cards.values().find(|entry| entry.body_id.get() == Some(body)))
+            .map(|entry| entry.card.clone())
+            .collect()
     }
 
     /// Reconciles one card's body with its pose owner: inserts the

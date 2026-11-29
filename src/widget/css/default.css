@@ -3,6 +3,7 @@
     color: #eceff4;
     border-radius: 12px;
     box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+    transition: filter 180ms ease-out;
 }
 /* `CardShape::Circle`: the rounded background renders the ring;
    the content lives in the inscribed square by layout, so it can never
@@ -117,4 +118,10 @@
    card - same header tone as the arc band. */
 .floating-card-bar-band {
     color: #3b4252;
+}
+/* `card-bumped` feedback: consumers apply this class on the signal and
+   remove it after a beat - the card glows briefly. `filter` applies to
+   the rendered silhouette, so it works on every shape. */
+.floating-card-bumped {
+    filter: brightness(1.4);
 }

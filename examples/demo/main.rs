@@ -1071,8 +1071,12 @@ minimize docked below, star = custom
             false,
             closure_local!(move |_: FloatingBoard, card: floating_board::Card| {
                 status.set_text(&format!("card-added: {}", card.id()));
+                wire_sim_signals(&card);
             }),
         );
+    }
+    for card in board.cards() {
+        wire_sim_signals(&card);
     }
     {
         let status = status.clone();
@@ -1291,4 +1295,22 @@ fn shape_button(shape: CardShape, label: &str) -> Button {
     button.set_child(Some(&icon));
     button.set_tooltip_text(Some(label));
     button
+}
+
+/// Wires the sim-driven card signals: `card-bumped` flashes the card
+/// via the `floating-card-bumped` class for a beat, `card-settled`
+/// logs the rest edge (the persistence trigger of consumers).
+fn wire_sim_signals(card: &floating_board::Card) {
+    card.connect_closure(
+        "card-bumped",
+        false,
+        closure_local!(|card: floating_board::Card| {
+            info!(card = %card.id(), "card-bumped");
+            card.add_css_class("floating-card-bumped");
+            gtk4::glib::timeout_add_local_once(std::time::Duration::from_millis(150), move || {
+                card.remove_css_class("floating-card-bumped");
+            });
+        }),
+    );
+    card.connect_closure("card-settled", false, closure_local!(|card: floating_board::Card| info!(card = %card.id(), "card-settled")));
 }
