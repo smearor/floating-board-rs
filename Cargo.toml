@@ -27,6 +27,7 @@ smearor-commons-color = { git = "https://github.com/smearor/smearor-commons.git"
 smearor-commons-geometry = { git = "https://github.com/smearor/smearor-commons.git", features = ["cairo", "gtk4"] }
 smearor-commons-fx = { git = "https://github.com/smearor/smearor-commons.git", features = ["gtk4"], optional = true }
 smearor-commons-layout = { git = "https://github.com/smearor/smearor-commons.git" }
+smearor-commons-physics = { git = "https://github.com/smearor/smearor-commons.git" }
 smearor-wrot-rotation = { git = "https://github.com/smearor/smearor-wrot-rotation.git" }
 thiserror = "2"
 tracing = "0.1"

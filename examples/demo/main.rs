@@ -161,6 +161,7 @@ fn build_ui(application: &gtk4::Application) {
     // cover the toolbar or the status line.
     let board = FloatingBoard::new(&board_content);
     board.set_vexpand(true);
+    board.set_sim_enabled(true);
 
     // Camera chrome as a sticky card: pinned to the bottom-right
     // corner of the glass - it stays put while the view pans, zooms

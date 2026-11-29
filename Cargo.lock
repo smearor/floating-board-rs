@@ -141,6 +141,7 @@ dependencies = [
  "smearor-commons-fx",
  "smearor-commons-geometry",
  "smearor-commons-layout",
+ "smearor-commons-physics",
  "smearor-wrot-rotation",
  "thiserror",
  "toml",
@@ -1026,6 +1027,16 @@ source = "git+https://github.com/smearor/smearor-commons.git#aba590e8b88eb98292a
 dependencies = [
  "serde",
  "smearor-commons-geometry",
+]
+
+[[package]]
+name = "smearor-commons-physics"
+version = "0.1.0"
+source = "git+https://github.com/smearor/smearor-commons.git#aba590e8b88eb98292a5b4fbf211ad45ddc24c19"
+dependencies = [
+ "serde",
+ "smearor-commons-geometry",
+ "thiserror",
 ]
 
 [[package]]

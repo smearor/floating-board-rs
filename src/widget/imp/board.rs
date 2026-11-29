@@ -28,6 +28,7 @@ use smearor_commons_geometry::ScaleFactor;
 use smearor_commons_geometry::Vec2;
 use smearor_commons_layout::View;
 use smearor_commons_layout::WorkspaceSize;
+use smearor_commons_physics::World;
 use std::cell::Cell;
 use std::cell::OnceCell;
 use std::cell::RefCell;
@@ -82,6 +83,17 @@ pub struct FloatingBoardImpl {
     /// Where pass-to-seat operations anchor seat edges - default
     /// `SeatAnchor::View` (the screen edge where users sit).
     pub seat_anchor: Cell<SeatAnchor>,
+    /// The advisory impulse simulation. Bodies propose poses; the
+    /// board keeps pose authority (`apply_position`, clamps) and feeds
+    /// the resolved pose back into the world - see
+    /// `concepts/planned/PHYSICS_INTEGRATION.md`.
+    pub sim: RefCell<World<Pixels>>,
+    /// Whether the sim drives card poses - default `false`, see
+    /// `FloatingBoard::set_sim_enabled`.
+    pub sim_enabled: Cell<bool>,
+    /// `frame_clock.frame_time()` of the last sim tick, used to derive
+    /// the step `dt` - `0` until the first tick ran.
+    pub sim_last_frame: Cell<i64>,
 }
 
 impl Default for FloatingBoardImpl {
@@ -102,6 +114,9 @@ impl Default for FloatingBoardImpl {
             view_zoom_scale: Cell::new(ScaleFactor::ONE),
             view_rotate_delta: Cell::new(RotationRad::ZERO),
             seat_anchor: Cell::new(SeatAnchor::default()),
+            sim: RefCell::new(World::default()),
+            sim_enabled: Cell::new(false),
+            sim_last_frame: Cell::new(0),
         }
     }
 }
@@ -149,6 +164,7 @@ impl ObjectImpl for FloatingBoardImpl {
 
         board.wire_view_gestures();
         board.wire_view_controls();
+        board.wire_sim_tick();
     }
 
     fn signals() -> &'static [Signal] {

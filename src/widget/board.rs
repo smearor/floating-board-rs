@@ -7,6 +7,7 @@ use crate::domain::CardGeometry;
 use crate::domain::CardId;
 use crate::domain::CardPlacement;
 use crate::domain::CardPosition;
+use crate::domain::CardShape;
 use crate::domain::GenerationCounter;
 use crate::domain::GotoRotation;
 use crate::domain::GotoTransition;
@@ -85,6 +86,17 @@ use smearor_commons_layout::LayoutStrategy;
 use smearor_commons_layout::Seat;
 use smearor_commons_layout::View;
 use smearor_commons_layout::WorkspaceSize;
+use smearor_commons_physics::Body;
+use smearor_commons_physics::Circle;
+use smearor_commons_physics::Collider;
+use smearor_commons_physics::Damping;
+use smearor_commons_physics::Friction;
+use smearor_commons_physics::Mass;
+use smearor_commons_physics::Material;
+use smearor_commons_physics::Mobility;
+use smearor_commons_physics::MomentOfInertia;
+use smearor_commons_physics::Obb;
+use smearor_commons_physics::World;
 use smearor_wrot_rotation::RotationControlHandler;
 use smearor_wrot_rotation::RotationWidget;
 use smearor_wrot_rotation::SmearorRotation;
@@ -131,6 +143,30 @@ const VIEW_BUTTON_ZOOM_STEP: f64 = 1.25;
 /// `goto_card` frames the card's footprint grown by this factor, so
 /// the card lands slightly inset instead of filling the screen.
 const GOTO_CARD_PADDING: f64 = 1.5;
+
+/// Sim paper feel: collisions bounce only weakly - resting cards
+/// should not ricochet like billiard balls.
+const SIM_RESTITUTION: f64 = 0.3;
+
+/// Coulomb-style friction between card colliders - the suite default.
+const SIM_FRICTION: f64 = 0.5;
+
+/// Exponential velocity damping per second (`1/(1+dt*d)` per step) -
+/// ~2.5 halves a throw in roughly a quarter second, so cards glide
+/// and settle instead of sliding forever.
+const SIM_DAMPING: f64 = 2.5;
+
+/// How far the smoothed pointer velocity follows each fresh drag
+/// sample - single event bursts spike raw deltas on flicky moves.
+const SIM_VELOCITY_SMOOTHING: f64 = 0.4;
+
+/// Hard cap on the measured pointer velocity (px/s) - bounds a wild
+/// fling until P2 adds wall colliders and robust containment.
+const SIM_MAX_VELOCITY: f64 = 6000.0;
+
+/// Longest `dt` one sim tick integrates - frame stalls beyond this
+/// are dropped instead of tunneling cards through each other.
+const SIM_MAX_DT: Duration = Duration::from_millis(50);
 
 /// Denies every sequence a gesture currently tracks (`set_state` is like
 /// `set_sequence_state(.., Denied)` on all handled sequences; the per-sequence
@@ -255,6 +291,14 @@ impl FloatingBoard {
             fold_render_rotation: Cell::new(Radians::ZERO),
             fold_render_zoom: Cell::new(ViewScaleFactor::ONE),
             unfold_reveal_pending: Cell::new(false),
+            body_id: Cell::new(None),
+            pose_owners: Cell::new(0),
+            sim_synced_position: Cell::new(Vec2::ZERO),
+            sim_synced_rotation: Cell::new(RotationRad::ZERO),
+            sim_synced_scale: Cell::new(ScaleFactor::default()),
+            sim_velocity: Cell::new(Vec2::ZERO),
+            sim_dragging: Cell::new(false),
+            sim_sample: RefCell::new(None),
         };
         self.imp().cards.borrow_mut().insert(id.clone(), entry);
 
@@ -310,6 +354,9 @@ impl FloatingBoard {
     /// Removes a card from the board.
     pub fn remove_card(&self, id: &CardId) -> Result<(), BoardError> {
         let entry = self.imp().cards.borrow_mut().remove(id).ok_or_else(|| BoardError::UnknownCard(id.clone()))?;
+        if let Some(body_id) = entry.body_id.get() {
+            self.imp().sim.borrow_mut().remove(body_id);
+        }
         if let Some(layer) = self.card_layer() {
             for satellite in entry.satellites.borrow().iter() {
                 layer.remove(&satellite.scaling);
@@ -1624,6 +1671,10 @@ impl FloatingBoard {
         if let Some(entry) = self.imp().cards.borrow().get(id) {
             entry.drag_start.set(entry.position.get());
             entry.drag_grab.set(self.pointer_in_workspace(entry, gesture));
+            entry.pose_owners.set(entry.pose_owners.get() + 1);
+            entry.sim_dragging.set(true);
+            entry.sim_velocity.set(Vec2::ZERO);
+            entry.sim_sample.replace(None);
         }
     }
 
@@ -1651,6 +1702,7 @@ impl FloatingBoard {
             if entry.config.bounds_mode == BoundsMode::Contained {
                 self.clamp_entry(entry);
             }
+            self.track_sim_velocity(entry, gesture);
         }
         self.emit_geometry_changed();
     }
@@ -1662,6 +1714,9 @@ impl FloatingBoard {
             let Some(entry) = cards.get(id) else {
                 return;
             };
+            entry.pose_owners.set(entry.pose_owners.get().saturating_sub(1));
+            entry.sim_dragging.set(false);
+            entry.sim_sample.replace(None);
             self.clamp_entry(entry);
             entry.card.clone()
         };
@@ -1677,6 +1732,7 @@ impl FloatingBoard {
         if let Some(entry) = self.imp().cards.borrow().get(id) {
             entry.resize_grab.set(self.pointer_in_workspace(entry, gesture));
             entry.resize_scale.set(entry.scale.get());
+            entry.pose_owners.set(entry.pose_owners.get() + 1);
         }
     }
 
@@ -1712,6 +1768,7 @@ impl FloatingBoard {
                 return;
             };
             entry.resize_grab.set(None);
+            entry.pose_owners.set(entry.pose_owners.get().saturating_sub(1));
             self.clamp_entry(entry);
             entry.card.clone()
         };
@@ -1732,6 +1789,7 @@ impl FloatingBoard {
         if let Some(entry) = self.imp().cards.borrow().get(id) {
             entry.rotate_grab.set(self.pointer_in_workspace(entry, gesture));
             entry.rotate_stepped.set(false);
+            entry.pose_owners.set(entry.pose_owners.get() + 1);
         }
     }
 
@@ -1761,6 +1819,7 @@ impl FloatingBoard {
     fn on_card_rotate_end(&self, id: &CardId, _gesture: &GestureDrag) {
         if let Some(entry) = self.imp().cards.borrow().get(id) {
             entry.rotate_grab.set(None);
+            entry.pose_owners.set(entry.pose_owners.get().saturating_sub(1));
         }
     }
 
@@ -2835,6 +2894,296 @@ impl FloatingBoard {
         for entry in cards.values() {
             self.clamp_entry(entry);
         }
+    }
+
+    /// Enables or disables the impulse simulation. Enabling inserts a
+    /// body per card (sticky cards enter as `Static` obstacles) and
+    /// lets the sim tick drive free cards - dragged cards push others
+    /// with the pointer's momentum, releases throw. Disabling removes
+    /// all bodies and returns the board to purely consumer-driven
+    /// poses. The sim stays *advisory* throughout: `apply_position`
+    /// and clamps keep final say and their result is fed back.
+    pub fn set_sim_enabled(&self, enabled: bool) {
+        if self.imp().sim_enabled.replace(enabled) == enabled {
+            return;
+        }
+        if enabled {
+            let mut sim = self.imp().sim.borrow_mut();
+            for entry in self.imp().cards.borrow().values() {
+                self.sim_ensure_body(&mut sim, entry);
+            }
+        } else {
+            let mut sim = self.imp().sim.borrow_mut();
+            for entry in self.imp().cards.borrow().values() {
+                if let Some(body_id) = entry.body_id.take() {
+                    sim.remove(body_id);
+                }
+                entry.sim_dragging.set(false);
+                entry.sim_velocity.set(Vec2::ZERO);
+                entry.sim_sample.replace(None);
+            }
+        }
+    }
+
+    /// Whether the impulse simulation drives card poses.
+    pub fn is_sim_enabled(&self) -> bool {
+        self.imp().sim_enabled.get()
+    }
+
+    /// Installs the sim frame callback - one tick per rendered frame,
+    /// inert while `sim_enabled` is off. See
+    /// `concepts/planned/PHYSICS_INTEGRATION.md` for the contract.
+    pub(crate) fn wire_sim_tick(&self) {
+        self.add_tick_callback(move |board, frame_clock| {
+            board.sim_tick(frame_clock);
+            ControlFlow::Continue
+        });
+    }
+
+    /// One sim frame: reconcile bodies with their pose owners, step
+    /// the world by the frame delta, then write `Dynamic` poses back
+    /// through the regular transform/clamp path. `Kinematic` and
+    /// `Static` bodies are pose assertions, not proposals - only
+    /// `Dynamic` writes back.
+    fn sim_tick(&self, frame_clock: &gtk4::gdk::FrameClock) {
+        if !self.imp().sim_enabled.get() {
+            self.imp().sim_last_frame.set(0);
+            return;
+        }
+        let now = frame_clock.frame_time();
+        let last = self.imp().sim_last_frame.replace(now);
+        let dt = match last {
+            0 => Duration::ZERO,
+            _ => Duration::from_micros(u64::try_from((now - last).clamp(0, i64::try_from(SIM_MAX_DT.as_micros()).unwrap_or(i64::MAX))).unwrap_or(0)),
+        };
+        let mut sim = self.imp().sim.borrow_mut();
+        let mut changed = false;
+        {
+            let cards = self.imp().cards.borrow();
+            for entry in cards.values() {
+                self.sim_reconcile(&mut sim, entry);
+            }
+            if dt > Duration::ZERO {
+                sim.step(dt);
+            }
+            for entry in cards.values() {
+                changed |= self.sim_write_back(&mut sim, entry);
+            }
+        }
+        drop(sim);
+        if changed {
+            self.emit_geometry_changed();
+        }
+    }
+
+    /// Reconciles one card's body with its pose owner: inserts the
+    /// body on first sight, flips mobility (sticky -> `Static`,
+    /// owner-driven -> `Kinematic`, free -> `Dynamic`), teleports the
+    /// body on externally written poses and refreshes the collider
+    /// on scale changes. `Kinematic` bodies assert the owner's pose
+    /// plus the measured pointer velocity every tick, so a dragged
+    /// card pushes others - and releases with momentum: the flip to
+    /// `Dynamic` keeps the velocity field untouched (the throw).
+    fn sim_reconcile(&self, sim: &mut World<Pixels>, entry: &CardEntry) {
+        if !self.sim_ensure_body(sim, entry) {
+            return;
+        }
+        let Some(body_id) = entry.body_id.get() else {
+            return;
+        };
+        let Some(body) = sim.body_mut(body_id) else {
+            entry.body_id.set(None);
+            return;
+        };
+        if entry.sticky.get() {
+            if !matches!(body.mobility, Mobility::Static) {
+                body.mobility = Mobility::Static;
+            }
+        } else if self.sim_owned(entry) {
+            if !matches!(body.mobility, Mobility::Kinematic) {
+                body.mobility = Mobility::Kinematic;
+            }
+        } else if !matches!(body.mobility, Mobility::Dynamic { .. }) {
+            let (mass, inertia) = self.card_mass_inertia(entry);
+            body.mobility = Mobility::Dynamic { mass, inertia };
+            body.resting = false;
+        }
+        let (position, angle) = self.sim_body_pose(entry);
+        match body.mobility {
+            Mobility::Static | Mobility::Kinematic => {
+                // The owner (finger, glide, pin) is pose authority:
+                // assert the card's pose every tick. `sim_velocity`
+                // only carries the drag-measured pointer speed.
+                body.position = position;
+                body.angle = angle;
+                body.velocity = match entry.sim_dragging.get() {
+                    true => entry.sim_velocity.get(),
+                    false => Vec2::ZERO,
+                };
+                body.angular_velocity = Radians::ZERO;
+            }
+            Mobility::Dynamic { .. } => {
+                // An outside writer (anchor resolution, layout,
+                // programmatic set) moved or turned the card - the
+                // stale-marker diff teleports the body and drops its
+                // momentum; the sim follows authority, never fights it.
+                if position != entry.sim_synced_position.get() || angle != entry.sim_synced_rotation.get() {
+                    body.position = position;
+                    body.angle = angle;
+                    body.velocity = Vec2::ZERO;
+                    body.angular_velocity = Radians::ZERO;
+                }
+            }
+        }
+        if entry.scale.get() != entry.sim_synced_scale.get() {
+            if let Some(collider) = self.card_collider(entry) {
+                body.collider = collider;
+            }
+            entry.sim_synced_scale.set(entry.scale.get());
+        }
+        entry.sim_synced_position.set(position);
+        entry.sim_synced_rotation.set(angle);
+    }
+
+    /// Applies a `Dynamic` body's proposed pose to the card: transform
+    /// stack, bounds clamp, then the resolved pose fed back into the
+    /// body so the sim sees the board's authority instead of pushing
+    /// outward forever. Returns `true` when the pose actually moved.
+    fn sim_write_back(&self, sim: &mut World<Pixels>, entry: &CardEntry) -> bool {
+        let Some(body_id) = entry.body_id.get() else {
+            return false;
+        };
+        let Some(body) = sim.body(body_id) else {
+            return false;
+        };
+        if !matches!(body.mobility, Mobility::Dynamic { .. }) {
+            return false;
+        }
+        let (position, angle) = (body.position, body.angle);
+        if position == entry.sim_synced_position.get() && angle == entry.sim_synced_rotation.get() {
+            return false;
+        }
+        entry.position.set(CardPosition::from(position));
+        entry.rotation.set(angle);
+        self.sync_rendered_transform(entry);
+        self.clamp_entry(entry);
+        let synced_position = Vec2::<Pixels>::from(entry.position.get());
+        let synced_rotation = entry.rotation.get();
+        if synced_position != position
+            && let Some(body) = sim.body_mut(body_id)
+        {
+            body.position = synced_position;
+        }
+        entry.sim_synced_position.set(synced_position);
+        entry.sim_synced_rotation.set(synced_rotation);
+        true
+    }
+
+    /// Whether an external owner drives the card's pose right now - a
+    /// drag/resize/rotate owner counter, an active quad transform or
+    /// an in-flight glide. Owned cards run `Kinematic`.
+    fn sim_owned(&self, entry: &CardEntry) -> bool {
+        entry.pose_owners.get() > 0 || entry.quad_baseline.borrow().is_some() || entry.glide_target.get().is_some()
+    }
+
+    /// The body pose matching the card: workspace position and
+    /// rotation for regular cards. Sticky cards live in widget
+    /// coordinates, so their pose maps back through the board's view
+    /// (identity under the default covering view).
+    fn sim_body_pose(&self, entry: &CardEntry) -> (Vec2<Pixels>, RotationRad) {
+        let position = Vec2::<Pixels>::from(entry.position.get());
+        match entry.sticky.get() {
+            true => (self.view().to_workspace(position, self.widget_bounds()), entry.rotation.get() + self.view().rotation),
+            false => (position, entry.rotation.get()),
+        }
+    }
+
+    /// The collider matching the card's shape and live scale:
+    /// `Rectangle` -> `Obb`, every other shape falls back to its
+    /// bounding circle (`CardShape::bounding_radius` - exact for
+    /// `Circle`, the circumradius elsewhere) until P2 adds `Convex`.
+    /// `None` while the card measures degenerate (not yet realized).
+    fn card_collider(&self, entry: &CardEntry) -> Option<Collider<Pixels>> {
+        let (_, natural) = entry.card.measure_size();
+        let size = natural.to_f64().with_unit::<Pixels>() * entry.scale.get().value();
+        if size.x <= 0.0 || size.y <= 0.0 {
+            return None;
+        }
+        match entry.config.shape {
+            CardShape::Rectangle => Obb::new(size / 2.0).map(Collider::Obb).ok(),
+            shape => Circle::new(shape.bounding_radius(size).as_f64()).map(Collider::Circle).ok(),
+        }
+    }
+
+    /// Mass and moment of inertia from the scaled footprint: mass
+    /// tracks footprint area so bigger cards feel heavier; inertia
+    /// uses the box or disk formula matching the collider family.
+    fn card_mass_inertia(&self, entry: &CardEntry) -> (Mass, MomentOfInertia) {
+        let (_, natural) = entry.card.measure_size();
+        let size = natural.to_f64().with_unit::<Pixels>() * entry.scale.get().value();
+        let mass = (size.x * size.y).max(1.0);
+        let inertia = match entry.config.shape {
+            CardShape::Rectangle => mass * (size.x * size.x + size.y * size.y) / 12.0,
+            shape => 0.5 * mass * shape.bounding_radius(size).as_f64().powi(2),
+        };
+        (Mass::new(mass), MomentOfInertia::new(inertia.max(1.0)))
+    }
+
+    /// Inserts the card's body when it has none and is measurable.
+    /// `Body::dynamic` rejects degenerate masses - a card measured
+    /// before realization defers to the next reconcile. Sticky cards
+    /// enter as `Static` obstacles.
+    fn sim_ensure_body(&self, sim: &mut World<Pixels>, entry: &CardEntry) -> bool {
+        if entry.body_id.get().is_some() {
+            return true;
+        }
+        let Some(collider) = self.card_collider(entry) else {
+            return false;
+        };
+        let material = Material::new(Fraction::new(SIM_RESTITUTION), Friction::new(SIM_FRICTION), Damping::new(SIM_DAMPING));
+        let mut body = if entry.sticky.get() {
+            Body::static_body(collider, material)
+        } else {
+            let (mass, inertia) = self.card_mass_inertia(entry);
+            let Ok(body) = Body::dynamic(mass, inertia, collider, material) else {
+                return false;
+            };
+            body
+        };
+        let (position, angle) = self.sim_body_pose(entry);
+        body.position = position;
+        body.angle = angle;
+        entry.body_id.set(Some(sim.insert(body)));
+        entry.sim_synced_position.set(position);
+        entry.sim_synced_rotation.set(angle);
+        entry.sim_synced_scale.set(entry.scale.get());
+        true
+    }
+
+    /// Feeds the pointer's workspace velocity into `sim_velocity`:
+    /// an exponentially smoothed `dp/dt` sample pair, capped at
+    /// `SIM_MAX_VELOCITY`. Read by the kinematic state while the drag
+    /// owns the card - the last sample survives `drag_end` and becomes
+    /// the throw.
+    fn track_sim_velocity(&self, entry: &CardEntry, gesture: &GestureDrag) {
+        let Some(now) = self.pointer_in_workspace(entry, gesture) else {
+            return;
+        };
+        let instant = Instant::now();
+        let Some((previous_instant, previous_point)) = entry.sim_sample.replace(Some((instant, now))) else {
+            return;
+        };
+        let dt = instant.duration_since(previous_instant).as_secs_f64();
+        if dt <= 0.0 {
+            return;
+        }
+        let fresh = (now - previous_point) / dt;
+        let blended = entry.sim_velocity.get() * (1.0 - SIM_VELOCITY_SMOOTHING) + fresh * SIM_VELOCITY_SMOOTHING;
+        let magnitude = blended.magnitude_f64();
+        entry.sim_velocity.set(match magnitude > SIM_MAX_VELOCITY {
+            true => blended * (SIM_MAX_VELOCITY / magnitude),
+            false => blended,
+        });
     }
 
     /// `Contained` clamp footprint: the union of the card's workspace

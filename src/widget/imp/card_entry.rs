@@ -22,6 +22,7 @@ use smearor_commons_geometry::RotationRad;
 use smearor_commons_geometry::ScaleFactor as GeometryScaleFactor;
 use smearor_commons_geometry::Vec2;
 use smearor_commons_layout::Seat;
+use smearor_commons_physics::BodyId;
 use smearor_wrot_rotation::RotationWidget;
 use std::cell::Cell;
 use std::cell::RefCell;
@@ -157,6 +158,40 @@ pub(crate) struct CardEntry {
     /// skips `begin_satellite_transitions` and the fold tick fires
     /// the reveal once its progress passes the timing's fraction.
     pub unfold_reveal_pending: Cell<bool>,
+    /// Physics body in the board's `World` - `None` while the card
+    /// has no sim presence (sim disabled, or not yet insertable
+    /// because the card measured degenerate).
+    pub body_id: Cell<Option<BodyId>>,
+    /// Count of external pose owners (card-move drag, resize grip,
+    /// rotate grip). While nonzero the body runs `Kinematic` - the
+    /// owner writes `entry.position` and the sim asserts it each
+    /// tick. The quad transform and glides report ownership through
+    /// their `Option` state (`quad_baseline`/`glide_target`) instead.
+    pub pose_owners: Cell<u32>,
+    /// Last workspace position the sim knows about. Any
+    /// `entry.position` write outside the sim tick (anchor
+    /// resolution, programmatic set, layout) diverges the cell from
+    /// the body - the tick detects the staleness and teleports the
+    /// body instead of letting stale sim state snap the card back.
+    pub sim_synced_position: Cell<Vec2<Pixels>>,
+    /// Same staleness marker for the rotation half of the pose.
+    pub sim_synced_rotation: Cell<RotationRad>,
+    /// Scale the current collider was built at - rebuilt when the
+    /// live scale diverges (resize grip, quad transform,
+    /// programmatic scale).
+    pub sim_synced_scale: Cell<ScaleFactor>,
+    /// Pointer velocity measured during the card-move drag, fed into
+    /// the kinematic state each tick so the card pushes dynamics -
+    /// and kept when the drag ends so the body releases with
+    /// momentum (the throw).
+    pub sim_velocity: Cell<Vec2<Pixels>>,
+    /// Whether the card-move drag owns the card right now - the
+    /// velocity source flag; `drag_grab` itself stays set past the
+    /// drag for the offset fallback, so it cannot mark activity.
+    pub sim_dragging: Cell<bool>,
+    /// Last pointer sample (instant, workspace position) the
+    /// smoothed `sim_velocity` is derived from.
+    pub sim_sample: RefCell<Option<(Instant, Vec2<Pixels>)>>,
 }
 
 /// Smallest radial grab distance the resize drag accepts as its
