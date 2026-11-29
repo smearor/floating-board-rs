@@ -37,6 +37,7 @@ use gtk4::Label;
 use gtk4::Orientation;
 use gtk4::Scale;
 use gtk4::Switch;
+use gtk4::ToggleButton;
 use gtk4::glib::closure_local;
 use gtk4::prelude::*;
 use gtk4_layer_shell::Edge;
@@ -154,6 +155,17 @@ fn build_ui(application: &gtk4::Application, layer: Option<SmearorLayer>) {
         }
         None => window.set_default_size(1920, 1080),
     }
+    // DPI diagnostic: pointer/sim speeds live in *logical* pixels, so
+    // they only feel right when logical px approximate physical ones.
+    // A mismatched scale factor (or a display reporting wrong mm) is
+    // the prime suspect when throws hit harder than the flick felt.
+    window.connect_realize(|window| {
+        let monitor = window
+            .surface()
+            .and_then(|surface| surface.display().monitor_at_surface(&surface))
+            .map(|monitor| (monitor.geometry(), monitor.scale_factor(), monitor.width_mm(), monitor.height_mm()));
+        info!(scale_factor = window.scale_factor(), monitor = ?monitor, "demo display");
+    });
 
     // --- Bottom layer: ordinary application content -------------------------
     // Clicks on empty areas of the card layer fall through to these widgets.
@@ -190,30 +202,29 @@ fn build_ui(application: &gtk4::Application, layer: Option<SmearorLayer>) {
     let snapshot_button = Button::with_label("Snapshot");
     let restore_button = Button::with_label("Restore");
     restore_button.set_sensitive(false);
-    let mode_switch = Switch::new();
-    mode_switch.set_active(true);
-    mode_switch.set_valign(Align::Center);
-    let mode_label = Label::new(Some("Seats"));
-    mode_label.set_valign(Align::Center);
+    let mode_toggle = ToggleButton::with_label("Seats");
+    mode_toggle.set_active(true);
+    mode_toggle.set_valign(Align::Center);
+    mode_toggle.set_tooltip_text(Some("On: passes hop to the next occupied seat - Off: passes step one table side"));
     let add_user_button = Button::with_label("+ user");
     let remove_user_button = Button::with_label("− user");
-    let gestures_check = gtk4::CheckButton::with_label("View gestures");
-    gestures_check.set_valign(Align::Center);
-    let buttons_check = gtk4::CheckButton::with_label("View buttons");
-    buttons_check.set_valign(Align::Center);
-    buttons_check.set_active(true);
-    buttons_check.set_tooltip_text(Some("Show the view-control card (sticky, bottom-right)"));
-    let seat_anchor_check = gtk4::CheckButton::with_label("Seats @ view");
-    seat_anchor_check.set_valign(Align::Center);
-    seat_anchor_check.set_active(true);
-    seat_anchor_check.set_tooltip_text(Some("On: passes land at the visible edge - Off: seats anchor at the workspace extent"));
-    let prezi_check = gtk4::CheckButton::with_label("Prezi goto");
-    prezi_check.set_valign(Align::Center);
-    prezi_check.set_tooltip_text(Some("On: goto pulls back to an overview first - Off: direct flight"));
-    let upright_check = gtk4::CheckButton::with_label("Goto upright");
-    upright_check.set_valign(Align::Center);
-    upright_check.set_active(true);
-    upright_check.set_tooltip_text(Some("On: the camera turns the card upright - Off: keep the view rotation"));
+    let gestures_toggle = gtk4::ToggleButton::with_label("View gestures");
+    gestures_toggle.set_valign(Align::Center);
+    let buttons_toggle = gtk4::ToggleButton::with_label("View buttons");
+    buttons_toggle.set_valign(Align::Center);
+    buttons_toggle.set_active(true);
+    buttons_toggle.set_tooltip_text(Some("Show the view-control card (sticky, bottom-right)"));
+    let seat_anchor_toggle = gtk4::ToggleButton::with_label("Seats @ view");
+    seat_anchor_toggle.set_valign(Align::Center);
+    seat_anchor_toggle.set_active(true);
+    seat_anchor_toggle.set_tooltip_text(Some("On: passes land at the visible edge - Off: seats anchor at the workspace extent"));
+    let prezi_toggle = gtk4::ToggleButton::with_label("Prezi goto");
+    prezi_toggle.set_valign(Align::Center);
+    prezi_toggle.set_tooltip_text(Some("On: goto pulls back to an overview first - Off: direct flight"));
+    let upright_toggle = gtk4::ToggleButton::with_label("Goto upright");
+    upright_toggle.set_valign(Align::Center);
+    upright_toggle.set_active(true);
+    upright_toggle.set_tooltip_text(Some("On: the camera turns the card upright - Off: keep the view rotation"));
 
     let face = build_table_face(users.clone());
     face.set_vexpand(true);
@@ -407,9 +418,7 @@ fn build_ui(application: &gtk4::Application, layer: Option<SmearorLayer>) {
     layout_tabs.append_page(&arrange_page, Some(&Label::new(Some("Arrange"))));
     let workspace_page = gtk4::Box::new(Orientation::Vertical, 4);
     let mode_row = gtk4::Box::new(Orientation::Horizontal, 4);
-    mode_row.append(&Label::new(Some("Table")));
-    mode_row.append(&mode_switch);
-    mode_row.append(&mode_label);
+    mode_row.append(&mode_toggle);
     workspace_page.append(&mode_row);
     workspace_page.append(&explain("Seats: passes hop to the next occupied seat.\nTable: passes step one table side."));
     layout_tabs.append_page(&workspace_page, Some(&Label::new(Some("Workspace"))));
@@ -429,44 +438,44 @@ fn build_ui(application: &gtk4::Application, layer: Option<SmearorLayer>) {
     let settings_card = gtk4::Box::new(Orientation::Vertical, 4);
     let settings_tabs = gtk4::Notebook::new();
     settings_card.append(&settings_tabs);
-    gestures_check.set_halign(Align::Start);
+    gestures_toggle.set_halign(Align::Start);
     let gestures_page = gtk4::Box::new(Orientation::Vertical, 4);
-    gestures_page.append(&gestures_check);
+    gestures_page.append(&gestures_toggle);
     gestures_page.append(&explain("View gestures: pan/zoom/rotate\non empty space."));
     settings_tabs.append_page(&gestures_page, Some(&Label::new(Some("Gestures"))));
-    seat_anchor_check.set_halign(Align::Start);
+    seat_anchor_toggle.set_halign(Align::Start);
     let seats_page = gtk4::Box::new(Orientation::Vertical, 4);
-    seats_page.append(&seat_anchor_check);
+    seats_page.append(&seat_anchor_toggle);
     seats_page.append(&explain("Seats @ view: passes land at the\nvisible edge - off: seats anchor\nat the workspace extent."));
     settings_tabs.append_page(&seats_page, Some(&Label::new(Some("Seats"))));
-    buttons_check.set_halign(Align::Start);
-    prezi_check.set_halign(Align::Start);
-    upright_check.set_halign(Align::Start);
+    buttons_toggle.set_halign(Align::Start);
+    prezi_toggle.set_halign(Align::Start);
+    upright_toggle.set_halign(Align::Start);
     let navigation_page = gtk4::Box::new(Orientation::Vertical, 4);
-    navigation_page.append(&buttons_check);
-    navigation_page.append(&prezi_check);
-    navigation_page.append(&upright_check);
+    navigation_page.append(&buttons_toggle);
+    navigation_page.append(&prezi_toggle);
+    navigation_page.append(&upright_toggle);
     navigation_page.append(&explain(
         "View buttons: the camera card bottom-right.\nPrezi goto: pull back to an overview first.\nGoto upright: turn the target card readable.",
     ));
     settings_tabs.append_page(&navigation_page, Some(&Label::new(Some("Navigation"))));
     let sim_config = board.sim_config();
-    let sim_enabled_check = CheckButton::with_label("Sim enabled");
-    sim_enabled_check.set_halign(Align::Start);
-    sim_enabled_check.set_active(sim_config.enabled);
-    sim_enabled_check.set_tooltip_text(Some("Impulse physics: free cards collide, glide and knock each other"));
-    let sim_walls_check = CheckButton::with_label("Walls");
-    sim_walls_check.set_halign(Align::Start);
-    sim_walls_check.set_active(sim_config.walls);
-    sim_walls_check.set_tooltip_text(Some("Cards bounce off the board edge"));
-    let sim_throw_check = CheckButton::with_label("Throw");
-    sim_throw_check.set_halign(Align::Start);
-    sim_throw_check.set_active(sim_config.throw);
-    sim_throw_check.set_tooltip_text(Some("Cards let go above a flick speed keep gliding"));
+    let sim_enabled_toggle = ToggleButton::with_label("Sim enabled");
+    sim_enabled_toggle.set_halign(Align::Start);
+    sim_enabled_toggle.set_active(sim_config.enabled);
+    sim_enabled_toggle.set_tooltip_text(Some("Impulse physics: free cards collide, glide and knock each other"));
+    let sim_walls_toggle = ToggleButton::with_label("Walls");
+    sim_walls_toggle.set_halign(Align::Start);
+    sim_walls_toggle.set_active(sim_config.walls);
+    sim_walls_toggle.set_tooltip_text(Some("Cards bounce off the board edge"));
+    let sim_throw_toggle = ToggleButton::with_label("Throw");
+    sim_throw_toggle.set_halign(Align::Start);
+    sim_throw_toggle.set_active(sim_config.throw);
+    sim_throw_toggle.set_tooltip_text(Some("Cards let go above a flick speed keep gliding"));
     let physics_page = gtk4::Box::new(Orientation::Vertical, 4);
-    physics_page.append(&sim_enabled_check);
-    physics_page.append(&sim_walls_check);
-    physics_page.append(&sim_throw_check);
+    physics_page.append(&sim_enabled_toggle);
+    physics_page.append(&sim_walls_toggle);
+    physics_page.append(&sim_throw_toggle);
     physics_page.append(&explain(
         "Sim enabled: impulse physics on free cards.\nWalls: cards bounce off the board edge.\nThrow: releases above a flick speed glide on.",
     ));
@@ -494,27 +503,27 @@ fn build_ui(application: &gtk4::Application, layer: Option<SmearorLayer>) {
     // buttons - both off by default, toggled live by the checks.
     {
         let board = board.clone();
-        gestures_check.connect_toggled(move |check| board.set_view_gestures(check.is_active()));
+        gestures_toggle.connect_toggled(move |check| board.set_view_gestures(check.is_active()));
     }
     {
         let board = board.clone();
-        buttons_check.connect_toggled(move |check| {
+        buttons_toggle.connect_toggled(move |check| {
             let _ = board.set_card_visible(&view_card_id, check.is_active());
         });
     }
     {
         let board = board.clone();
-        seat_anchor_check.connect_toggled(move |check| {
+        seat_anchor_toggle.connect_toggled(move |check| {
             board.set_seat_anchor(if check.is_active() { SeatAnchor::View } else { SeatAnchor::Workspace });
         });
     }
     {
         let board = board.clone();
-        sim_enabled_check.connect_toggled(move |check| board.set_sim_enabled(check.is_active()));
+        sim_enabled_toggle.connect_toggled(move |check| board.set_sim_enabled(check.is_active()));
     }
     {
         let board = board.clone();
-        sim_walls_check.connect_toggled(move |check| {
+        sim_walls_toggle.connect_toggled(move |check| {
             let mut config = board.sim_config();
             config.walls = check.is_active();
             board.set_sim_config(&config);
@@ -522,7 +531,7 @@ fn build_ui(application: &gtk4::Application, layer: Option<SmearorLayer>) {
     }
     {
         let board = board.clone();
-        sim_throw_check.connect_toggled(move |check| {
+        sim_throw_toggle.connect_toggled(move |check| {
             let mut config = board.sim_config();
             config.throw = check.is_active();
             board.set_sim_config(&config);
@@ -749,10 +758,10 @@ minimize docked below, star = custom
     let pass_card = {
         let board = board.clone();
         let users = users.clone();
-        let mode_switch = mode_switch.clone();
+        let mode_toggle = mode_toggle.clone();
         let status = status.clone();
         Rc::new(move |id: &CardId, direction: TurnDirection| {
-            let result = if mode_switch.is_active() {
+            let result = if mode_toggle.is_active() {
                 let roster: Vec<Seat> = users.borrow().iter().map(|(seat, _, _)| *seat).collect();
                 board.rotate_to_next_occupied_seat(id, &roster, direction, true)
             } else {
@@ -770,16 +779,16 @@ minimize docked below, star = custom
     // optionally Prezi-style and with the card turned upright.
     let goto_card = {
         let board = board.clone();
-        let prezi_check = prezi_check.clone();
-        let upright_check = upright_check.clone();
+        let prezi_toggle = prezi_toggle.clone();
+        let upright_toggle = upright_toggle.clone();
         let status = status.clone();
         Rc::new(move |id: &CardId| {
-            let transition = if prezi_check.is_active() {
+            let transition = if prezi_toggle.is_active() {
                 GotoTransition::Transit
             } else {
                 GotoTransition::Glide
             };
-            let rotation = if upright_check.is_active() {
+            let rotation = if upright_toggle.is_active() {
                 GotoRotation::Upright
             } else {
                 GotoRotation::Keep
@@ -1180,11 +1189,11 @@ minimize docked below, star = custom
         let drag = GestureDrag::new();
         {
             let users = users.clone();
-            let mode_switch = mode_switch.clone();
+            let mode_toggle = mode_toggle.clone();
             let dragged = dragged.clone();
             let face = face.clone();
             drag.connect_drag_begin(move |gesture, x, y| {
-                if !mode_switch.is_active() {
+                if !mode_toggle.is_active() {
                     gesture.set_state(EventSequenceState::Denied);
                     return;
                 }
