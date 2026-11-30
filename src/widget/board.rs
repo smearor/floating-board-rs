@@ -647,6 +647,8 @@ impl FloatingBoard {
             sim_velocity: Cell::new(Vec2::ZERO),
             sim_dragging: Cell::new(false),
             sim_sample: RefCell::new(None),
+            sim_external_velocity: Cell::new(None),
+            sim_external_spin: Cell::new(None),
         };
         self.imp().couples.borrow_mut().register_card(id.clone(), config.effective_slots());
         // Conditioned chrome evaluates once at mount - an
@@ -5547,6 +5549,20 @@ impl FloatingBoard {
                     body.angle = angle;
                     body.velocity = Vec2::ZERO;
                     body.angular_velocity = Radians::ZERO;
+                } else {
+                    // Scripted velocity drive (`set_card_velocity`):
+                    // the body keeps pose authority in the sim while
+                    // its momentum is asserted every tick - collisions
+                    // deflect it for real and restitution can bounce.
+                    // Linear and angular channels release separately.
+                    if let Some(velocity) = entry.sim_external_velocity.get() {
+                        body.velocity = velocity;
+                        body.resting = false;
+                    }
+                    if let Some(spin) = entry.sim_external_spin.get() {
+                        body.angular_velocity = spin;
+                        body.resting = false;
+                    }
                 }
             }
         }
@@ -6175,6 +6191,33 @@ impl FloatingBoard {
         }
 
         self.glide_card_geometry(id, target)
+    }
+
+    /// Asserts a card's linear and angular velocity in the physics
+    /// simulation - the scripted-drive channel for external motion
+    /// controllers.
+    ///
+    /// While `velocity`/`spin` is `Some`, the reconcile writes it onto
+    /// the dynamic body every tick; pose authority stays with the sim,
+    /// so the card keeps colliding - contacts deflect it and exchange
+    /// real momentum, unlike position writes which teleport the body
+    /// and zero its velocity. Pass `None` to release a channel; both
+    /// release independently.
+    ///
+    /// The card must remain `Dynamic` for the channel to take effect:
+    /// while a drag, glide or snap pull-in owns the pose, the stored
+    /// velocity is dormant and resumes once the owner lets go. Without
+    /// the sim enabled the value is stored but never consumed.
+    ///
+    /// Returns [`BoardError::UnknownCard`] for an id not on the board.
+    pub fn set_card_velocity(&self, id: &CardId, velocity: Option<Vec2<Pixels>>, spin: Option<Radians>) -> Result<(), BoardError> {
+        let cards = self.imp().cards.borrow();
+        let Some(entry) = cards.get(id) else {
+            return Err(BoardError::UnknownCard(id.clone()));
+        };
+        entry.sim_external_velocity.set(velocity);
+        entry.sim_external_spin.set(spin);
+        Ok(())
     }
 
     /// Glides a card towards `target` on the frame clock. Each tick

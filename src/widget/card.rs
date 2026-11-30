@@ -44,6 +44,7 @@ use gtk4::prelude::WidgetExt;
 use gtk4::subclass::prelude::ObjectSubclassIsExt;
 use smearor_commons_geometry::Fraction;
 use smearor_commons_geometry::Pixels;
+use smearor_commons_geometry::Radians;
 use smearor_commons_geometry::Rect;
 use smearor_commons_geometry::Rotation;
 use smearor_commons_geometry::RotationDirection;
@@ -388,6 +389,18 @@ impl Card {
         let mut geometry = self.geometry();
         geometry.position = position;
         self.set_geometry(&geometry);
+    }
+
+    /// Asserts the card's linear and angular velocity in the physics
+    /// simulation - delegates to [`FloatingBoard::set_card_velocity`].
+    /// The scripted drive channel: while `Some` the sim asserts each
+    /// value every tick while pose authority stays with the sim, so
+    /// the card still collides and bounces for real. Pass `None` to
+    /// release a channel.
+    pub fn set_velocity(&self, velocity: Option<Vec2<Pixels>>, spin: Option<Radians>) {
+        if let Some(board) = self.board() {
+            let _ = board.set_card_velocity(&self.id(), velocity, spin);
+        }
     }
 
     /// Performs the card's configured close action

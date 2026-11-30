@@ -199,6 +199,15 @@ pub(crate) struct CardEntry {
     /// Last pointer sample (event time in seconds, workspace
     /// position) the smoothed `sim_velocity` is derived from.
     pub sim_sample: RefCell<Option<(f64, Vec2<Pixels>)>>,
+    /// Scripted velocity authority (`set_card_velocity`): while `Some`,
+    /// the reconcile asserts this linear velocity on the dynamic body
+    /// every tick instead of the position-teleport path - the velocity
+    /// channel for external drivers. Pose authority stays with the sim,
+    /// so collisions deflect the body and exchange real momentum.
+    pub sim_external_velocity: Cell<Option<Vec2<Pixels>>>,
+    /// Angular half of the scripted drive channel - the reconcile
+    /// asserts this spin on the dynamic body every tick while `Some`.
+    pub sim_external_spin: Cell<Option<Radians>>,
 }
 
 /// Smallest radial grab distance the resize drag accepts as its
