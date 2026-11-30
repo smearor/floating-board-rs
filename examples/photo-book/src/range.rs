@@ -2,6 +2,7 @@ use crate::photo_book::Seconds;
 use serde::Deserialize;
 use serde::Serialize;
 use smearor_commons_geometry::Factor;
+use smearor_commons_geometry::Pixels;
 use std::time::Duration;
 
 /// An inclusive `(min, max)` draw range - serializes as the same
@@ -41,5 +42,12 @@ impl Range<Factor> {
     /// A fresh draw in the range.
     pub fn draw(&self) -> Factor {
         Factor::new(gtk4::glib::random_double_range(self.0.as_f64(), self.1.as_f64()))
+    }
+}
+
+impl Range<Pixels<f64>> {
+    /// A fresh draw in the range.
+    pub fn draw(&self) -> Pixels<f64> {
+        Pixels::new(gtk4::glib::random_double_range(self.0.as_raw(), self.1.as_raw()))
     }
 }

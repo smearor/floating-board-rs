@@ -127,6 +127,21 @@ pub fn build_controls_card(scene: &Scene) {
         }
     });
     body.append(&count_row);
+    let card_size = scene.population.borrow().card_size;
+    let (size_row, size_slider) = range_slider(
+        "Size px",
+        60.0,
+        1200.0,
+        card_size.min().as_raw(),
+        card_size.max().as_raw(),
+        &[120.0, 240.0, 480.0, 720.0, 960.0],
+    );
+    size_slider.connect_changed({
+        let (lower, upper) = (size_slider.lower.clone(), size_slider.upper.clone());
+        let population = scene.population.clone();
+        move || population.borrow_mut().card_size = Range::new(Pixels::new(lower.get()), Pixels::new(upper.get()))
+    });
+    body.append(&size_row);
     let (lifetime_row, lifetime_slider) = range_slider("Lifetime s", 1.0, 120.0, 20.0, 40.0, &[1.0, 10.0, 30.0, 60.0, 120.0]);
     lifetime_slider.connect_changed({
         let (lower, upper) = (lifetime_slider.lower.clone(), lifetime_slider.upper.clone());
@@ -302,6 +317,7 @@ pub fn build_controls_card(scene: &Scene) {
                     photo_count: population.count,
                     lifetime_seconds: population.lifetime,
                     rest_seconds: population.rest,
+                    card_size: population.card_size,
                     shapes: scene.shapes.borrow().clone(),
                 }
             };
@@ -323,6 +339,7 @@ pub fn build_controls_card(scene: &Scene) {
         name_entry: name_entry.clone(),
         speed_scale: speed_scale.clone(),
         count_slider: count_slider.clone(),
+        size_slider: size_slider.clone(),
         lifetime_slider: lifetime_slider.clone(),
         rest_slider: rest_slider.clone(),
         tumble_slider: tumble_slider.clone(),
@@ -442,6 +459,7 @@ fn apply_config(scene: &Scene, config: &PhotoBookConfig, handles: &ControlsHandl
     handles.speed_scale.set_value(config.speed.as_f64().clamp(0.5, 10.0));
     // `set` fires the slider listeners which write the governor.
     handles.count_slider.set(config.photo_count.min() as f64, config.photo_count.max() as f64);
+    handles.size_slider.set(config.card_size.min().as_raw(), config.card_size.max().as_raw());
     handles
         .lifetime_slider
         .set(config.lifetime_seconds.min().as_f64(), config.lifetime_seconds.max().as_f64());

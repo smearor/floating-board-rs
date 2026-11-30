@@ -1,6 +1,7 @@
 use crate::photo_book::Range;
 use crate::photo_book::Seconds;
 use crate::photo_book::config::PhotoBookConfig;
+use smearor_commons_geometry::Pixels;
 use std::time::Duration;
 use std::time::Instant;
 
@@ -21,6 +22,9 @@ pub struct Population {
     /// The rest delay draw range between a death and the gated
     /// respawn.
     pub rest: Range<Seconds>,
+    /// The card size draw range - the spawned card's larger bounding
+    /// box edge in pixels.
+    pub card_size: Range<Pixels>,
     /// The scheduled respawn instant after a rest delay, if any.
     next_spawn: Option<Instant>,
 }
@@ -32,6 +36,7 @@ impl Population {
             count: config.photo_count,
             lifetime: config.lifetime_seconds,
             rest: config.rest_seconds,
+            card_size: config.card_size,
             next_spawn: None,
         }
     }

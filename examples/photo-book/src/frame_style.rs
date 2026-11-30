@@ -56,8 +56,16 @@ impl FrameStyle {
             Self::Thin => &[(0.0, 4.0, FrameColor::Black)],
             Self::Polaroid => &[(0.0, 14.0, FrameColor::White), (14.0, 16.0, FrameColor::Hairline)],
             Self::Wood => &[(0.0, 18.0, FrameColor::Wood), (18.0, 21.0, FrameColor::WoodDark)],
-            Self::Museum => &[(0.0, 6.0, FrameColor::FrameDark), (6.0, 26.0, FrameColor::Ivory), (26.0, 28.0, FrameColor::FrameDark)],
-            Self::Gold => &[(0.0, 10.0, FrameColor::Gold), (10.0, 13.0, FrameColor::GoldDark), (4.0, 6.0, FrameColor::GoldLight)],
+            Self::Museum => &[
+                (0.0, 6.0, FrameColor::FrameDark),
+                (6.0, 26.0, FrameColor::Ivory),
+                (26.0, 28.0, FrameColor::FrameDark),
+            ],
+            Self::Gold => &[
+                (0.0, 10.0, FrameColor::Gold),
+                (10.0, 13.0, FrameColor::GoldDark),
+                (4.0, 6.0, FrameColor::GoldLight),
+            ],
             Self::Slate => &[(0.0, 12.0, FrameColor::Slate), (12.0, 15.0, FrameColor::SlateLight)],
         }
     }

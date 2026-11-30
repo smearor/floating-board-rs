@@ -4,6 +4,7 @@ use floating_board::CardShape;
 use serde::Deserialize;
 use serde::Serialize;
 use smearor_commons_geometry::Factor;
+use smearor_commons_geometry::Pixels;
 use std::fs;
 use std::io;
 use std::path::Path;
@@ -46,6 +47,9 @@ pub struct PhotoBookConfig {
     /// The rest delay draw range between a card's death and the
     /// gated respawn.
     pub rest_seconds: Range<Seconds>,
+    /// The card size draw range - the spawned card's larger bounding
+    /// box edge in pixels.
+    pub card_size: Range<Pixels>,
     /// The shapes photo cards may spawn as.
     pub shapes: Vec<CardShape>,
 }
@@ -62,6 +66,7 @@ impl Default for PhotoBookConfig {
             photo_count: Range::new(5, 10),
             lifetime_seconds: Range::new(Seconds::new(20.0), Seconds::new(40.0)),
             rest_seconds: Range::new(Seconds::new(10.0), Seconds::new(20.0)),
+            card_size: Range::new(Pixels::new(240.0), Pixels::new(480.0)),
             shapes: vec![CardShape::Rectangle, CardShape::Circle, CardShape::Hexagon, CardShape::Octagon],
         }
     }

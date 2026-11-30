@@ -160,7 +160,8 @@ pub fn spawn_photo_card(scene: &Scene) -> Option<CardId> {
     let frame = FrameStyle::random();
     let cap = quarter_screen_cap(&scene.window);
     let shape = pick_shape(&scene.shapes.borrow());
-    let (content, width, height) = photo_content(&scene.pool.borrow(), frame, cap, shape);
+    let size = scene.population.borrow().card_size.draw();
+    let (content, width, height) = photo_content(&scene.pool.borrow(), frame, cap, shape, size);
     let position = random_point(board.workspace_bounds());
 
     // The satellite widgets must exist before the config consumes
@@ -253,10 +254,11 @@ fn pick_shape(shapes: &[CardShape]) -> CardShape {
 
 /// The framed photo content: a `Picture` covering its whole
 /// allocation under a drawing area painting `frame` along `shape`'s
-/// silhouette, sized to the image's natural aspect inside `cap`. The
+/// silhouette, sized to the image's natural aspect inside `cap` and
+/// scaled so the card's larger bounding-box edge is `size`. The
 /// card's `Cover` content mode clips both layers at the silhouette -
 /// the photo fills the card and the frame follows the shape.
-fn photo_content(pool: &ImagePool, frame: FrameStyle, cap: (f64, f64), shape: CardShape) -> (gtk4::Widget, f64, f64) {
+fn photo_content(pool: &ImagePool, frame: FrameStyle, cap: (f64, f64), shape: CardShape, size: Pixels) -> (gtk4::Widget, f64, f64) {
     let overlay = Overlay::new();
     // The card's content holder is a plain vertical box: it hands a
     // child its natural height (the `Picture`'s height-for-width
@@ -298,6 +300,11 @@ fn photo_content(pool: &ImagePool, frame: FrameStyle, cap: (f64, f64), shape: Ca
             card_extent(shape, 240.0, 180.0)
         }
     };
+    // The drawn size fixes the card's larger bounding-box edge: the
+    // shape-fitted extent scales uniformly to it, so the silhouette
+    // aspect survives at any drawn size.
+    let scale = size.as_raw() / width.max(height);
+    let (width, height) = (width * scale, height * scale);
     // Pin minimum == natural on the content: `gtk4::Fixed` (the card
     // layer) allocates the transform stack at (min width, natural
     // height) - a `can_shrink` picture reports a zero minimum beside

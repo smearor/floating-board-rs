@@ -17,6 +17,8 @@ pub struct ControlsHandles {
     pub speed_scale: Scale,
     /// The photo-count range slider (min/max live cards).
     pub count_slider: RangeSlider,
+    /// The card size range slider in pixels (min/max bbox edge).
+    pub size_slider: RangeSlider,
     /// The lifetime range slider in seconds.
     pub lifetime_slider: RangeSlider,
     /// The rest delay range slider in seconds.
