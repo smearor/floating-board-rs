@@ -638,6 +638,7 @@ impl FloatingBoard {
             sim_synced_rotation: Cell::new(RotationRad::ZERO),
             sim_synced_scale: Cell::new(ScaleFactor::default()),
             sim_synced_folded: Cell::new(false),
+            sim_synced_size: Cell::new(Vec2::ZERO),
             sim_velocity: Cell::new(Vec2::ZERO),
             sim_dragging: Cell::new(false),
             sim_sample: RefCell::new(None),
@@ -1697,6 +1698,9 @@ impl FloatingBoard {
     /// markers on every coupleable card plus the ghost pose of the
     /// snap candidate while a snap drag is in flight.
     pub(crate) fn draw_slot_overlay(&self, context: &gtk4::cairo::Context) {
+        if self.imp().debug_colliders.get() {
+            self.draw_sim_colliders(context);
+        }
         let Some(drag) = self.imp().snap_drag.borrow().clone() else {
             return;
         };
@@ -1783,6 +1787,90 @@ impl FloatingBoard {
     pub fn set_group_overlay(&self, visible: bool) {
         self.imp().group_overlay.set(visible);
         self.queue_slot_overlay();
+    }
+
+    /// Draws every sim body's collider outline over the card layer -
+    /// the stroked path is the exact shape the solver tests, overlaid
+    /// on the rendered card so a measure/position drift is visible
+    /// instead of guessed at. Repainted every sim tick while on.
+    pub fn set_debug_colliders(&self, enabled: bool) {
+        self.imp().debug_colliders.set(enabled);
+        self.queue_slot_overlay();
+    }
+
+    /// Whether the collider debug overlay is drawn.
+    pub fn debug_colliders(&self) -> bool {
+        self.imp().debug_colliders.get()
+    }
+
+    /// Strokes every sim body's collider outline in widget space -
+    /// each card's body polygon is transformed by its own view (the
+    /// sticky/identity split mirrors [`Self::card_view`]).
+    fn draw_sim_colliders(&self, context: &gtk4::cairo::Context) {
+        let sim = self.imp().sim.borrow();
+        let cards = self.imp().cards.borrow();
+        let widget = self.widget_bounds();
+        context.set_line_width(1.5);
+        context.set_source_rgba(1.0, 0.35, 0.35, 0.9);
+        for entry in cards.values() {
+            let Some(body_id) = entry.body_id.get() else {
+                continue;
+            };
+            let Some(body) = sim.body(body_id) else {
+                continue;
+            };
+            let view = self.card_view(entry);
+            let to_widget = |point: Vec2<Pixels>| view.to_widget(point, widget);
+            match &body.collider {
+                Collider::Obb(obb) => {
+                    let corners = [
+                        Vec2::new(-obb.half_extents.x, -obb.half_extents.y),
+                        Vec2::new(obb.half_extents.x, -obb.half_extents.y),
+                        Vec2::new(obb.half_extents.x, obb.half_extents.y),
+                        Vec2::new(-obb.half_extents.x, obb.half_extents.y),
+                    ];
+                    for (index, corner) in corners.iter().enumerate() {
+                        let point = to_widget(body.position + corner.rotated(body.angle));
+                        match index {
+                            0 => context.move_to(point.x, point.y),
+                            _ => context.line_to(point.x, point.y),
+                        }
+                    }
+                    context.close_path();
+                }
+                Collider::Circle(circle) => {
+                    let center = to_widget(body.position);
+                    let radius = circle.radius * self.card_view_zoom(entry);
+                    context.arc(center.x, center.y, radius, 0.0, std::f64::consts::TAU);
+                }
+                Collider::Convex(convex) => {
+                    for (index, vertex) in convex.vertices.iter().enumerate() {
+                        let point = to_widget(body.position + vertex.rotated(body.angle));
+                        match index {
+                            0 => context.move_to(point.x, point.y),
+                            _ => context.line_to(point.x, point.y),
+                        }
+                    }
+                    context.close_path();
+                }
+            }
+            let _ = context.stroke();
+            // Diagnostics: the predicted rendered footprint (green) and
+            // the stack's actual layer rect (blue) expose which side of
+            // the render chain diverges from the body.
+            let footprint = self.rendered_footprint(entry);
+            context.set_source_rgba(0.35, 1.0, 0.35, 0.9);
+            context.rectangle(footprint.min.x, footprint.min.y, footprint.size.x, footprint.size.y);
+            let _ = context.stroke();
+            if let Some(layer) = self.card_layer() {
+                let top_left = Vec2::<Pixels>::from(layer.child_position(&entry.scaling));
+                let allocated = entry.scaling.allocated_size().to_f64().with_unit::<Pixels>();
+                context.set_source_rgba(0.35, 0.55, 1.0, 0.9);
+                context.rectangle(top_left.x, top_left.y, allocated.x, allocated.y);
+                let _ = context.stroke();
+            }
+            context.set_source_rgba(1.0, 0.35, 0.35, 0.9);
+        }
     }
 
     /// The ghost: the dragged card's silhouette at its landing pose -
@@ -4584,11 +4672,20 @@ impl FloatingBoard {
 
     /// Top-left for `entry.scaling` on the card layer that centers the
     /// rendered stack on the view-mapped card position: the footprint
-    /// center minus half the [`Self::stack_alloc_size`].
+    /// center minus half the stack's allocation. The live allocation
+    /// is the authority once realized - `gtk4::Fixed`'s child contract
+    /// diverges from [`Self::stack_alloc_size`]'s prediction whenever
+    /// min and natural split (rotated or growable content), and the
+    /// half-difference would show up as a rendered offset. The
+    /// prediction only carries the pre-allocation frames.
     fn stack_top_left(&self, entry: &CardEntry) -> Vec2<Pixels> {
         let footprint = self.rendered_footprint(entry);
         let center = footprint.center();
-        let alloc = self.stack_alloc_size(entry, &self.entry_geometry(entry));
+        let allocated = entry.scaling.allocated_size().to_f64().with_unit::<Pixels>();
+        let alloc = match allocated.x > 0.0 && allocated.y > 0.0 {
+            true => allocated,
+            false => self.stack_alloc_size(entry, &self.entry_geometry(entry)),
+        };
         Vec2::new(center.x - alloc.x / 2.0, center.y - alloc.y / 2.0)
     }
 
@@ -4791,6 +4888,45 @@ impl FloatingBoard {
             for entry in cards.values() {
                 changed |= self.sim_write_back(&mut sim, entry);
             }
+            if self.imp().debug_colliders.get()
+                && let Some(layer) = self.card_layer()
+            {
+                // Collider diagnostics: the body's widget-mapped center
+                // must equal the stack's actual center. Any gap splits
+                // into predicted-alloc error (stack_top_left) or pose
+                // authority drift - print all candidates.
+                let widget = self.widget_bounds();
+                for entry in cards.values() {
+                    let Some(body_id) = entry.body_id.get() else {
+                        continue;
+                    };
+                    let Some(body) = sim.body(body_id) else {
+                        continue;
+                    };
+                    let view = self.card_view(entry);
+                    let body_center = view.to_widget(body.position, widget);
+                    let top_left = Vec2::<Pixels>::from(layer.child_position(&entry.scaling));
+                    let allocated = entry.scaling.allocated_size().to_f64().with_unit::<Pixels>();
+                    let stack_center = top_left + allocated / 2.0;
+                    let gap = stack_center - body_center;
+                    if gap.magnitude().as_f64() > 8.0 {
+                        let predicted = self.stack_alloc_size(entry, &self.entry_geometry(entry));
+                        let (minimum, natural) = self.live_measure(entry);
+                        warn!(
+                            card = %entry.card.id(),
+                            gap = ?gap,
+                            body_position = ?body.position,
+                            entry_position = ?entry.position.get(),
+                            stack_top_left = ?top_left,
+                            stack_alloc = ?allocated,
+                            predicted_alloc = ?predicted,
+                            measure_min = ?minimum,
+                            measure_nat = ?natural,
+                            "collider diverges from rendered stack"
+                        );
+                    }
+                }
+            }
             if dt > Duration::ZERO {
                 bumped = self.sim_contact_cards(&sim, &cards);
                 settled = self.sim_rested_cards(&sim, &cards);
@@ -4802,6 +4938,9 @@ impl FloatingBoard {
         }
         for card in settled {
             card.emit_card_settled();
+        }
+        if self.imp().debug_colliders.get() {
+            self.queue_slot_overlay();
         }
         if changed {
             self.emit_geometry_changed();
@@ -5404,6 +5543,21 @@ impl FloatingBoard {
         }
     }
 
+    /// The footprint the collider should mirror: the card's
+    /// *allocated* size once realized - `Overflow::Hidden` makes the
+    /// allocation the exact clip bound of what renders, so tracking it
+    /// keeps the collider glued to the visible silhouette even when a
+    /// measure path and the allocation disagree (async media sizes,
+    /// mid-morph tweens). Falls back to the settled natural measure
+    /// while the card is unrealized (`0 x 0`).
+    fn sim_footprint_size(&self, entry: &CardEntry) -> Vec2<Pixels> {
+        let allocated = entry.card.allocated_size().to_f64().with_unit::<Pixels>();
+        match allocated.x > 0.0 && allocated.y > 0.0 {
+            true => allocated,
+            false => self.sim_settled_size(entry),
+        }
+    }
+
     /// The card's live measured `(minimum, natural)` sizes, hardened
     /// against the fold morph's transitional measure: mid-morph the
     /// shapes' measure path can spike degenerate or oversized values,
@@ -5449,7 +5603,7 @@ impl FloatingBoard {
     /// body pose anchors the collider.
     /// `None` while the card measures degenerate (not yet realized).
     fn card_collider(&self, entry: &CardEntry) -> Option<Collider<Pixels>> {
-        let size = self.sim_settled_size(entry) * entry.scale.get().value();
+        let size = self.sim_footprint_size(entry) * entry.scale.get().value();
         if size.x <= 0.0 || size.y <= 0.0 {
             return None;
         }
@@ -5468,13 +5622,36 @@ impl FloatingBoard {
         }
     }
 
-    /// Rebuilds the body collider when the card's folded state or
-    /// scale diverged from the synced markers.
+    /// Rebuilds the body collider when the card's folded state,
+    /// scale or settled size diverged from the synced markers - a
+    /// content-driven resize (video natural size, growable editors)
+    /// changes the footprint without touching either flag.
     fn sim_refresh_collider(&self, body: &mut Body<Pixels>, entry: &CardEntry) {
         let folded = entry.card.folded();
-        if entry.scale.get() == entry.sim_synced_scale.get() && folded == entry.sim_synced_folded.get() {
+        let size = self.sim_footprint_size(entry);
+        if entry.scale.get() == entry.sim_synced_scale.get() && folded == entry.sim_synced_folded.get() && size == entry.sim_synced_size.get() {
             return;
         }
+        // Diagnose for collider/render mismatch: `settled` is the size
+        // the collider is built from, `allocated` what GTK actually
+        // gave the card widget. `collider` is the body's workspace
+        // extent and `rendered` the visible footprint - both mapped to
+        // widget pixels so a positional drift reads as a plain offset.
+        let widget = self.widget_bounds();
+        let view = self.card_view(entry);
+        let extent = size * entry.scale.get().value();
+        let collider = Rect::centered(body.position, extent);
+        debug!(
+            card = %entry.card.id(),
+            settled = ?size,
+            live = ?entry.card.measure_size().1,
+            allocated = ?entry.card.allocated_size(),
+            collider_min = ?view.to_widget(collider.min, widget),
+            collider_max = ?view.to_widget(collider.min + extent, widget),
+            rendered = ?self.rendered_footprint(entry),
+            folded,
+            "sim collider rebuilt"
+        );
         if let Some(collider) = self.card_collider(entry) {
             body.collider = collider;
         }
@@ -5484,13 +5661,24 @@ impl FloatingBoard {
         }
         entry.sim_synced_scale.set(entry.scale.get());
         entry.sim_synced_folded.set(folded);
+        entry.sim_synced_size.set(size);
+        // A grown card re-centers its stack in the allocation pass;
+        // until that lands the rendered center may lag the stored
+        // position - re-assert it so pose authority and collider
+        // never drift half a size-delta apart. `queue_resize` forces
+        // the pass: a content widget whose natural changed without
+        // queuing up the stack (media streams prepare async) would
+        // otherwise keep the stale allocation - and the render/collider
+        // sizes would diverge permanently.
+        entry.scaling.queue_resize();
+        self.apply_position(entry);
     }
 
     /// Mass and moment of inertia from the scaled footprint: mass
     /// tracks footprint area so bigger cards feel heavier; inertia
     /// uses the box or disk formula matching the collider family.
     fn card_mass_inertia(&self, entry: &CardEntry) -> (Mass, MomentOfInertia) {
-        let size = self.sim_settled_size(entry) * entry.scale.get().value();
+        let size = self.sim_footprint_size(entry) * entry.scale.get().value();
         let mass = (size.x * size.y).max(1.0);
         let inertia = match entry.config.shape {
             CardShape::Rectangle => mass * (size.x * size.x + size.y * size.y) / 12.0,
@@ -5527,6 +5715,7 @@ impl FloatingBoard {
         entry.sim_synced_position.set(position);
         entry.sim_synced_rotation.set(angle);
         entry.sim_synced_scale.set(entry.scale.get());
+        entry.sim_synced_size.set(self.sim_settled_size(entry));
         true
     }
 

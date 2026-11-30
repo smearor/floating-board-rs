@@ -183,6 +183,10 @@ pub(crate) struct CardEntry {
     /// Fold state the current collider was built for - rebuilt on
     /// the flip (fold swap; the morph itself plays out unsimulated).
     pub sim_synced_folded: Cell<bool>,
+    /// Settled footprint the current collider was built from -
+    /// rebuilt when the measured size diverges (content-driven
+    /// resize: a video card after `set_file`, a growable editor).
+    pub sim_synced_size: Cell<Vec2<Pixels>>,
     /// Pointer velocity measured during the card-move drag, fed into
     /// the kinematic state each tick so the card pushes dynamics -
     /// and kept when the drag ends so the body releases with

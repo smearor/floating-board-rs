@@ -105,6 +105,10 @@ pub struct FloatingBoardImpl {
     /// `frame_clock.frame_time()` of the last sim tick, used to derive
     /// the step `dt` - `0` until the first tick ran.
     pub sim_last_frame: Cell<FrameStamp>,
+    /// Draw every sim body's collider outline on the slot overlay -
+    /// collision debugging: the stroked path is the shape the solver
+    /// sees, overlaid on the rendered card so drift is visible.
+    pub debug_colliders: Cell<bool>,
     /// `Static` wall bodies ringing the non-sticky clamp bounds -
     /// dynamic cards bounce off the board edge (restitution) instead
     /// of being hard-clamped. Rebuilt when the bounds move.
@@ -155,6 +159,7 @@ impl Default for FloatingBoardImpl {
             sim_wall_bounds: Cell::new(None),
             sim_joints: RefCell::new(BTreeMap::new()),
             group_overlay: Cell::new(true),
+            debug_colliders: Cell::new(false),
             couples: RefCell::new(CoupleGraph::default()),
             snap_drag: RefCell::new(None),
             slot_overlay: OnceCell::new(),

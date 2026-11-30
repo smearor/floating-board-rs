@@ -27,6 +27,8 @@ use floating_board::SlotConfig;
 use floating_board::SlotPlacement;
 use floating_board::SlotPolarity;
 use floating_board::TurnDirection;
+use floating_board::domain::CoupleOps;
+use floating_board::domain::LinkKind;
 use floating_board::domain::SlotSet;
 use gtk4::Align;
 use gtk4::Button;
@@ -36,6 +38,7 @@ use gtk4::GestureDrag;
 use gtk4::Label;
 use gtk4::Orientation;
 use gtk4::Scale;
+use gtk4::SpinButton;
 use gtk4::Switch;
 use gtk4::ToggleButton;
 use gtk4::glib::closure_local;
@@ -61,11 +64,13 @@ use smearor_commons_geometry::Fraction;
 use smearor_commons_geometry::Hexagon;
 use smearor_commons_geometry::Octagon;
 use smearor_commons_geometry::Pixels;
+use smearor_commons_geometry::Polygon;
 use smearor_commons_geometry::PolygonOrientation;
 use smearor_commons_geometry::Rect;
 use smearor_commons_geometry::Rotation;
 use smearor_commons_geometry::RotationRad;
 use smearor_commons_geometry::ScaleFactor;
+use smearor_commons_geometry::Semicircle;
 use smearor_commons_geometry::Size;
 use smearor_commons_geometry::Vec2;
 use smearor_commons_geometry::WidgetSizeExt;
@@ -182,12 +187,21 @@ fn build_ui(application: &gtk4::Application, layer: Option<SmearorLayer>) {
     // pinned to the glass, so they stay reachable however the camera
     // moves.
 
+    // Per-shape spawn configuration - the Settings/Shapes tab edits it
+    // live: color applies to already-spawned cards too, link kind and
+    // the coupling parameters land on the next spawned card.
+    let spawns = Rc::new(RefCell::new(shape_spawns()));
+    let spawned = Rc::new(RefCell::new(Vec::<(CardShape, Vec<CardId>)>::new()));
     let content_button = Button::with_label("Content button (click-through)");
-    let add_button = shape_button(CardShape::Rectangle, "Add Card");
-    let add_circle_button = shape_button(CardShape::Circle, "Add Circle Card");
-    let add_annulus_button = shape_button(CardShape::Annulus, "Add Annulus Card");
-    let add_hexagon_button = shape_button(CardShape::Hexagon, "Add Hexagon Card");
-    let add_octagon_button = shape_button(CardShape::Octagon, "Add Octagon Card");
+    let add_button = shape_button(CardShape::Rectangle, "Add Card", &spawns.borrow());
+    let add_circle_button = shape_button(CardShape::Circle, "Add Circle Card", &spawns.borrow());
+    let add_annulus_button = shape_button(CardShape::Annulus, "Add Annulus Card", &spawns.borrow());
+    let add_semicircle_button = shape_button(CardShape::Semicircle, "Add Semicircle Card", &spawns.borrow());
+    let add_hexagon_button = shape_button(CardShape::Hexagon, "Add Hexagon Card", &spawns.borrow());
+    let add_octagon_button = shape_button(CardShape::Octagon, "Add Octagon Card", &spawns.borrow());
+    let add_video_button = Button::new();
+    add_video_button.set_child(Some(&video_icon(24)));
+    add_video_button.set_tooltip_text(Some("Add Video Card"));
     let pass_left_button = Button::with_label("← Pass card");
     let pass_right_button = Button::with_label("Pass card →");
     let goto_controls_button = Button::with_label("Goto Controls");
@@ -327,6 +341,16 @@ fn build_ui(application: &gtk4::Application, layer: Option<SmearorLayer>) {
         label.set_halign(Align::Start);
         label
     };
+    // Every notebook page gets the same inner margin so controls do
+    // not hug the tab edge.
+    let tab_page = || {
+        let page = gtk4::Box::new(Orientation::Vertical, 4);
+        page.set_margin_top(8);
+        page.set_margin_bottom(8);
+        page.set_margin_start(8);
+        page.set_margin_end(8);
+        page
+    };
 
     // Session: board content, seat roster and persistence, grouped
     // into topic tabs - Cards spawns cards, User manages the seat
@@ -334,23 +358,31 @@ fn build_ui(application: &gtk4::Application, layer: Option<SmearorLayer>) {
     let session_card = gtk4::Box::new(Orientation::Vertical, 4);
     let session_tabs = gtk4::Notebook::new();
     session_card.append(&session_tabs);
-    let cards_page = gtk4::Box::new(Orientation::Vertical, 4);
+    let cards_page = tab_page();
     let shape_row = gtk4::Box::new(Orientation::Horizontal, 4);
     shape_row.set_halign(Align::Start);
-    for button in [&add_button, &add_circle_button, &add_annulus_button, &add_hexagon_button, &add_octagon_button] {
+    for button in [
+        &add_button,
+        &add_circle_button,
+        &add_annulus_button,
+        &add_semicircle_button,
+        &add_hexagon_button,
+        &add_octagon_button,
+    ] {
         shape_row.append(button);
     }
+    shape_row.append(&add_video_button);
     cards_page.append(&shape_row);
     cards_page.append(&explain("Adds a dynamic card in the given shape\n(pass/goto/sticky buttons inside)."));
     session_tabs.append_page(&cards_page, Some(&Label::new(Some("Cards"))));
-    let user_page = gtk4::Box::new(Orientation::Vertical, 4);
+    let user_page = tab_page();
     let user_row = gtk4::Box::new(Orientation::Horizontal, 4);
     user_row.append(&add_user_button);
     user_row.append(&remove_user_button);
     user_page.append(&user_row);
     user_page.append(&explain("Adds/removes a seat marker on the table\nedge. Passes land at the next occupied seat."));
     session_tabs.append_page(&user_page, Some(&Label::new(Some("User"))));
-    let snapshot_page = gtk4::Box::new(Orientation::Vertical, 4);
+    let snapshot_page = tab_page();
     let snapshot_row = gtk4::Box::new(Orientation::Horizontal, 4);
     snapshot_row.append(&snapshot_button);
     snapshot_row.append(&restore_button);
@@ -381,14 +413,14 @@ fn build_ui(application: &gtk4::Application, layer: Option<SmearorLayer>) {
     let layout_card = gtk4::Box::new(Orientation::Vertical, 4);
     let layout_tabs = gtk4::Notebook::new();
     layout_card.append(&layout_tabs);
-    let navigation_page = gtk4::Box::new(Orientation::Vertical, 4);
+    let navigation_page = tab_page();
     let navigation_row = gtk4::Box::new(Orientation::Horizontal, 4);
     navigation_row.append(&pass_left_button);
     navigation_row.append(&pass_right_button);
     navigation_page.append(&navigation_row);
     navigation_page.append(&explain("Passes the controls card to the previous/next\nseat (or table side in Table mode)."));
     layout_tabs.append_page(&navigation_page, Some(&Label::new(Some("Navigation"))));
-    let goto_page = gtk4::Box::new(Orientation::Vertical, 4);
+    let goto_page = tab_page();
     let goto_row = gtk4::Box::new(Orientation::Horizontal, 4);
     goto_row.append(&goto_controls_button);
     goto_row.append(&goto_parameters_button);
@@ -398,7 +430,7 @@ fn build_ui(application: &gtk4::Application, layer: Option<SmearorLayer>) {
         "Flies the camera onto a card - centered,\nslightly inset, upright unless the settings\nsay otherwise.",
     ));
     layout_tabs.append_page(&goto_page, Some(&Label::new(Some("Goto"))));
-    let rotate_page = gtk4::Box::new(Orientation::Vertical, 4);
+    let rotate_page = tab_page();
     let rotate_row = gtk4::Box::new(Orientation::Horizontal, 4);
     rotate_row.append(&rotate_plus_button);
     rotate_row.append(&rotate_zero_button);
@@ -406,7 +438,7 @@ fn build_ui(application: &gtk4::Application, layer: Option<SmearorLayer>) {
     rotate_page.append(&rotate_row);
     rotate_page.append(&explain("Turns every card by ±90° or back upright -\nwith the zoom-snap animation."));
     layout_tabs.append_page(&rotate_page, Some(&Label::new(Some("Rotate"))));
-    let arrange_page = gtk4::Box::new(Orientation::Vertical, 4);
+    let arrange_page = tab_page();
     let arrange_row = gtk4::Box::new(Orientation::Horizontal, 4);
     arrange_row.append(&arrange_center_button);
     arrange_row.append(&arrange_seat_button);
@@ -416,7 +448,7 @@ fn build_ui(application: &gtk4::Application, layer: Option<SmearorLayer>) {
         "Center: flow layout around the board middle.\nSeat: each card docks at its assigned seat.\nTable side: strips along the table edges.",
     ));
     layout_tabs.append_page(&arrange_page, Some(&Label::new(Some("Arrange"))));
-    let workspace_page = gtk4::Box::new(Orientation::Vertical, 4);
+    let workspace_page = tab_page();
     let mode_row = gtk4::Box::new(Orientation::Horizontal, 4);
     mode_row.append(&mode_toggle);
     workspace_page.append(&mode_row);
@@ -439,19 +471,19 @@ fn build_ui(application: &gtk4::Application, layer: Option<SmearorLayer>) {
     let settings_tabs = gtk4::Notebook::new();
     settings_card.append(&settings_tabs);
     gestures_toggle.set_halign(Align::Start);
-    let gestures_page = gtk4::Box::new(Orientation::Vertical, 4);
+    let gestures_page = tab_page();
     gestures_page.append(&gestures_toggle);
     gestures_page.append(&explain("View gestures: pan/zoom/rotate\non empty space."));
     settings_tabs.append_page(&gestures_page, Some(&Label::new(Some("Gestures"))));
     seat_anchor_toggle.set_halign(Align::Start);
-    let seats_page = gtk4::Box::new(Orientation::Vertical, 4);
+    let seats_page = tab_page();
     seats_page.append(&seat_anchor_toggle);
     seats_page.append(&explain("Seats @ view: passes land at the\nvisible edge - off: seats anchor\nat the workspace extent."));
     settings_tabs.append_page(&seats_page, Some(&Label::new(Some("Seats"))));
     buttons_toggle.set_halign(Align::Start);
     prezi_toggle.set_halign(Align::Start);
     upright_toggle.set_halign(Align::Start);
-    let navigation_page = gtk4::Box::new(Orientation::Vertical, 4);
+    let navigation_page = tab_page();
     navigation_page.append(&buttons_toggle);
     navigation_page.append(&prezi_toggle);
     navigation_page.append(&upright_toggle);
@@ -472,14 +504,187 @@ fn build_ui(application: &gtk4::Application, layer: Option<SmearorLayer>) {
     sim_throw_toggle.set_halign(Align::Start);
     sim_throw_toggle.set_active(sim_config.throw);
     sim_throw_toggle.set_tooltip_text(Some("Cards let go above a flick speed keep gliding"));
-    let physics_page = gtk4::Box::new(Orientation::Vertical, 4);
+
+    let group_overlay_toggle = ToggleButton::with_label("Group hull");
+    group_overlay_toggle.set_halign(Align::Start);
+    group_overlay_toggle.set_active(board.group_overlay());
+    group_overlay_toggle.set_tooltip_text(Some("Convex hull around coupled card groups in the snap overlay"));
+    let debug_colliders_toggle = ToggleButton::with_label("Colliders");
+    debug_colliders_toggle.set_halign(Align::Start);
+    debug_colliders_toggle.set_active(board.debug_colliders());
+    debug_colliders_toggle.set_tooltip_text(Some(
+        "Red: sim collider. Green: predicted rendered footprint. Blue: actual stack allocation - all three should coincide.",
+    ));
+    let physics_page = tab_page();
     physics_page.append(&sim_enabled_toggle);
     physics_page.append(&sim_walls_toggle);
     physics_page.append(&sim_throw_toggle);
+    physics_page.append(&group_overlay_toggle);
+    physics_page.append(&debug_colliders_toggle);
     physics_page.append(&explain(
-        "Sim enabled: impulse physics on free cards.\nWalls: cards bounce off the board edge.\nThrow: releases above a flick speed glide on.",
+        "Sim enabled: impulse physics on free cards.\nWalls: cards bounce off the board edge.\nThrow: releases above a flick speed glide on.\nGroup hull: convex silhouette around coupled groups.\nColliders: outlines the physics collision shapes over the cards.",
     ));
     settings_tabs.append_page(&physics_page, Some(&Label::new(Some("Physics"))));
+    // Shapes: per-shape spawn configuration - accent color, the link
+    // kind its slots declare and the coupling physics parameters of
+    // the next spawned card. Color applies to spawned cards live;
+    // the rest lands on spawn.
+    let shapes_page = tab_page();
+    {
+        let grid = gtk4::Grid::new();
+        grid.set_column_spacing(8);
+        grid.set_row_spacing(6);
+        for (column, header) in ["Shape", "Color", "Link kind", "Rest px", "Stiff k", "Damp c", "Tear px", "Snap px"]
+            .iter()
+            .enumerate()
+        {
+            let label = Label::new(Some(header));
+            label.add_css_class("dim-label");
+            label.set_halign(Align::Start);
+            grid.attach(&label, column as i32, 0, 1, 1);
+        }
+        let color_dialog = gtk4::ColorDialog::new();
+        color_dialog.set_with_alpha(false);
+        let spawn_buttons: [(CardShape, Button); 6] = [
+            (CardShape::Rectangle, add_button.clone()),
+            (CardShape::Circle, add_circle_button.clone()),
+            (CardShape::Annulus, add_annulus_button.clone()),
+            (CardShape::Semicircle, add_semicircle_button.clone()),
+            (CardShape::Hexagon, add_hexagon_button.clone()),
+            (CardShape::Octagon, add_octagon_button.clone()),
+        ];
+        for (row, (shape, spawn_button)) in spawn_buttons.iter().enumerate() {
+            let row = (row + 1) as i32;
+            let cfg = spawn_cfg(&spawns.borrow(), *shape).clone();
+            let name = gtk4::Box::new(Orientation::Horizontal, 6);
+            name.append(&shape_icon(*shape, cfg.color));
+            name.append(&Label::new(Some(&format!("{shape:?}"))));
+            grid.attach(&name, 0, row, 1, 1);
+
+            // Color: applies to the spawn button's swatch and every
+            // already-spawned card of the shape via `set_palette`.
+            let color_button = gtk4::ColorDialogButton::new(Some(color_dialog.clone()));
+            color_button.set_rgba(&gtk4::gdk::RGBA::new(cfg.color.r as f32, cfg.color.g as f32, cfg.color.b as f32, 1.0));
+            {
+                let spawns = spawns.clone();
+                let spawned = spawned.clone();
+                let board = board.clone();
+                let shape = *shape;
+                let spawn_button = spawn_button.clone();
+                color_button.connect_rgba_notify(move |button| {
+                    let rgba = button.rgba();
+                    let color = Color::<f64>::new(f64::from(rgba.red()), f64::from(rgba.green()), f64::from(rgba.blue()));
+                    if let Some((_, cfg)) = spawns.borrow_mut().iter_mut().find(|(candidate, _)| *candidate == shape) {
+                        cfg.color = color;
+                    }
+                    spawn_button.set_child(Some(&shape_icon(shape, color)));
+                    let spawned = spawned.borrow();
+                    for id in spawned
+                        .iter()
+                        .find(|(candidate, _)| *candidate == shape)
+                        .map(|(_, ids)| ids)
+                        .into_iter()
+                        .flatten()
+                    {
+                        if let Ok(card) = board.card(id) {
+                            let mut palette = CardPalette::new();
+                            palette.insert(CardColor::Background, color);
+                            card.set_palette(&palette);
+                        }
+                    }
+                });
+            }
+            grid.attach(&color_button, 1, row, 1, 1);
+
+            // Link kind: a grouped button row - the pick applies to
+            // the slots of the next spawned card.
+            let kind_row = gtk4::Box::new(Orientation::Horizontal, 0);
+            kind_row.add_css_class("linked");
+            let mut kind_buttons: Vec<(LinkKind, ToggleButton)> = Vec::new();
+            for (kind, label) in [
+                (LinkKind::Rigid, "Rigid"),
+                (LinkKind::elastic(smearor_commons_geometry::Distance::new(cfg.rest_length)), "Elastic"),
+                (LinkKind::Hinge, "Hinge"),
+                (LinkKind::Slide, "Slide"),
+            ] {
+                let button = ToggleButton::with_label(label);
+                if let Some((_, first)) = kind_buttons.first() {
+                    button.set_group(Some(first));
+                }
+                let active = matches!(
+                    (cfg.kind, kind),
+                    (LinkKind::Rigid, LinkKind::Rigid)
+                        | (LinkKind::Elastic(..), LinkKind::Elastic(..))
+                        | (LinkKind::Hinge, LinkKind::Hinge)
+                        | (LinkKind::Slide, LinkKind::Slide)
+                );
+                button.set_active(active);
+                {
+                    let spawns = spawns.clone();
+                    let shape = *shape;
+                    button.connect_toggled(move |button| {
+                        if !button.is_active() {
+                            return;
+                        }
+                        if let Some((_, cfg)) = spawns.borrow_mut().iter_mut().find(|(candidate, _)| *candidate == shape) {
+                            cfg.kind = kind;
+                        }
+                    });
+                }
+                kind_row.append(&button);
+                kind_buttons.push((kind, button));
+            }
+            grid.attach(&kind_row, 2, row, 1, 1);
+
+            // Physical parameters: spring tuning for `Elastic` rows
+            // (sensitive only then) plus per-card coupling knobs.
+            let spin_for = |value: f64, min: f64, max: f64, step: f64, write: SpawnFieldWrite| {
+                let spin = SpinButton::with_range(min, max, step);
+                spin.set_digits(0);
+                spin.set_value(value);
+                let spawns = spawns.clone();
+                let shape = *shape;
+                spin.connect_value_changed(move |spin| {
+                    if let Some((_, cfg)) = spawns.borrow_mut().iter_mut().find(|(candidate, _)| *candidate == shape) {
+                        write(cfg, spin.value());
+                    }
+                });
+                spin
+            };
+            let rest = spin_for(cfg.rest_length, 0.0, 500.0, 4.0, Rc::new(|cfg: &mut SpawnShape, value| cfg.rest_length = value));
+            let stiff = spin_for(cfg.stiffness, 1_000.0, 5_000_000.0, 10_000.0, Rc::new(|cfg: &mut SpawnShape, value| cfg.stiffness = value));
+            let damp = spin_for(cfg.damping, 0.0, 500_000.0, 1_000.0, Rc::new(|cfg: &mut SpawnShape, value| cfg.damping = value));
+            let tear = spin_for(cfg.tear_off_radius, 16.0, 512.0, 8.0, Rc::new(|cfg: &mut SpawnShape, value| cfg.tear_off_radius = value));
+            let snap = spin_for(cfg.snap_radius, 8.0, 256.0, 4.0, Rc::new(|cfg: &mut SpawnShape, value| cfg.snap_radius = value));
+            grid.attach(&rest, 3, row, 1, 1);
+            grid.attach(&stiff, 4, row, 1, 1);
+            grid.attach(&damp, 5, row, 1, 1);
+            grid.attach(&tear, 6, row, 1, 1);
+            grid.attach(&snap, 7, row, 1, 1);
+            let spring_spins = [rest, stiff, damp];
+            // Spring parameters only mean something while the row
+            // picks `Elastic` - the kind buttons drive sensitivity.
+            for spin in &spring_spins {
+                spin.set_sensitive(matches!(cfg.kind, LinkKind::Elastic(..)));
+            }
+            for (kind, button) in kind_buttons {
+                let spins = spring_spins.clone();
+                let is_elastic = matches!(kind, LinkKind::Elastic(..));
+                button.connect_toggled(move |button| {
+                    if button.is_active() {
+                        for spin in &spins {
+                            spin.set_sensitive(is_elastic);
+                        }
+                    }
+                });
+            }
+        }
+        shapes_page.append(&grid);
+    }
+    shapes_page.append(&explain(
+        "Per-shape spawn config: accent color applies live to spawned\ncards; link kind + coupling parameters land on the next spawn.\nRest/Stiff/Damp tune the Elastic spring; Tear/Snap are radii in px.",
+    ));
+    settings_tabs.append_page(&shapes_page, Some(&Label::new(Some("Shapes"))));
     // Folds into a single round burger-menu button.
     let settings_folded = Button::from_icon_name("open-menu-symbolic");
     settings_folded.add_css_class("round-button");
@@ -520,6 +725,14 @@ fn build_ui(application: &gtk4::Application, layer: Option<SmearorLayer>) {
     {
         let board = board.clone();
         sim_enabled_toggle.connect_toggled(move |check| board.set_sim_enabled(check.is_active()));
+    }
+    {
+        let board = board.clone();
+        group_overlay_toggle.connect_toggled(move |check| board.set_group_overlay(check.is_active()));
+    }
+    {
+        let board = board.clone();
+        debug_colliders_toggle.connect_toggled(move |check| board.set_debug_colliders(check.is_active()));
     }
     {
         let board = board.clone();
@@ -802,11 +1015,14 @@ minimize docked below, star = custom
 
     // --- Dynamic cards ------------------------------------------------------
     let counter = Cell::new(0_u32);
+    let video_counter = counter.clone();
     let add_dynamic_card = {
         let board = board.clone();
         let pass_card = pass_card.clone();
         let goto_card = goto_card.clone();
         let users = users.clone();
+        let spawns = spawns.clone();
+        let spawned = spawned.clone();
         Rc::new(move |shape: CardShape| {
             let number = counter.get() + 1;
             counter.set(number);
@@ -924,16 +1140,35 @@ minimize docked below, star = custom
                     // accent show as the card's own face.
                     palette: Some({
                         let mut palette = CardPalette::new();
-                        palette.insert(CardColor::Background, shape_color(shape));
+                        palette.insert(CardColor::Background, shape_color(shape, &spawns.borrow()));
                         palette
                     }),
                     // Couple slots: every edge (rim points on the
                     // curved shapes) docks, alternating polarity so
-                    // neighbouring anchors match.
-                    slots: SlotSet::Custom(shape_slots(shape)),
+                    // neighbouring anchors match. Link kind and
+                    // coupling parameters come from the Shapes tab.
+                    slots: SlotSet::Custom(shape_slots(shape, &spawns.borrow())),
+                    couple_ops: {
+                        let cfg = spawn_cfg(&spawns.borrow(), shape).clone();
+                        CoupleOps {
+                            tear_off_radius: Pixels::new(cfg.tear_off_radius),
+                            snap: floating_board::domain::SnapConfig {
+                                radius: Pixels::new(cfg.snap_radius),
+                                ..Default::default()
+                            },
+                            ..Default::default()
+                        }
+                    },
                     ..Default::default()
                 },
             );
+            {
+                let mut spawned = spawned.borrow_mut();
+                match spawned.iter_mut().find(|(candidate, _)| *candidate == shape) {
+                    Some((_, ids)) => ids.push(id.clone()),
+                    None => spawned.push((shape, vec![id.clone()])),
+                }
+            }
             if let Some(badge) = &badge {
                 badge.set_markup(&seat_badge_markup(None, &users.borrow()));
                 if let Ok(card) = board.card(&id) {
@@ -976,6 +1211,7 @@ minimize docked below, star = custom
     for (button, shape) in [
         (&add_button, CardShape::Rectangle),
         (&add_circle_button, CardShape::Circle),
+        (&add_semicircle_button, CardShape::Semicircle),
         (&add_annulus_button, CardShape::Annulus),
         (&add_hexagon_button, CardShape::Hexagon),
         (&add_octagon_button, CardShape::Octagon),
@@ -983,6 +1219,128 @@ minimize docked below, star = custom
         let add_dynamic_card = add_dynamic_card.clone();
         button.connect_clicked(move |_| add_dynamic_card(shape));
     }
+
+    // A rectangle card hosting `gtk4::Video` - the file comes from a
+    // `FileDialog` at runtime, so no media asset ships with the demo.
+    add_video_button.connect_clicked({
+        let board = board.clone();
+        move |button| {
+            let number = video_counter.get() + 1;
+            video_counter.set(number);
+            let body = gtk4::Box::new(Orientation::Vertical, 4);
+            let video = gtk4::Video::new();
+            // A modest request only - once a file is opened the
+            // stream's natural size takes over and the card resizes
+            // with it.
+            video.set_size_request(320, 240);
+            video.set_hexpand(true);
+            video.set_vexpand(true);
+            video.set_loop(true);
+            let open_button = Button::with_label("Open video…");
+            open_button.set_halign(Align::Center);
+            body.append(&video);
+            body.append(&open_button);
+            let open_video = video.clone();
+            open_button.connect_clicked(move |button| {
+                let dialog = gtk4::FileDialog::new();
+                let filter = gtk4::FileFilter::new();
+                filter.add_mime_type("video/*");
+                dialog.set_default_filter(Some(&filter));
+                let video = open_video.clone();
+                let window = button.root().and_then(|root| root.downcast::<gtk4::Window>().ok());
+                gtk4::glib::MainContext::default().spawn_local(async move {
+                    if let Ok(file) = dialog.open_future(window.as_ref()).await {
+                        info!(file = ?file.path(), "video file chosen");
+                        video.set_file(Some(&file));
+                    }
+                });
+            });
+            // The folded mini is a FAB-style round button carrying
+            // the same video icon as the spawn button; a click
+            // unfolds again.
+            // Cap the card at a quarter of the screen's width and
+            // height - a 4K clip would otherwise request its full
+            // pixel size. `monitor_at_surface` fails before the window
+            // maps onto a monitor, so fall back to the first one.
+            let screen_cap = button
+                .native()
+                .and_then(|native| native.surface())
+                .and_then(|surface| {
+                    surface
+                        .display()
+                        .monitor_at_surface(&surface)
+                        .or_else(|| surface.display().monitors().item(0).and_downcast::<gtk4::gdk::Monitor>())
+                })
+                .map(|monitor| {
+                    let geometry = monitor.geometry();
+                    (geometry.width() as f64 * 0.25, geometry.height() as f64 * 0.25)
+                });
+            let folded_fab = Button::new();
+            folded_fab.set_child(Some(&video_icon(32)));
+            folded_fab.add_css_class("round-button");
+            folded_fab.add_css_class("suggested-action");
+            folded_fab.set_size_request(56, 56);
+            folded_fab.connect_clicked(|button| {
+                // The button claims the click sequence before the
+                // card's own `unfold_on_click` gesture can see the
+                // release - unfold explicitly instead.
+                if let Some(card) = button.ancestor(Card::static_type()).and_downcast::<Card>() {
+                    card.fold();
+                }
+            });
+            let id = board.add_card(
+                &body,
+                CardConfig {
+                    title: Some(format!("Video card {number}")),
+                    position: CardAnchor::Center,
+                    chrome_style: ChromeStyle::Adwaita,
+                    // Headerbar like the controls card: rotate/pass
+                    // pairs flanking title + window actions, both
+                    // grips mount at the bottom corners by their own
+                    // mount semantics.
+                    chrome: Some(vec![
+                        ChromeSlot::inline_start(ChromeElement::RotateCounterClockwise),
+                        ChromeSlot::inline_start(ChromeElement::NextSeat),
+                        ChromeSlot::inline(ChromeElement::Title),
+                        ChromeSlot::inline(ChromeElement::Minimize),
+                        ChromeSlot::inline(ChromeElement::Close),
+                        ChromeSlot::inline_end(ChromeElement::PreviousSeat),
+                        ChromeSlot::inline_end(ChromeElement::RotateClockwise),
+                        ChromeSlot::inline(ChromeElement::ResizeGrip),
+                        ChromeSlot::inline(ChromeElement::RotateGrip),
+                    ]),
+                    folded_content: Some(folded_fab.upcast::<gtk4::Widget>()),
+                    max_width: screen_cap.map(|(width, _)| Pixels::new(width)),
+                    max_height: screen_cap.map(|(_, height)| Pixels::new(height)),
+                    unfold_on_click: true,
+                    fold_animation: CardFoldAnimation::Shrink,
+                    ..Default::default()
+                },
+            );
+            // `unrealize` cannot guard the stream's lifetime: the
+            // z-restack re-parents the stack on every click, which
+            // would unload the video. `card-removed` is the real
+            // end-of-life - the `open_button` closure keeps `video`
+            // referenced, so it must be dropped explicitly or the
+            // stream keeps playing in the background.
+            board.connect_local("card-removed", false, {
+                let video = video.clone();
+                let id = id.clone();
+                move |values| {
+                    if let Ok(removed) = values[1].get::<Card>()
+                        && removed.id() == id
+                    {
+                        if let Some(stream) = video.media_stream() {
+                            stream.set_playing(false);
+                        }
+                        video.set_media_stream(None::<&gtk4::MediaStream>);
+                    }
+                    None
+                }
+            });
+            info!(card = %id, "video card added");
+        }
+    });
 
     // Rotates every card by ±90 degrees or back upright with the
     // zoom-snap animation (`CardConfig::animation_speed_ms`, 500 ms).
@@ -1299,7 +1657,81 @@ minimize docked below, star = custom
 /// (rim points on circle/annulus). The first half of the slots is
 /// `Positive`, the second `Negative` - opposite edges always pair with
 /// opposite polarity, so top docks bottom and left docks right.
-fn shape_slots(shape: CardShape) -> Vec<SlotConfig> {
+/// Per-shape spawn configuration edited live in the Settings/Shapes
+/// tab: accent color, the link kind its slots declare and the
+/// coupling parameters the next spawned card carries.
+#[derive(Clone)]
+struct SpawnShape {
+    /// Accent color - card palette background and button swatches.
+    color: Color<f64>,
+    /// The `LinkKind` slots of the shape declare.
+    kind: LinkKind,
+    /// Spring rest gap in workspace pixels (`Elastic` only).
+    rest_length: f64,
+    /// Spring stiffness (`Elastic` only).
+    stiffness: f64,
+    /// Spring damping coefficient (`Elastic` only).
+    damping: f64,
+    /// `CoupleOps::tear_off_radius` for spawned cards.
+    tear_off_radius: f64,
+    /// `SnapConfig::radius` for spawned cards - the magnet reach.
+    snap_radius: f64,
+}
+
+/// A `SpawnShape` field writer for the Shapes-tab spin buttons.
+type SpawnFieldWrite = Rc<dyn Fn(&mut SpawnShape, f64)>;
+
+/// The `LinkKind` `cfg` resolves to for a spawned card: `Elastic`
+/// re-wraps the live spring parameters, the fixed kinds pass through.
+fn resolved_kind(cfg: &SpawnShape) -> LinkKind {
+    match cfg.kind {
+        LinkKind::Elastic(..) => LinkKind::Elastic(smearor_commons_physics::SpringConfig::new(
+            smearor_commons_physics::Stiffness::new(cfg.stiffness),
+            smearor_commons_physics::SpringDamping::new(cfg.damping),
+            smearor_commons_geometry::Distance::new(cfg.rest_length),
+        )),
+        kind => kind,
+    }
+}
+
+/// The `SpawnShape` of `shape` - the map covers every `CardShape`;
+/// an unknown shape falls back to the first entry.
+fn spawn_cfg(spawns: &[(CardShape, SpawnShape)], shape: CardShape) -> &SpawnShape {
+    spawns
+        .iter()
+        .find(|(candidate, _)| *candidate == shape)
+        .map(|(_, cfg)| cfg)
+        .unwrap_or(&spawns[0].1)
+}
+
+/// The default spawn table: curved shapes dock wobbling (`Elastic`),
+/// polygons rigidly - matching `CARD_COUPLING.md`'s shape defaults.
+fn shape_spawns() -> Vec<(CardShape, SpawnShape)> {
+    let spring = match LinkKind::elastic(smearor_commons_geometry::Distance::new(24.0)) {
+        LinkKind::Elastic(config) => config,
+        _ => unreachable!(),
+    };
+    let cfg = |shape, kind| SpawnShape {
+        color: default_shape_color(shape),
+        kind,
+        rest_length: spring.rest_length.as_f64(),
+        stiffness: spring.stiffness.as_f64(),
+        damping: spring.damping.as_f64(),
+        tear_off_radius: 128.0,
+        snap_radius: 48.0,
+    };
+    vec![
+        (CardShape::Rectangle, cfg(CardShape::Rectangle, LinkKind::Rigid)),
+        (CardShape::Circle, cfg(CardShape::Circle, LinkKind::Elastic(spring))),
+        (CardShape::Annulus, cfg(CardShape::Annulus, LinkKind::Elastic(spring))),
+        (CardShape::Semicircle, cfg(CardShape::Semicircle, LinkKind::Elastic(spring))),
+        (CardShape::Hexagon, cfg(CardShape::Hexagon, LinkKind::Rigid)),
+        (CardShape::Octagon, cfg(CardShape::Octagon, LinkKind::Rigid)),
+    ]
+}
+
+fn shape_slots(shape: CardShape, spawns: &[(CardShape, SpawnShape)]) -> Vec<SlotConfig> {
+    let kind = resolved_kind(spawn_cfg(spawns, shape));
     let edge_count = match shape {
         CardShape::Rectangle => 4,
         CardShape::Hexagon => 6,
@@ -1311,22 +1743,34 @@ fn shape_slots(shape: CardShape) -> Vec<SlotConfig> {
         false => SlotPolarity::Negative,
     };
     match edge_count {
+        // Rim couplings on the curved shapes link as `Elastic` springs -
+        // the wobbling satellite coupling. Both slots must declare the
+        // same kind, so circle-to-circle docks wobble while a rim slot
+        // meeting a polygon edge falls back to `Rigid`.
         0 => (0..6)
             .map(|index| SlotConfig {
                 placement: SlotPlacement::Rim(smearor_commons_geometry::RotationRad::from_degrees(index as f64 * 60.0)),
                 polarity: polarity(index, 6),
+                kind,
             })
             .collect(),
         count => (0..count)
             .map(|index| SlotConfig {
                 placement: SlotPlacement::Edge(index as u8),
                 polarity: polarity(index, count),
+                kind,
             })
             .collect(),
     }
 }
 
-fn shape_color(shape: CardShape) -> Color<f64> {
+/// The palette color the Shapes tab currently assigns `shape`.
+fn shape_color(shape: CardShape, spawns: &[(CardShape, SpawnShape)]) -> Color<f64> {
+    spawn_cfg(spawns, shape).color
+}
+
+/// The built-in accent palette - the initial table values.
+fn default_shape_color(shape: CardShape) -> Color<f64> {
     Color::<f64>::from(match shape {
         CardShape::Rectangle => Color::<u8>::new(0x35, 0x84, 0xe4),
         CardShape::Circle => Color::<u8>::new(0x33, 0xd1, 0x7a),
@@ -1359,7 +1803,21 @@ fn draw_shape_silhouette(target: &mut CairoTarget, shape: CardShape, face: Color
             let _ = target.fill_sector(FillSector::new(ring, Arc::FULL, face, 1.0));
             let _ = target.stroke_sector(StrokeSector::new(ring, Arc::FULL, rim, Pixels::new(3.0), 1.0));
         }
-        CardShape::Rectangle | CardShape::Semicircle => {
+        CardShape::Semicircle => {
+            // The dome inscribed in `bounds`: flat chord at the
+            // bottom, half-arc sampled above.
+            let dome = Semicircle::inscribed_in(&bounds);
+            let polygon = Polygon::new(
+                (0..=8)
+                    .map(|segment| {
+                        dome.center + Vec2::from_polar(dome.radius, RotationRad::new(std::f64::consts::PI + segment as f64 * std::f64::consts::PI / 8.0))
+                    })
+                    .collect(),
+            );
+            let _ = target.fill_polygon(FillPolygon::new(polygon.clone(), face, 1.0));
+            let _ = target.stroke_polygon(StrokePolygon::new(polygon, rim, Pixels::new(3.0), 1.0));
+        }
+        CardShape::Rectangle => {
             let _ = target.fill_rect(FillRect::new(bounds, face, 1.0));
             let _ = target.stroke_rect(StrokeRect::new(bounds, rim, Pixels::new(3.0), 1.0));
         }
@@ -1375,14 +1833,26 @@ fn draw_shape_silhouette(target: &mut CairoTarget, shape: CardShape, face: Color
     }
 }
 
+/// The spawn-button icon: the shape's silhouette in `color` - rebuilt
+/// whenever the Shapes tab recolors a shape.
+/// Themed video glyph shared by the "Add Video Card" spawn button
+/// and the folded FAB of the video cards.
+fn video_icon(pixel_size: i32) -> gtk4::Image {
+    let icon = gtk4::Image::from_icon_name("camera-video-symbolic");
+    icon.set_pixel_size(pixel_size);
+    icon
+}
+
+fn shape_icon(shape: CardShape, color: Color<f64>) -> gtk4::Widget {
+    let rim = rim_shade(color);
+    drawing_target(Some(Size::new(48, 48)), move |target| draw_shape_silhouette(target, shape, color, rim)).upcast()
+}
+
 /// A Cards-tab spawn button: the shape's silhouette drawn large in
 /// its accent color - the label moves to the tooltip.
-fn shape_button(shape: CardShape, label: &str) -> Button {
-    let face = shape_color(shape);
-    let rim = rim_shade(face);
-    let icon = drawing_target(Some(Size::new(48, 48)), move |target| draw_shape_silhouette(target, shape, face, rim));
+fn shape_button(shape: CardShape, label: &str, spawns: &[(CardShape, SpawnShape)]) -> Button {
     let button = Button::new();
-    button.set_child(Some(&icon));
+    button.set_child(Some(&shape_icon(shape, shape_color(shape, spawns))));
     button.set_tooltip_text(Some(label));
     button
 }
