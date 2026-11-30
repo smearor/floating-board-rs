@@ -33,6 +33,7 @@ use floating_board::domain::SlotSet;
 use gtk4::Align;
 use gtk4::Button;
 use gtk4::CheckButton;
+use gtk4::DrawingArea;
 use gtk4::EventSequenceState;
 use gtk4::GestureDrag;
 use gtk4::Label;
@@ -45,6 +46,11 @@ use gtk4::glib::closure_local;
 use gtk4::prelude::*;
 use gtk4_layer_shell::Edge;
 use gtk4_layer_shell::LayerShell;
+use smearor_commons_animation::BezierPath;
+use smearor_commons_animation::EasingFunction;
+use smearor_commons_animation::Span;
+use smearor_commons_animation::TimedAnimation;
+use smearor_commons_animation::Trajectory;
 use smearor_commons_color::Color;
 use smearor_commons_drawing::CairoTarget;
 use smearor_commons_drawing::DrawPrimitiveOps;
@@ -66,6 +72,7 @@ use smearor_commons_geometry::Octagon;
 use smearor_commons_geometry::Pixels;
 use smearor_commons_geometry::Polygon;
 use smearor_commons_geometry::PolygonOrientation;
+use smearor_commons_geometry::Radians;
 use smearor_commons_geometry::Rect;
 use smearor_commons_geometry::Rotation;
 use smearor_commons_geometry::RotationRad;
@@ -83,7 +90,9 @@ use smearor_commons_layout::SeatLayout;
 use smearor_commons_layout::TableSide;
 use std::cell::Cell;
 use std::cell::RefCell;
+use std::collections::BTreeSet;
 use std::rc::Rc;
+use std::time::Duration;
 use table::DemoUser;
 use table::MARKER_RADIUS;
 use table::USERS;
@@ -132,6 +141,229 @@ struct DemoArgs {
     /// back to `Top` on typos.
     #[arg(long, value_name = "LAYER", value_parser = |s: &str| s.parse::<SmearorLayer>())]
     layer: Option<SmearorLayer>,
+}
+
+/// Cards patrolling in auto-physics mode - plus every spawned video card.
+const AUTO_PHYSICS_IDS: &[&str] = &["chrome", "parameters", "display", "info"];
+/// Patrol speed in workspace pixels per second at slider position 1.0.
+const AUTO_PHYSICS_SPEED: f64 = 60.0;
+/// Interior margin keeping patrol waypoints away from the workspace edge.
+const AUTO_PHYSICS_MARGIN: f64 = 200.0;
+/// Velocity-servo pull toward the current trajectory point, per second.
+const AUTO_SERVO_GAIN: f64 = 3.0;
+/// Formation correction for group members, per second.
+const AUTO_FORMATION_GAIN: f64 = 2.0;
+
+/// Auto-physics patrol: cards drifting along randomized bezier paths
+/// across the workspace, driven by one board tick callback.
+struct AutoPhysics {
+    /// Whether the patrol driver is running.
+    enabled: bool,
+    /// Whether coupled card groups patrol as a whole.
+    groups: bool,
+    /// Speed multiplier from the slider - 1.0 is [`AUTO_PHYSICS_SPEED`].
+    speed: f64,
+    /// Spin ramp duration range in seconds - the dual-handle slider's
+    /// lower/upper bounds for `auto_spin_animation`.
+    spin_seconds: (f64, f64),
+    /// Kick boost multiplier range - lower/upper bounds for `auto_kick`.
+    kick_boost: (f64, f64),
+    /// Active patrol runs - one per single card or card group.
+    runs: Vec<AutoPhysicsRun>,
+    /// Runtime-spawned cards (video, slideshow) that join the patrol.
+    extra_ids: Vec<CardId>,
+}
+
+/// One patrolling entity - a single card or every member of a coupled
+/// group. The first member is the leader the trajectory drives; the
+/// rest are steered toward their formation offset by the velocity
+/// servo, keeping the group coherent through deflections.
+struct AutoPhysicsRun {
+    /// The eased bezier trajectory the leader is riding.
+    animation: TimedAnimation<BezierPath<Vec2<Pixels>>>,
+    /// Tumble profile for the leg - the eased angular velocity
+    /// asserted onto every member while driving.
+    spin: TimedAnimation<Span<f64>>,
+    /// The cards moved by this run - leader first.
+    members: Vec<AutoMember>,
+    /// Members that bumped into a collision and have not settled yet.
+    /// While non-empty the run does not drive, so the sim can resolve
+    /// the contact freely - emptied by `card-settled`.
+    resting: BTreeSet<CardId>,
+    /// Whether the release kick was already delivered - the first
+    /// resting tick asserts a scatter impulse, later ticks release
+    /// the channel so the members coast with real momentum.
+    kicked: bool,
+    /// Set when the run was released by a collision - the first tick
+    /// after `resting` empties re-plans a leg from wherever the leader
+    /// ended up.
+    replan: bool,
+}
+
+/// One card in a patrol run plus its place in the formation.
+struct AutoMember {
+    /// The card moved by the run.
+    card: Card,
+    /// Offset from the leader's position when the run was built - the
+    /// servo correction steers the member back toward it.
+    offset: Vec2<Pixels>,
+}
+
+/// A random interior point inside `bounds`, shrunk by
+/// [`AUTO_PHYSICS_MARGIN`] and clamped against tiny workspaces.
+fn auto_random_point(min: Vec2<Pixels>, max: Vec2<Pixels>) -> Vec2<Pixels> {
+    Vec2::<Pixels>::new(gtk4::glib::random_double_range(min.x, max.x), gtk4::glib::random_double_range(min.y, max.y))
+}
+
+/// One easing drawn per leg - the spread from Linear through
+/// EaseInOutCubic to Overshoot is what makes successive legs read
+/// differently: constant drift, soft cruises, hard departures and
+/// the occasional overshot arrival that loops back.
+fn auto_random_easing() -> EasingFunction {
+    match gtk4::glib::random_int_range(0, 4) {
+        0 => EasingFunction::Linear,
+        1 => EasingFunction::EaseInOut,
+        2 => EasingFunction::EaseInOutCubic,
+        _ => EasingFunction::Overshoot { overshoot_amount: 1.4 },
+    }
+}
+
+/// One patrol leg: a bezier from `from` through a random number of
+/// interior control points to a random target, on a random easing at
+/// a jittered pace. The duration follows the sampled arc length, so
+/// the slider means speed, not leg time.
+fn auto_patrol_animation(from: Vec2<Pixels>, bounds: Rect<Pixels>, speed: f64) -> TimedAnimation<BezierPath<Vec2<Pixels>>> {
+    let inset = Vec2::<Pixels>::new(AUTO_PHYSICS_MARGIN, AUTO_PHYSICS_MARGIN);
+    let min = bounds.min + inset;
+    let limit = bounds.max() - inset;
+    let max = Vec2::<Pixels>::new(limit.x.max(min.x), limit.y.max(min.y));
+    // 1..4 interior controls before the endpoint: straight-ish legs
+    // through deeply hooked wanders.
+    let controls = gtk4::glib::random_int_range(1, 4);
+    let rest: Vec<Vec2<Pixels>> = (0..=controls).map(|_| auto_random_point(min, max)).collect();
+    let path = BezierPath::new(from, rest);
+    let mut length = 0.0;
+    let mut previous = from;
+    for step in 1..=16 {
+        let point = path.value_at(Fraction::new(step as f64 / 16.0));
+        length += (point - previous).magnitude().as_f64();
+        previous = point;
+    }
+    // Leg pace jitters around the slider - dashes and loiters instead
+    // of a metronome.
+    let leg_speed = AUTO_PHYSICS_SPEED * speed.max(0.05) * gtk4::glib::random_double_range(0.4, 1.9);
+    let duration = Duration::from_secs_f64((length / leg_speed).clamp(4.0, 180.0));
+    let mut animation = TimedAnimation::new(path, duration, auto_random_easing());
+    animation.start();
+    animation
+}
+
+/// The tumble profile for one leg: an eased angular-velocity ramp
+/// from rest into a random spin rate (sign included - reversals
+/// happen). The sim integrates it, so the spin survives bumps. The
+/// ramp duration is drawn from the `spin_seconds` slider range.
+fn auto_spin_animation(speed: f64, spin_seconds: (f64, f64)) -> TimedAnimation<Span<f64>> {
+    let rate = gtk4::glib::random_double_range(-1.8, 1.8);
+    let mut animation = TimedAnimation::new(
+        Span::new(0.0, rate),
+        Duration::from_secs_f64(gtk4::glib::random_double_range(spin_seconds.0, spin_seconds.1) / speed.max(0.25)),
+        auto_random_easing(),
+    );
+    animation.start();
+    animation
+}
+
+/// The scatter impulse a bumped member gets on release - a random
+/// direction boosted by a factor drawn from the `kick_boost` slider
+/// range, plus a random spin, so contacts read as a knock, not a fade.
+fn auto_kick(speed: f64, kick_boost: (f64, f64)) -> (Vec2<Pixels>, Radians) {
+    let direction = gtk4::glib::random_double_range(0.0, std::f64::consts::TAU);
+    let boost = AUTO_PHYSICS_SPEED * speed.max(0.05) * gtk4::glib::random_double_range(kick_boost.0, kick_boost.1);
+    (
+        Vec2::<Pixels>::new(direction.cos() * boost, direction.sin() * boost),
+        Radians::new(gtk4::glib::random_double_range(-2.5, 2.5)),
+    )
+}
+
+/// Releases every run's velocity channel - before the run set is
+/// cleared or the patrol stops, so no card keeps a stale asserted
+/// velocity pushing it across the workspace.
+fn release_auto_runs(state: &mut AutoPhysics) {
+    for run in &mut state.runs {
+        for member in &run.members {
+            member.card.set_velocity(None, None);
+        }
+    }
+    state.runs.clear();
+}
+
+/// Clamps a velocity to `max` magnitude.
+fn capped_velocity(velocity: Vec2<Pixels>, max: f64) -> Vec2<Pixels> {
+    let magnitude = velocity.magnitude().as_f64();
+    if magnitude > max { velocity * (max / magnitude) } else { velocity }
+}
+
+/// Rebuilds the patrol set from the live board: every coupled group
+/// (when enabled) plus the patrolling singles. Sticky cards and grouped
+/// singles (with group patrol off) are left in place.
+fn refresh_auto_physics(board: &FloatingBoard, state: &mut AutoPhysics) {
+    release_auto_runs(state);
+    state.extra_ids.retain(|id| board.card(id).is_ok());
+    let bounds = board.workspace_bounds();
+    let mut covered = BTreeSet::<CardId>::new();
+    if state.groups {
+        for card in board.cards() {
+            let Some(group) = card.group() else { continue };
+            if covered.contains(&card.id()) {
+                continue;
+            }
+            covered.extend(group.members.iter().cloned());
+            let members: Vec<Card> = group
+                .members
+                .iter()
+                .filter_map(|id| board.card(id).ok())
+                .filter(|member| !member.sticky())
+                .collect();
+            if members.len() < 2 {
+                continue;
+            }
+            let from = members[0].position().0;
+            let members = members
+                .into_iter()
+                .map(|card| AutoMember {
+                    offset: card.position().0 - from,
+                    card,
+                })
+                .collect();
+            state.runs.push(AutoPhysicsRun {
+                animation: auto_patrol_animation(from, bounds, state.speed),
+                spin: auto_spin_animation(state.speed, state.spin_seconds),
+                members,
+                resting: BTreeSet::new(),
+                kicked: false,
+                replan: false,
+            });
+        }
+    }
+    let singles = AUTO_PHYSICS_IDS.iter().map(|name| CardId::new(*name)).chain(state.extra_ids.iter().cloned());
+    for id in singles {
+        if covered.contains(&id) {
+            continue;
+        }
+        let Ok(card) = board.card(&id) else { continue };
+        if card.sticky() || card.in_group() {
+            continue;
+        }
+        let from = card.position().0;
+        state.runs.push(AutoPhysicsRun {
+            animation: auto_patrol_animation(from, bounds, state.speed),
+            spin: auto_spin_animation(state.speed, state.spin_seconds),
+            members: vec![AutoMember { offset: Vec2::ZERO, card }],
+            resting: BTreeSet::new(),
+            kicked: false,
+            replan: false,
+        });
+    }
 }
 
 fn build_ui(application: &gtk4::Application, layer: Option<SmearorLayer>) {
@@ -192,6 +424,15 @@ fn build_ui(application: &gtk4::Application, layer: Option<SmearorLayer>) {
     // the coupling parameters land on the next spawned card.
     let spawns = Rc::new(RefCell::new(shape_spawns()));
     let spawned = Rc::new(RefCell::new(Vec::<(CardShape, Vec<CardId>)>::new()));
+    let auto_physics = Rc::new(RefCell::new(AutoPhysics {
+        enabled: false,
+        groups: false,
+        speed: 1.0,
+        spin_seconds: (3.0, 9.0),
+        kick_boost: (1.5, 3.5),
+        runs: Vec::new(),
+        extra_ids: Vec::new(),
+    }));
     let content_button = Button::with_label("Content button (click-through)");
     let add_button = shape_button(CardShape::Rectangle, "Add Card", &spawns.borrow());
     let add_circle_button = shape_button(CardShape::Circle, "Add Circle Card", &spawns.borrow());
@@ -202,6 +443,9 @@ fn build_ui(application: &gtk4::Application, layer: Option<SmearorLayer>) {
     let add_video_button = Button::new();
     add_video_button.set_child(Some(&video_icon(24)));
     add_video_button.set_tooltip_text(Some("Add Video Card"));
+    let add_images_button = Button::new();
+    add_images_button.set_child(Some(&image_icon(24)));
+    add_images_button.set_tooltip_text(Some("Add Image Slideshow Card"));
     let pass_left_button = Button::with_label("← Pass card");
     let pass_right_button = Button::with_label("Pass card →");
     let goto_controls_button = Button::with_label("Goto Controls");
@@ -268,6 +512,76 @@ fn build_ui(application: &gtk4::Application, layer: Option<SmearorLayer>) {
     let board = FloatingBoard::new(&board_content);
     board.set_vexpand(true);
     board.set_sim_enabled(true);
+
+    // Auto-physics patrol: one tick driver steps every run. The leader
+    // rides its bezier leg; group members follow by translation so the
+    // formation - and the links inside it - survives untouched. At the
+    // end of a leg a new random path starts from wherever the leader
+    // ended up, so a card dragged elsewhere simply wanders on.
+    board.add_tick_callback({
+        let board = board.clone();
+        let auto_physics = auto_physics.clone();
+        move |_, _| {
+            let mut state = auto_physics.borrow_mut();
+            if !state.enabled {
+                return gtk4::glib::ControlFlow::Continue;
+            }
+            let bounds = board.workspace_bounds();
+            let (speed, spin_seconds, kick_boost) = (state.speed, state.spin_seconds, state.kick_boost);
+            for run in &mut state.runs {
+                run.members.retain(|member| member.card.board().is_some());
+                let member_ids: BTreeSet<CardId> = run.members.iter().map(|member| member.card.id()).collect();
+                run.resting.retain(|id| member_ids.contains(id));
+                let Some(leader) = run.members.first() else { continue };
+                // A run with an unresolved collision is released: the
+                // velocity channel is dropped so the sim can push the
+                // members around freely until every bumped card
+                // reports `card-settled`, then a fresh leg starts from
+                // wherever the formation ended up.
+                if !run.resting.is_empty() {
+                    // The first resting tick fires the scatter kick;
+                    // every later tick releases the channel so the
+                    // members coast out on the impulse instead of
+                    // being pinned to it.
+                    for member in &run.members {
+                        let kick = if run.kicked { None } else { Some(auto_kick(speed, kick_boost)) };
+                        member.card.set_velocity(kick.map(|(v, _)| v), kick.map(|(_, s)| s));
+                    }
+                    run.kicked = true;
+                    continue;
+                }
+                let leader_pos = leader.card.position().0;
+                if run.replan {
+                    run.replan = false;
+                    run.kicked = false;
+                    run.animation = auto_patrol_animation(leader_pos, bounds, speed);
+                    run.spin = auto_spin_animation(speed, spin_seconds);
+                }
+                let Some(target) = run.animation.value() else { continue };
+                // Velocity servo: the body is asserted a speed toward
+                // the current trajectory point every tick instead of
+                // being teleported - collisions deflect it for real
+                // and partners bounce off its momentum. The eased
+                // tumble profile rides along as angular velocity.
+                let max_speed = AUTO_PHYSICS_SPEED * speed.max(0.05);
+                let base = capped_velocity((target - leader_pos) * AUTO_SERVO_GAIN, max_speed);
+                let spin = run.spin.value().map(Radians::new);
+                for member in &run.members {
+                    let drift = member.card.position().0 - leader_pos;
+                    let correction = (member.offset - drift) * AUTO_FORMATION_GAIN;
+                    member.card.set_velocity(Some(capped_velocity(base + correction, max_speed * 1.5)), spin);
+                }
+                if run.animation.is_complete() {
+                    run.animation = auto_patrol_animation(target, bounds, speed);
+                }
+                if run.spin.is_complete() {
+                    run.spin = auto_spin_animation(speed, spin_seconds);
+                }
+            }
+            state.runs.retain(|run| !run.members.is_empty());
+            gtk4::glib::ControlFlow::Continue
+        }
+    });
 
     // Camera chrome as a sticky card: pinned to the bottom-right
     // corner of the glass - it stays put while the view pans, zooms
@@ -372,6 +686,7 @@ fn build_ui(application: &gtk4::Application, layer: Option<SmearorLayer>) {
         shape_row.append(button);
     }
     shape_row.append(&add_video_button);
+    shape_row.append(&add_images_button);
     cards_page.append(&shape_row);
     cards_page.append(&explain("Adds a dynamic card in the given shape\n(pass/goto/sticky buttons inside)."));
     session_tabs.append_page(&cards_page, Some(&Label::new(Some("Cards"))));
@@ -761,17 +1076,96 @@ fn build_ui(application: &gtk4::Application, layer: Option<SmearorLayer>) {
     controls.set_margin_bottom(4);
     controls.set_margin_start(4);
     controls.set_margin_end(4);
-    controls.append(&Label::new(Some("Volume")));
-    controls.append(&Scale::with_range(Orientation::Horizontal, 0.0, 100.0, 1.0));
+    // Speed slider -> patrol velocity multiplier; a changed value
+    // re-plans the running legs only when the patrol is active.
+    controls.append(&Label::new(Some("Speed")));
+    let speed_scale = Scale::with_range(Orientation::Horizontal, 0.25, 6.0, 0.25);
+    speed_scale.set_value(1.0);
+    // Current value on top, labeled multiplier ticks underneath.
+    speed_scale.set_draw_value(true);
+    speed_scale.set_digits(2);
+    speed_scale.set_value_pos(gtk4::PositionType::Top);
+    speed_scale.add_mark(0.5, gtk4::PositionType::Bottom, Some("×0.5"));
+    for mark in 1..=6 {
+        speed_scale.add_mark(mark as f64, gtk4::PositionType::Bottom, Some(&format!("×{mark}")));
+    }
+    speed_scale.connect_value_changed({
+        let board = board.clone();
+        let auto_physics = auto_physics.clone();
+        move |scale| {
+            let mut state = auto_physics.borrow_mut();
+            state.speed = scale.value();
+            if state.enabled {
+                refresh_auto_physics(&board, &mut state);
+            }
+        }
+    });
+    controls.append(&speed_scale);
+    // Dual-handle range sliders for the scatter kick: how long the
+    // tumble ramp runs (seconds) and how wide the boost band is
+    // (multiplier of patrol speed).
+    let (spin_row, spin_slider) = range_slider("Tumble s", 1.0, 15.0, 3.0, 9.0, &[1.0, 5.0, 10.0, 15.0]);
+    spin_slider.connect_changed({
+        let (lower, upper) = (spin_slider.lower.clone(), spin_slider.upper.clone());
+        let auto_physics = auto_physics.clone();
+        move || {
+            auto_physics.borrow_mut().spin_seconds = (lower.get(), upper.get());
+        }
+    });
+    controls.append(&spin_row);
+    let (boost_row, boost_slider) = range_slider("Kick ×", 0.5, 10.0, 1.5, 3.5, &[0.5, 5.0, 10.0]);
+    boost_slider.connect_changed({
+        let (lower, upper) = (boost_slider.lower.clone(), boost_slider.upper.clone());
+        let auto_physics = auto_physics.clone();
+        move || {
+            auto_physics.borrow_mut().kick_boost = (lower.get(), upper.get());
+        }
+    });
+    controls.append(&boost_row);
     let controls_badge = Label::new(None);
     controls_badge.set_markup(&seat_badge_markup(Some(USERS[0].0), &users.borrow()));
     controls_badge.set_halign(Align::End);
     controls.append(&controls_badge);
     let controls_buttons = gtk4::Box::new(Orientation::Horizontal, 8);
     let play_button = Button::with_label("Play");
-    play_button.connect_clicked(|_| info!("play clicked"));
+    play_button.set_tooltip_text(Some("Start the auto-physics patrol"));
+    play_button.connect_clicked({
+        let board = board.clone();
+        let auto_physics = auto_physics.clone();
+        move |_| {
+            let mut state = auto_physics.borrow_mut();
+            state.enabled = true;
+            refresh_auto_physics(&board, &mut state);
+            debug!(runs = state.runs.len(), "auto-physics on");
+        }
+    });
     controls_buttons.append(&play_button);
-    controls_buttons.append(&Button::with_label("Stop"));
+    let stop_button = Button::with_label("Stop");
+    stop_button.set_tooltip_text(Some("Stop the auto-physics patrol"));
+    stop_button.connect_clicked({
+        let auto_physics = auto_physics.clone();
+        move |_| {
+            let mut state = auto_physics.borrow_mut();
+            state.enabled = false;
+            release_auto_runs(&mut state);
+            debug!("auto-physics off");
+        }
+    });
+    controls_buttons.append(&stop_button);
+    let groups_toggle = ToggleButton::with_label("Groups");
+    groups_toggle.set_tooltip_text(Some("Move coupled card groups as a whole"));
+    groups_toggle.connect_toggled({
+        let board = board.clone();
+        let auto_physics = auto_physics.clone();
+        move |toggle| {
+            let mut state = auto_physics.borrow_mut();
+            state.groups = toggle.is_active();
+            if state.enabled {
+                refresh_auto_physics(&board, &mut state);
+            }
+        }
+    });
+    controls_buttons.append(&groups_toggle);
     controls.append(&controls_buttons);
     let controls_id = board
         .add_card_with_id(
@@ -1016,6 +1410,7 @@ minimize docked below, star = custom
     // --- Dynamic cards ------------------------------------------------------
     let counter = Cell::new(0_u32);
     let video_counter = counter.clone();
+    let image_counter = counter.clone();
     let add_dynamic_card = {
         let board = board.clone();
         let pass_card = pass_card.clone();
@@ -1224,6 +1619,7 @@ minimize docked below, star = custom
     // `FileDialog` at runtime, so no media asset ships with the demo.
     add_video_button.connect_clicked({
         let board = board.clone();
+        let auto_physics = auto_physics.clone();
         move |button| {
             let number = video_counter.get() + 1;
             video_counter.set(number);
@@ -1258,23 +1654,7 @@ minimize docked below, star = custom
             // The folded mini is a FAB-style round button carrying
             // the same video icon as the spawn button; a click
             // unfolds again.
-            // Cap the card at a quarter of the screen's width and
-            // height - a 4K clip would otherwise request its full
-            // pixel size. `monitor_at_surface` fails before the window
-            // maps onto a monitor, so fall back to the first one.
-            let screen_cap = button
-                .native()
-                .and_then(|native| native.surface())
-                .and_then(|surface| {
-                    surface
-                        .display()
-                        .monitor_at_surface(&surface)
-                        .or_else(|| surface.display().monitors().item(0).and_downcast::<gtk4::gdk::Monitor>())
-                })
-                .map(|monitor| {
-                    let geometry = monitor.geometry();
-                    (geometry.width() as f64 * 0.25, geometry.height() as f64 * 0.25)
-                });
+            let screen_cap = quarter_screen_cap(button);
             let folded_fab = Button::new();
             folded_fab.set_child(Some(&video_icon(32)));
             folded_fab.add_css_class("round-button");
@@ -1338,7 +1718,126 @@ minimize docked below, star = custom
                     None
                 }
             });
-            info!(card = %id, "video card added");
+            debug!(card = %id, "video card added");
+            // Spawned video cards join the auto-physics patrol - a
+            // running patrol re-plans so the new card gets a leg right
+            // away instead of waiting for the next toggle.
+            {
+                let mut state = auto_physics.borrow_mut();
+                state.extra_ids.push(id.clone());
+                if state.enabled {
+                    refresh_auto_physics(&board, &mut state);
+                }
+            }
+        }
+    });
+
+    // An image card cycling through a folder's pictures: the button's
+    // folder dialog picks the source, a timeout rotates the `Picture`
+    // every few seconds. The timeout removes itself once the card -
+    // and with it the picture - leaves the widget tree.
+    add_images_button.connect_clicked({
+        let board = board.clone();
+        let auto_physics = auto_physics.clone();
+        move |button| {
+            let dialog = gtk4::FileDialog::new();
+            let window = button.root().and_then(|root| root.downcast::<gtk4::Window>().ok());
+            let screen_cap = quarter_screen_cap(button);
+            let board = board.clone();
+            let auto_physics = auto_physics.clone();
+            let image_counter = image_counter.clone();
+            gtk4::glib::MainContext::default().spawn_local(async move {
+                let Ok(folder) = dialog.select_folder_future(window.as_ref()).await else {
+                    return;
+                };
+                let Some(path) = folder.path() else { return };
+                let images = image_files(&path);
+                debug!(folder = ?path, images = images.len(), "slideshow folder chosen");
+                if images.is_empty() {
+                    return;
+                }
+                let number = image_counter.get() + 1;
+                image_counter.set(number);
+                let title = path
+                    .file_name()
+                    .map(|name| format!("Slideshow {}", name.to_string_lossy()))
+                    .unwrap_or_else(|| format!("Slideshow card {number}"));
+                let body = gtk4::Box::new(Orientation::Vertical, 4);
+                let picture = gtk4::Picture::new();
+                picture.set_content_fit(gtk4::ContentFit::Contain);
+                picture.set_size_request(320, 240);
+                picture.set_hexpand(true);
+                picture.set_vexpand(true);
+                picture.set_filename(images.first());
+                body.append(&picture);
+                let folded_fab = Button::new();
+                folded_fab.set_child(Some(&image_icon(32)));
+                folded_fab.add_css_class("round-button");
+                folded_fab.add_css_class("suggested-action");
+                folded_fab.set_size_request(56, 56);
+                folded_fab.connect_clicked(|button| {
+                    // The button claims the click sequence before the
+                    // card's own `unfold_on_click` gesture can see the
+                    // release - unfold explicitly instead.
+                    if let Some(card) = button.ancestor(Card::static_type()).and_downcast::<Card>() {
+                        card.fold();
+                    }
+                });
+                let id = board.add_card(
+                    &body,
+                    CardConfig {
+                        title: Some(title),
+                        position: CardAnchor::Center,
+                        chrome_style: ChromeStyle::Adwaita,
+                        // Headerbar like the video card: rotate/pass
+                        // pairs flanking title + window actions, both
+                        // grips at the bottom corners.
+                        chrome: Some(vec![
+                            ChromeSlot::inline_start(ChromeElement::RotateCounterClockwise),
+                            ChromeSlot::inline_start(ChromeElement::NextSeat),
+                            ChromeSlot::inline(ChromeElement::Title),
+                            ChromeSlot::inline(ChromeElement::Minimize),
+                            ChromeSlot::inline(ChromeElement::Close),
+                            ChromeSlot::inline_end(ChromeElement::PreviousSeat),
+                            ChromeSlot::inline_end(ChromeElement::RotateClockwise),
+                            ChromeSlot::inline(ChromeElement::ResizeGrip),
+                            ChromeSlot::inline(ChromeElement::RotateGrip),
+                        ]),
+                        folded_content: Some(folded_fab.upcast::<gtk4::Widget>()),
+                        max_width: screen_cap.map(|(width, _)| Pixels::new(width)),
+                        max_height: screen_cap.map(|(_, height)| Pixels::new(height)),
+                        unfold_on_click: true,
+                        fold_animation: CardFoldAnimation::Shrink,
+                        ..Default::default()
+                    },
+                );
+                // The rotation clock: walk the sorted file list round
+                // and round - it stops when the picture widget is
+                // disposed (card removal), and keeps cycling through
+                // folds so an unfold lands on a fresh image.
+                let slideshow = Rc::new(RefCell::new((images, 0_usize)));
+                let picture_weak = picture.downgrade();
+                gtk4::glib::timeout_add_local(Duration::from_secs(4), move || {
+                    let Some(picture) = picture_weak.upgrade() else {
+                        return gtk4::glib::ControlFlow::Break;
+                    };
+                    let mut state = slideshow.borrow_mut();
+                    let (images, index) = &mut *state;
+                    *index = (*index + 1) % images.len();
+                    picture.set_filename(Some(&images[*index]));
+                    gtk4::glib::ControlFlow::Continue
+                });
+                debug!(card = %id, "slideshow card added");
+                // Slideshow cards join the auto-physics patrol like
+                // video cards - a running patrol re-plans right away.
+                {
+                    let mut state = auto_physics.borrow_mut();
+                    state.extra_ids.push(id.clone());
+                    if state.enabled {
+                        refresh_auto_physics(&board, &mut state);
+                    }
+                }
+            });
         }
     });
 
@@ -1483,17 +1982,18 @@ minimize docked below, star = custom
     }
     {
         let status = status.clone();
+        let auto_physics = auto_physics.clone();
         board.connect_closure(
             "card-added",
             false,
             closure_local!(move |_: FloatingBoard, card: floating_board::Card| {
                 status.set_text(&format!("card-added: {}", card.id()));
-                wire_sim_signals(&card);
+                wire_sim_signals(&card, &auto_physics);
             }),
         );
     }
     for card in board.cards() {
-        wire_sim_signals(&card);
+        wire_sim_signals(&card, &auto_physics);
     }
     {
         let status = status.clone();
@@ -1843,6 +2343,199 @@ fn video_icon(pixel_size: i32) -> gtk4::Image {
     icon
 }
 
+fn image_icon(pixel_size: i32) -> gtk4::Image {
+    let icon = gtk4::Image::from_icon_name("image-x-generic-symbolic");
+    icon.set_pixel_size(pixel_size);
+    icon
+}
+
+/// A quarter of the monitor geometry as `(width, height)` - the media
+/// card cap: a 4K clip or photo would otherwise request its full pixel
+/// size. `monitor_at_surface` fails before the window maps onto a
+/// monitor, so fall back to the first one.
+fn quarter_screen_cap(widget: &impl IsA<gtk4::Widget>) -> Option<(f64, f64)> {
+    widget
+        .native()
+        .and_then(|native| native.surface())
+        .and_then(|surface| {
+            surface
+                .display()
+                .monitor_at_surface(&surface)
+                .or_else(|| surface.display().monitors().item(0).and_downcast::<gtk4::gdk::Monitor>())
+        })
+        .map(|monitor| {
+            let geometry = monitor.geometry();
+            (geometry.width() as f64 * 0.25, geometry.height() as f64 * 0.25)
+        })
+}
+
+/// Shared change-listener list of a `RangeSlider`.
+type RangeChangeListeners = Rc<RefCell<Vec<Box<dyn Fn()>>>>;
+
+/// A two-grip range slider for `from`/`to` style parameters. Drawn on
+/// a `DrawingArea`; dragging grabs the nearest grip and the grips
+/// clamp each other (no crossing). Ported from the smearor-commons
+/// animation examples' `RangeSlider`.
+struct RangeSlider {
+    /// The `from` grip value.
+    lower: Rc<Cell<f64>>,
+    /// The `to` grip value.
+    upper: Rc<Cell<f64>>,
+    /// Change listeners run on every grip move.
+    listeners: RangeChangeListeners,
+}
+
+impl RangeSlider {
+    /// Registers a change listener - the `connect_changed` pattern of
+    /// the builtin widgets.
+    fn connect_changed(&self, listener: impl Fn() + 'static) {
+        self.listeners.borrow_mut().push(Box::new(listener));
+    }
+}
+
+/// A labeled two-grip range slider row - the grips carry `min..=max`
+/// values and `marks` draws the value scale underneath.
+fn range_slider(label: &str, min: f64, max: f64, lower: f64, upper: f64, marks: &[f64]) -> (gtk4::Box, RangeSlider) {
+    let row = gtk4::Box::new(Orientation::Horizontal, 8);
+    let text = Label::new(Some(label));
+    text.set_halign(Align::Start);
+    let area = DrawingArea::builder().hexpand(true).height_request(64).build();
+    row.append(&text);
+    row.append(&area);
+    let marks: Rc<Vec<f64>> = Rc::new(marks.to_vec());
+
+    const PAD: f64 = 14.0;
+    let lower_cell = Rc::new(Cell::new(lower));
+    let upper_cell = Rc::new(Cell::new(upper));
+    let listeners: RangeChangeListeners = Rc::new(RefCell::new(Vec::new()));
+    // 0 = no grip, 1 = lower, 2 = upper
+    let grabbed = Rc::new(Cell::new(0_i8));
+
+    area.set_draw_func({
+        let (lower, upper) = (Rc::clone(&lower_cell), Rc::clone(&upper_cell));
+        move |_, context, width, height| {
+            let (w, h) = (f64::from(width), f64::from(height));
+            let (track_w, mid) = (w - 2.0 * PAD, h * 0.35);
+            let position = |v: f64| (v - min) / (max - min);
+            let lx = PAD + track_w * position(lower.get());
+            let ux = PAD + track_w * position(upper.get());
+            context.set_source_rgb(0.55, 0.55, 0.55);
+            context.move_to(PAD, mid);
+            context.line_to(PAD + track_w, mid);
+            context.set_line_width(4.0);
+            let _ = context.stroke();
+            context.set_source_rgb(0.2, 0.45, 0.8);
+            context.move_to(lx, mid);
+            context.line_to(ux, mid);
+            let _ = context.stroke();
+            for gx in [lx, ux] {
+                context.arc(gx, mid, 8.0, 0.0, std::f64::consts::TAU);
+                let _ = context.fill();
+            }
+            // the value scale below the track
+            context.select_font_face("monospace", gtk4::cairo::FontSlant::Normal, gtk4::cairo::FontWeight::Normal);
+            context.set_font_size(9.0);
+            context.set_source_rgb(0.5, 0.5, 0.5);
+            for &v in marks.iter() {
+                let tx = PAD + track_w * position(v);
+                context.move_to(tx, mid + 10.0);
+                context.line_to(tx, mid + 15.0);
+                context.set_line_width(1.0);
+                let _ = context.stroke();
+                let label = if (v - v.round()).abs() < 1e-9 { format!("{v:.0}") } else { format!("{v:.2}") };
+                if let Ok(extents) = context.text_extents(&label) {
+                    context.move_to(tx - extents.width() / 2.0, mid + 26.0);
+                    let _ = context.show_text(&label);
+                }
+            }
+            // the grip values above the grips - nudged apart when the
+            // grips sit close together
+            context.set_source_rgb(0.2, 0.45, 0.8);
+            context.set_font_size(10.0);
+            let close = ux - lx < 44.0;
+            for (gx, value, side) in [(lx, lower.get(), -1.0_f64), (ux, upper.get(), 1.0)] {
+                let label = format!("{value:.2}");
+                if let Ok(extents) = context.text_extents(&label) {
+                    let shift = if close { side * 14.0 } else { 0.0 };
+                    context.move_to(gx - extents.width() / 2.0 + shift, mid - 13.0);
+                    let _ = context.show_text(&label);
+                }
+            }
+        }
+    });
+
+    let notify = {
+        let listeners = Rc::clone(&listeners);
+        let area = area.clone();
+        move || {
+            area.queue_draw();
+            for listener in listeners.borrow().iter() {
+                listener();
+            }
+        }
+    };
+    let drag = gtk4::GestureDrag::new();
+    {
+        let (lower, upper, grabbed) = (Rc::clone(&lower_cell), Rc::clone(&upper_cell), Rc::clone(&grabbed));
+        drag.connect_drag_begin(move |drag, x, _| {
+            let w = f64::from(drag.widget().map(|w| w.width()).unwrap_or(0)).max(2.0 * PAD + 1.0);
+            let span = max - min;
+            let lx = PAD + (w - 2.0 * PAD) * (lower.get() - min) / span;
+            let ux = PAD + (w - 2.0 * PAD) * (upper.get() - min) / span;
+            grabbed.set(if (x - lx).abs() <= (x - ux).abs() { 1 } else { 2 });
+        });
+    }
+    {
+        let (lower, upper, grabbed) = (Rc::clone(&lower_cell), Rc::clone(&upper_cell), Rc::clone(&grabbed));
+        let notify = Rc::new(notify);
+        drag.connect_drag_update(move |drag, dx, _| {
+            let Some((start_x, _)) = drag.start_point() else { return };
+            let w = f64::from(drag.widget().map(|w| w.width()).unwrap_or(0)).max(2.0 * PAD + 1.0);
+            let value = (min + (start_x + dx - PAD) / (w - 2.0 * PAD) * (max - min)).clamp(min, max);
+            match grabbed.get() {
+                1 => lower.set(value.min(upper.get())),
+                2 => upper.set(value.max(lower.get())),
+                _ => {}
+            }
+            notify();
+        });
+    }
+    {
+        let grabbed = Rc::clone(&grabbed);
+        drag.connect_drag_end(move |_, _, _| grabbed.set(0));
+    }
+    area.add_controller(drag);
+    (
+        row,
+        RangeSlider {
+            lower: lower_cell,
+            upper: upper_cell,
+            listeners,
+        },
+    )
+}
+
+/// Image files inside `folder` for the slideshow card - a plain
+/// `read_dir` over the usual raster/vector extensions, sorted for a
+/// stable rotation order.
+fn image_files(folder: &std::path::Path) -> Vec<std::path::PathBuf> {
+    const EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "gif", "webp", "bmp", "tif", "tiff", "svg", "ico"];
+    let mut images: Vec<std::path::PathBuf> = std::fs::read_dir(folder)
+        .map(|entries| {
+            entries
+                .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+                .filter(|path| {
+                    path.extension()
+                        .and_then(|extension| extension.to_str())
+                        .is_some_and(|extension| EXTENSIONS.contains(&extension.to_lowercase().as_str()))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    images.sort();
+    images
+}
+
 fn shape_icon(shape: CardShape, color: Color<f64>) -> gtk4::Widget {
     let rim = rim_shade(color);
     drawing_target(Some(Size::new(48, 48)), move |target| draw_shape_silhouette(target, shape, color, rim)).upcast()
@@ -1860,7 +2553,7 @@ fn shape_button(shape: CardShape, label: &str, spawns: &[(CardShape, SpawnShape)
 /// Wires the sim-driven card signals: `card-bumped` flashes the card
 /// via the `floating-card-bumped` class for a beat, `card-settled`
 /// logs the rest edge (the persistence trigger of consumers).
-fn wire_sim_signals(card: &floating_board::Card) {
+fn wire_sim_signals(card: &floating_board::Card, auto_physics: &Rc<RefCell<AutoPhysics>>) {
     card.connect_closure(
         "card-bumped",
         false,
@@ -1872,5 +2565,32 @@ fn wire_sim_signals(card: &floating_board::Card) {
             });
         }),
     );
-    card.connect_closure("card-settled", false, closure_local!(|card: floating_board::Card| info!(card = %card.id(), "card-settled")));
+    card.connect_closure("card-settled", false, closure_local!(|card: floating_board::Card| debug!(card = %card.id(), "card-settled")));
+    // Auto-physics bookkeeping: a bumped run member releases its run
+    // until it settles again, so patrol legs and sim contacts do not
+    // fight over the same pose.
+    let bumped_physics = auto_physics.clone();
+    card.connect_closure(
+        "card-bumped",
+        false,
+        closure_local!(move |card: floating_board::Card| {
+            let mut state = bumped_physics.borrow_mut();
+            for run in &mut state.runs {
+                if run.members.iter().any(|member| member.card.id() == card.id()) {
+                    run.resting.insert(card.id());
+                    run.replan = true;
+                }
+            }
+        }),
+    );
+    let settled_physics = auto_physics.clone();
+    card.connect_closure(
+        "card-settled",
+        false,
+        closure_local!(move |card: floating_board::Card| {
+            settled_physics.borrow_mut().runs.iter_mut().for_each(|run| {
+                run.resting.remove(&card.id());
+            });
+        }),
+    );
 }
