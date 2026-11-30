@@ -1824,6 +1824,12 @@ impl FloatingBoard {
         let widget = self.widget_bounds();
         context.set_line_width(1.5);
         context.set_source_rgba(1.0, 0.35, 0.35, 0.9);
+        // Body poses are workspace coordinates for every mobility -
+        // sticky included (`sim_body_pose` maps them through the
+        // view), so the workspace view is the right mapping here, not
+        // the card's render view.
+        let view = self.view();
+        let to_widget = |point: Vec2<Pixels>| view.to_widget(point, widget);
         for entry in cards.values() {
             let Some(body_id) = entry.body_id.get() else {
                 continue;
@@ -1831,8 +1837,6 @@ impl FloatingBoard {
             let Some(body) = sim.body(body_id) else {
                 continue;
             };
-            let view = self.card_view(entry);
-            let to_widget = |point: Vec2<Pixels>| view.to_widget(point, widget);
             match &body.collider {
                 Collider::Obb(obb) => {
                     let corners = [
@@ -1852,7 +1856,7 @@ impl FloatingBoard {
                 }
                 Collider::Circle(circle) => {
                     let center = to_widget(body.position);
-                    let radius = circle.radius * self.card_view_zoom(entry);
+                    let radius = circle.radius * self.view_zoom();
                     context.arc(center.x, center.y, radius, 0.0, std::f64::consts::TAU);
                 }
                 Collider::Convex(convex) => {
@@ -5080,10 +5084,25 @@ impl FloatingBoard {
         ) else {
             return None;
         };
-        let normal_a = (entry.rotation.get() + normal_a).normalized();
-        let normal_b = (target.rotation.get() + normal_b).normalized();
-        let world_anchor =
-            |entry: &CardEntry, offset: Vec2<Pixels>| Vec2::from(entry.position.get()) + rotate_vec(offset * entry.scale.get().value(), entry.rotation.get());
+        // Sticky positions are widget coordinates - sim math is
+        // workspace, so both anchor and normal cross `to_workspace`
+        // (the rotation joins via the view's turn, matching
+        // `sim_body_pose`).
+        let view = self.view();
+        let widget = self.widget_bounds();
+        let world_normal = |entry: &CardEntry, normal: RotationRad| match entry.sticky.get() {
+            true => (entry.rotation.get() + normal - view.rotation).normalized(),
+            false => (entry.rotation.get() + normal).normalized(),
+        };
+        let normal_a = world_normal(entry, normal_a);
+        let normal_b = world_normal(target, normal_b);
+        let world_anchor = |entry: &CardEntry, offset: Vec2<Pixels>| {
+            let anchor = Vec2::from(entry.position.get()) + rotate_vec(offset * entry.scale.get().value(), entry.rotation.get());
+            match entry.sticky.get() {
+                true => view.to_workspace(anchor, widget),
+                false => anchor,
+            }
+        };
         let anchors = [world_anchor(entry, offset_a), world_anchor(target, offset_b)];
         // Each side is pulled toward the *other's* anchor, its share
         // divided by the component's member count - a link constraint
@@ -5363,11 +5382,18 @@ impl FloatingBoard {
             ) else {
                 continue;
             };
+            let view = self.view();
+            let widget = self.widget_bounds();
+            // Sticky `entry.position` is widget coordinates - the
+            // servo works in workspace, so anchor and normal cross
+            // `to_workspace` like `sim_body_pose` does.
             let world = |entry: &CardEntry, offset: Vec2<Pixels>, normal: RotationRad| {
-                (
-                    Vec2::from(entry.position.get()) + rotate_vec(offset * entry.scale.get().value(), entry.rotation.get()),
-                    (entry.rotation.get() + normal).normalized(),
-                )
+                let anchor = Vec2::from(entry.position.get()) + rotate_vec(offset * entry.scale.get().value(), entry.rotation.get());
+                let normal = entry.rotation.get() + normal;
+                match entry.sticky.get() {
+                    true => (view.to_workspace(anchor, widget), (normal - view.rotation).normalized()),
+                    false => (anchor, normal.normalized()),
+                }
             };
             let (anchor_a, normal_a) = world(entry_a, offset_a, normal_a);
             let (anchor_b, normal_b) = world(entry_b, offset_b, normal_b);
@@ -5651,7 +5677,10 @@ impl FloatingBoard {
     fn sim_body_pose(&self, entry: &CardEntry) -> (Vec2<Pixels>, RotationRad) {
         let position = Vec2::<Pixels>::from(entry.position.get());
         match entry.sticky.get() {
-            true => (self.view().to_workspace(position, self.widget_bounds()), entry.rotation.get() + self.view().rotation),
+            // Workspace, not widget: a sticky card's widget-space
+            // pose crosses `to_workspace`, so its angle sheds the
+            // view's turn (the map adds it back on the way out).
+            true => (self.view().to_workspace(position, self.widget_bounds()), entry.rotation.get() - self.view().rotation),
             false => (position, entry.rotation.get()),
         }
     }
@@ -5676,12 +5705,19 @@ impl FloatingBoard {
     /// keeps the collider glued to the visible silhouette even when a
     /// measure path and the allocation disagree (async media sizes,
     /// mid-morph tweens). Falls back to the settled natural measure
-    /// while the card is unrealized (`0 x 0`).
+    /// while the card is unrealized (`0 x 0`). Sticky bodies live in
+    /// workspace coordinates (their pose crosses `to_workspace`), so
+    /// their widget-space footprint divides by the view zoom - else
+    /// the collider inflates by exactly that factor under zoom.
     fn sim_footprint_size(&self, entry: &CardEntry) -> Vec2<Pixels> {
         let allocated = entry.card.allocated_size().to_f64().with_unit::<Pixels>();
-        match allocated.x > 0.0 && allocated.y > 0.0 {
+        let size = match allocated.x > 0.0 && allocated.y > 0.0 {
             true => allocated,
             false => self.sim_settled_size(entry),
+        };
+        match entry.sticky.get() {
+            true => size / self.view_zoom(),
+            false => size,
         }
     }
 
@@ -5765,7 +5801,7 @@ impl FloatingBoard {
         // extent and `rendered` the visible footprint - both mapped to
         // widget pixels so a positional drift reads as a plain offset.
         let widget = self.widget_bounds();
-        let view = self.card_view(entry);
+        let view = self.view();
         let extent = size * entry.scale.get().value();
         let collider = Rect::centered(body.position, extent);
         debug!(
