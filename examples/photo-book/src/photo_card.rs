@@ -42,7 +42,7 @@ use tracing::debug;
 /// Physics/lifetime suspension after a real user edit in seconds: a
 /// drag, rotate or scale drops the card's velocity channel for this
 /// long, then the patrol re-plans a leg and the lifetime restarts.
-const SUSPEND_SECONDS: f64 = 5.0;
+const SUSPEND: Duration = Duration::from_secs(5);
 /// Gap between two `card-rotated` emits that still counts as one
 /// stream: the sim's spin write-back turns the rotation widget every
 /// frame (8-17 ms apart), a real edit is a lone emit.
@@ -88,11 +88,11 @@ impl PhotoCard {
     }
 
     /// Suspends physics after a real user edit: the velocity channel
-    /// drops so the card coasts freely until [`SUSPEND_SECONDS`]
+    /// drops so the card coasts freely until [`SUSPEND`]
     /// elapsed, then `resume` re-plans a leg and restarts the
     /// lifetime.
     pub fn suspend(&mut self, now: Instant) {
-        self.suspended_until = Some(now + Duration::from_secs_f64(SUSPEND_SECONDS));
+        self.suspended_until = Some(now + SUSPEND);
         self.rotated_suspension = false;
         self.card.set_velocity(None, None);
     }
@@ -118,7 +118,7 @@ impl PhotoCard {
             return;
         }
         if !self.suspended(now) {
-            self.suspended_until = Some(now + Duration::from_secs_f64(SUSPEND_SECONDS));
+            self.suspended_until = Some(now + SUSPEND);
             self.rotated_suspension = true;
             self.card.set_velocity(None, None);
         }
@@ -393,7 +393,7 @@ fn pie_satellite(fraction: &Rc<Cell<f64>>) -> DrawingArea {
 }
 
 /// Wires the per-card signals: `card-moved`/`card-scaled` suspend
-/// physics for [`SUSPEND_SECONDS`], `card-rotated` goes through the
+/// physics for [`SUSPEND`], `card-rotated` goes through the
 /// stream filter (the sim's spin write-back emits it per frame),
 /// `card-bumped` marks the patrol run released and flashes the card,
 /// `card-settled` lets it drive again. Ported from the demo's

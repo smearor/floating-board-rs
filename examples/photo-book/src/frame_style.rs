@@ -1,3 +1,5 @@
+use crate::photo_book::FrameColor;
+use crate::photo_book::frame_color::frame_color;
 use floating_board::CardShape;
 use smearor_commons_color::Color;
 use smearor_commons_drawing::CairoTarget;
@@ -49,26 +51,14 @@ impl FrameStyle {
     /// silhouette edge; a band paints the ring between them. A band
     /// at `(0, w)` sits flush on the outline; deeper bands layer the
     /// mat/lip looks inside it.
-    fn bands(self) -> &'static [(f64, f64, Color<f64>)] {
-        const BLACK: Color<f64> = Color::<f64>::new(0.08, 0.08, 0.08);
-        const WHITE: Color<f64> = Color::<f64>::new(0.99, 0.99, 0.97);
-        const HAIRLINE: Color<f64> = Color::<f64>::new(0.72, 0.71, 0.66);
-        const WOOD: Color<f64> = Color::<f64>::new(0.42, 0.29, 0.18);
-        const WOOD_DARK: Color<f64> = Color::<f64>::new(0.31, 0.20, 0.13);
-        const FRAME_DARK: Color<f64> = Color::<f64>::new(0.13, 0.14, 0.16);
-        const IVORY: Color<f64> = Color::<f64>::new(0.95, 0.94, 0.90);
-        const GOLD: Color<f64> = Color::<f64>::new(0.78, 0.64, 0.24);
-        const GOLD_DARK: Color<f64> = Color::<f64>::new(0.54, 0.43, 0.11);
-        const GOLD_LIGHT: Color<f64> = Color::<f64>::new(0.94, 0.85, 0.55);
-        const SLATE: Color<f64> = Color::<f64>::new(0.18, 0.20, 0.25);
-        const SLATE_LIGHT: Color<f64> = Color::<f64>::new(0.30, 0.34, 0.42);
+    fn bands(self) -> &'static [(f64, f64, FrameColor)] {
         match self {
-            Self::Thin => &[(0.0, 4.0, BLACK)],
-            Self::Polaroid => &[(0.0, 14.0, WHITE), (14.0, 16.0, HAIRLINE)],
-            Self::Wood => &[(0.0, 18.0, WOOD), (18.0, 21.0, WOOD_DARK)],
-            Self::Museum => &[(0.0, 6.0, FRAME_DARK), (6.0, 26.0, IVORY), (26.0, 28.0, FRAME_DARK)],
-            Self::Gold => &[(0.0, 10.0, GOLD), (10.0, 13.0, GOLD_DARK), (4.0, 6.0, GOLD_LIGHT)],
-            Self::Slate => &[(0.0, 12.0, SLATE), (12.0, 15.0, SLATE_LIGHT)],
+            Self::Thin => &[(0.0, 4.0, FrameColor::Black)],
+            Self::Polaroid => &[(0.0, 14.0, FrameColor::White), (14.0, 16.0, FrameColor::Hairline)],
+            Self::Wood => &[(0.0, 18.0, FrameColor::Wood), (18.0, 21.0, FrameColor::WoodDark)],
+            Self::Museum => &[(0.0, 6.0, FrameColor::FrameDark), (6.0, 26.0, FrameColor::Ivory), (26.0, 28.0, FrameColor::FrameDark)],
+            Self::Gold => &[(0.0, 10.0, FrameColor::Gold), (10.0, 13.0, FrameColor::GoldDark), (4.0, 6.0, FrameColor::GoldLight)],
+            Self::Slate => &[(0.0, 12.0, FrameColor::Slate), (12.0, 15.0, FrameColor::SlateLight)],
         }
     }
 
@@ -77,8 +67,8 @@ impl FrameStyle {
     /// clip bounds the strokes at the silhouette on its own.
     pub fn draw(self, target: &mut CairoTarget, shape: CardShape) {
         let bounds = Rect::<Pixels>::from_size(target.size().to_f64().with_unit::<Pixels>());
-        for &(outer, inner, color) in self.bands() {
-            stroke_band(target, shape, bounds, outer, inner, color);
+        for &(outer, inner, slot) in self.bands() {
+            stroke_band(target, shape, bounds, outer, inner, frame_color(slot));
         }
     }
 }

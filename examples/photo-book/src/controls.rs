@@ -1,6 +1,8 @@
 use crate::photo_book::ControlsHandles;
 use crate::photo_book::PhotoBookConfig;
+use crate::photo_book::Range;
 use crate::photo_book::Scene;
+use crate::photo_book::Seconds;
 use crate::photo_book::range_slider::range_slider;
 use floating_board::BoundsMode;
 use floating_board::Card;
@@ -34,6 +36,7 @@ use smearor_commons_drawing::gtk::drawing_target;
 use smearor_commons_geometry::Annulus;
 use smearor_commons_geometry::Arc;
 use smearor_commons_geometry::Circle;
+use smearor_commons_geometry::Factor;
 use smearor_commons_geometry::Hexagon;
 use smearor_commons_geometry::Octagon;
 use smearor_commons_geometry::Pixels;
@@ -102,14 +105,14 @@ pub fn build_controls_card(scene: &Scene) {
     speed_scale.set_draw_value(true);
     speed_scale.set_digits(2);
     speed_scale.set_value_pos(gtk4::PositionType::Top);
-    speed_scale.set_value(scene.patrol.borrow().speed);
+    speed_scale.set_value(scene.patrol.borrow().speed.as_f64());
     speed_scale.add_mark(0.5, gtk4::PositionType::Bottom, Some("×0.5"));
     for mark in [1.0, 2.0, 5.0, 10.0] {
         speed_scale.add_mark(mark, gtk4::PositionType::Bottom, Some(&format!("×{mark}")));
     }
     speed_scale.connect_value_changed({
         let patrol = scene.patrol.clone();
-        move |scale| patrol.borrow_mut().speed = scale.value()
+        move |scale| patrol.borrow_mut().speed = Factor::new(scale.value())
     });
     speed_row.append(&speed_scale);
     body.append(&speed_row);
@@ -120,9 +123,7 @@ pub fn build_controls_card(scene: &Scene) {
         let (lower, upper) = (count_slider.lower.clone(), count_slider.upper.clone());
         let population = scene.population.clone();
         move || {
-            let mut population = population.borrow_mut();
-            population.min = lower.get().round() as usize;
-            population.max = upper.get().round() as usize;
+            population.borrow_mut().count = Range::new(lower.get().round() as usize, upper.get().round() as usize);
         }
     });
     body.append(&count_row);
@@ -130,32 +131,32 @@ pub fn build_controls_card(scene: &Scene) {
     lifetime_slider.connect_changed({
         let (lower, upper) = (lifetime_slider.lower.clone(), lifetime_slider.upper.clone());
         let population = scene.population.clone();
-        move || population.borrow_mut().lifetime = (lower.get(), upper.get())
+        move || population.borrow_mut().lifetime = Range::new(Seconds::new(lower.get()), Seconds::new(upper.get()))
     });
     body.append(&lifetime_row);
     let (rest_row, rest_slider) = range_slider("Rest s", 0.0, 60.0, 10.0, 20.0, &[0.0, 5.0, 10.0, 20.0, 30.0, 60.0]);
     rest_slider.connect_changed({
         let (lower, upper) = (rest_slider.lower.clone(), rest_slider.upper.clone());
         let population = scene.population.clone();
-        move || population.borrow_mut().rest = (lower.get(), upper.get())
+        move || population.borrow_mut().rest = Range::new(Seconds::new(lower.get()), Seconds::new(upper.get()))
     });
     body.append(&rest_row);
     let (tumble, kick) = {
         let patrol = scene.patrol.borrow();
         (patrol.spin_seconds, patrol.kick_boost)
     };
-    let (tumble_row, tumble_slider) = range_slider("Tumble s", 1.0, 30.0, tumble.0, tumble.1, &[1.0, 5.0, 10.0, 15.0, 20.0, 30.0]);
+    let (tumble_row, tumble_slider) = range_slider("Tumble s", 1.0, 30.0, tumble.min().as_f64(), tumble.max().as_f64(), &[1.0, 5.0, 10.0, 15.0, 20.0, 30.0]);
     tumble_slider.connect_changed({
         let (lower, upper) = (tumble_slider.lower.clone(), tumble_slider.upper.clone());
         let patrol = scene.patrol.clone();
-        move || patrol.borrow_mut().spin_seconds = (lower.get(), upper.get())
+        move || patrol.borrow_mut().spin_seconds = Range::new(Seconds::new(lower.get()), Seconds::new(upper.get()))
     });
     body.append(&tumble_row);
-    let (kick_row, kick_slider) = range_slider("Kick x", 0.5, 20.0, kick.0, kick.1, &[0.5, 2.0, 5.0, 10.0, 15.0, 20.0]);
+    let (kick_row, kick_slider) = range_slider("Kick x", 0.5, 20.0, kick.min().as_f64(), kick.max().as_f64(), &[0.5, 2.0, 5.0, 10.0, 15.0, 20.0]);
     kick_slider.connect_changed({
         let (lower, upper) = (kick_slider.lower.clone(), kick_slider.upper.clone());
         let patrol = scene.patrol.clone();
-        move || patrol.borrow_mut().kick_boost = (lower.get(), upper.get())
+        move || patrol.borrow_mut().kick_boost = Range::new(Factor::new(lower.get()), Factor::new(upper.get()))
     });
     body.append(&kick_row);
 
@@ -298,7 +299,7 @@ pub fn build_controls_card(scene: &Scene) {
                     speed: patrol.speed,
                     tumble_seconds: patrol.spin_seconds,
                     kick_boost: patrol.kick_boost,
-                    photo_count: (population.min, population.max),
+                    photo_count: population.count,
                     lifetime_seconds: population.lifetime,
                     rest_seconds: population.rest,
                     shapes: scene.shapes.borrow().clone(),
@@ -438,13 +439,17 @@ pub fn build_controls_card(scene: &Scene) {
 fn apply_config(scene: &Scene, config: &PhotoBookConfig, handles: &ControlsHandles) {
     handles.name_entry.set_text(&config.name);
     // `set_value` fires the change listener which writes the speed.
-    handles.speed_scale.set_value(config.speed.clamp(0.5, 10.0));
+    handles.speed_scale.set_value(config.speed.as_f64().clamp(0.5, 10.0));
     // `set` fires the slider listeners which write the governor.
-    handles.count_slider.set(config.photo_count.0 as f64, config.photo_count.1 as f64);
-    handles.lifetime_slider.set(config.lifetime_seconds.0, config.lifetime_seconds.1);
-    handles.rest_slider.set(config.rest_seconds.0, config.rest_seconds.1);
-    handles.tumble_slider.set(config.tumble_seconds.0, config.tumble_seconds.1);
-    handles.kick_slider.set(config.kick_boost.0, config.kick_boost.1);
+    handles.count_slider.set(config.photo_count.min() as f64, config.photo_count.max() as f64);
+    handles
+        .lifetime_slider
+        .set(config.lifetime_seconds.min().as_f64(), config.lifetime_seconds.max().as_f64());
+    handles.rest_slider.set(config.rest_seconds.min().as_f64(), config.rest_seconds.max().as_f64());
+    handles
+        .tumble_slider
+        .set(config.tumble_seconds.min().as_f64(), config.tumble_seconds.max().as_f64());
+    handles.kick_slider.set(config.kick_boost.min().as_f64(), config.kick_boost.max().as_f64());
     handles.suppress.set(true);
     for (shape, toggle) in handles.shape_toggles.borrow().iter() {
         toggle.set_active(config.shapes.contains(shape));

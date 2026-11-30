@@ -1,8 +1,11 @@
+use crate::photo_book::Range;
+use crate::photo_book::Seconds;
 use crate::photo_book::patrol;
 use floating_board::Card;
 use smearor_commons_animation::BezierPath;
 use smearor_commons_animation::Span;
 use smearor_commons_animation::TimedAnimation;
+use smearor_commons_geometry::Factor;
 use smearor_commons_geometry::Pixels;
 use smearor_commons_geometry::Rect;
 use smearor_commons_geometry::Vec2;
@@ -35,7 +38,7 @@ pub struct PatrolRun {
 
 impl PatrolRun {
     /// A run starting a fresh leg at the card's current position.
-    pub fn new(card: Card, bounds: Rect<Pixels>, speed: f64, spin_seconds: (f64, f64)) -> Self {
+    pub fn new(card: Card, bounds: Rect<Pixels>, speed: Factor, spin_seconds: Range<Seconds>) -> Self {
         Self {
             animation: patrol::patrol_animation(card.position().0, bounds, speed),
             spin: patrol::spin_animation(speed, spin_seconds),
@@ -47,7 +50,7 @@ impl PatrolRun {
     }
 
     /// Re-plans leg and tumble from the card's live position.
-    pub fn replan_leg(&mut self, bounds: Rect<Pixels>, speed: f64, spin_seconds: (f64, f64)) {
+    pub fn replan_leg(&mut self, bounds: Rect<Pixels>, speed: Factor, spin_seconds: Range<Seconds>) {
         self.animation = patrol::patrol_animation(self.card.position().0, bounds, speed);
         self.spin = patrol::spin_animation(speed, spin_seconds);
         self.replan = false;

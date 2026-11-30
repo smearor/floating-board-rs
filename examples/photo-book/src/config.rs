@@ -1,6 +1,9 @@
+use crate::photo_book::Range;
+use crate::photo_book::Seconds;
 use floating_board::CardShape;
 use serde::Deserialize;
 use serde::Serialize;
+use smearor_commons_geometry::Factor;
 use std::fs;
 use std::io;
 use std::path::Path;
@@ -29,20 +32,20 @@ pub struct PhotoBookConfig {
     /// The background image of the board's content layer.
     pub background: Option<PathBuf>,
     /// The patrol speed multiplier - `1.0` is the base drift speed.
-    pub speed: f64,
-    /// The tumble ramp duration range in seconds `(min, max)` -
-    /// how long a spin ramp on a patrol leg runs.
-    pub tumble_seconds: (f64, f64),
-    /// The collision kick boost range `(min, max)` - the scatter
-    /// impulse multiplier on a bump.
-    pub kick_boost: (f64, f64),
-    /// The population bounds `(min, max)` of live photo cards.
-    pub photo_count: (usize, usize),
-    /// The lifetime draw range in seconds `(min, max)`.
-    pub lifetime_seconds: (f64, f64),
-    /// The rest delay draw range in seconds `(min, max)` between a
-    /// card's death and the gated respawn.
-    pub rest_seconds: (f64, f64),
+    pub speed: Factor,
+    /// The tumble ramp duration range - how long a spin ramp on a
+    /// patrol leg runs.
+    pub tumble_seconds: Range<Seconds>,
+    /// The collision kick boost range - the scatter impulse
+    /// multiplier on a bump.
+    pub kick_boost: Range<Factor>,
+    /// The population bounds of live photo cards.
+    pub photo_count: Range<usize>,
+    /// The lifetime draw range.
+    pub lifetime_seconds: Range<Seconds>,
+    /// The rest delay draw range between a card's death and the
+    /// gated respawn.
+    pub rest_seconds: Range<Seconds>,
     /// The shapes photo cards may spawn as.
     pub shapes: Vec<CardShape>,
 }
@@ -53,12 +56,12 @@ impl Default for PhotoBookConfig {
             name: "default".to_string(),
             image_folder: None,
             background: None,
-            speed: 5.0,
-            tumble_seconds: (12.0, 15.0),
-            kick_boost: (8.0, 10.0),
-            photo_count: (5, 10),
-            lifetime_seconds: (20.0, 40.0),
-            rest_seconds: (10.0, 20.0),
+            speed: Factor::new(5.0),
+            tumble_seconds: Range::new(Seconds::new(12.0), Seconds::new(15.0)),
+            kick_boost: Range::new(Factor::new(8.0), Factor::new(10.0)),
+            photo_count: Range::new(5, 10),
+            lifetime_seconds: Range::new(Seconds::new(20.0), Seconds::new(40.0)),
+            rest_seconds: Range::new(Seconds::new(10.0), Seconds::new(20.0)),
             shapes: vec![CardShape::Rectangle, CardShape::Circle, CardShape::Hexagon, CardShape::Octagon],
         }
     }

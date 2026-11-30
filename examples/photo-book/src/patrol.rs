@@ -1,4 +1,6 @@
 use crate::photo_book::PatrolRun;
+use crate::photo_book::Range;
+use crate::photo_book::Seconds;
 use crate::photo_book::photo_card::PhotoCard;
 use floating_board::CardId;
 use smearor_commons_animation::BezierPath;
@@ -6,21 +8,24 @@ use smearor_commons_animation::EasingFunction;
 use smearor_commons_animation::Span;
 use smearor_commons_animation::TimedAnimation;
 use smearor_commons_animation::Trajectory;
+use smearor_commons_geometry::Distance;
+use smearor_commons_geometry::Factor;
 use smearor_commons_geometry::Fraction;
 use smearor_commons_geometry::Pixels;
 use smearor_commons_geometry::Radians;
 use smearor_commons_geometry::Rect;
 use smearor_commons_geometry::Vec2;
+use smearor_commons_physics::Speed;
 use std::collections::HashMap;
 use std::time::Duration;
 use std::time::Instant;
 
 /// Patrol speed in workspace pixels per second at slider position 1.0.
-const PATROL_SPEED: f64 = 60.0;
+const PATROL_SPEED: Speed = Speed::new(60.0);
 /// Interior margin keeping patrol waypoints away from the workspace edge.
-const PATROL_MARGIN: f64 = 200.0;
+const PATROL_MARGIN: Distance<Pixels> = Distance::new(200.0);
 /// Velocity-servo pull toward the current trajectory point, per second.
-const SERVO_GAIN: f64 = 3.0;
+const SERVO_GAIN: Factor = Factor::new(3.0);
 
 /// The photo-card patrol: every photo card drifting along randomized
 /// bezier paths across the workspace, driven by the board tick
@@ -31,12 +36,13 @@ pub struct Patrol {
     /// Whether the patrol driver is running - the book starts running.
     pub enabled: bool,
     /// Speed multiplier from the slider - `1.0` is [`PATROL_SPEED`].
-    pub speed: f64,
-    /// Spin ramp duration range in seconds - the dual-handle slider's
-    /// lower/upper bounds for `spin_animation`.
-    pub spin_seconds: (f64, f64),
-    /// Kick boost multiplier range - lower/upper bounds for `patrol_kick`.
-    pub kick_boost: (f64, f64),
+    pub speed: Factor,
+    /// Spin ramp duration range - the dual-handle slider's bounds for
+    /// `spin_animation`.
+    pub spin_seconds: Range<Seconds>,
+    /// Kick boost multiplier range - the slider's bounds for
+    /// `patrol_kick`.
+    pub kick_boost: Range<Factor>,
     /// Active patrol runs keyed by card id - created lazily in `tick`.
     pub runs: HashMap<CardId, PatrolRun>,
 }
@@ -45,9 +51,9 @@ impl Default for Patrol {
     fn default() -> Self {
         Self {
             enabled: true,
-            speed: 5.0,
-            spin_seconds: (12.0, 15.0),
-            kick_boost: (8.0, 10.0),
+            speed: Factor::new(5.0),
+            spin_seconds: Range::new(Seconds::new(12.0), Seconds::new(15.0)),
+            kick_boost: Range::new(Factor::new(8.0), Factor::new(10.0)),
             runs: HashMap::new(),
         }
     }
@@ -138,8 +144,8 @@ impl Patrol {
             // teleported - collisions deflect it for real and partners
             // bounce off its momentum. The eased tumble profile rides
             // along as angular velocity.
-            let max_speed = PATROL_SPEED * speed.max(0.05);
-            let velocity = capped_velocity((target - photo.card.position().0) * SERVO_GAIN, max_speed);
+            let max_speed = PATROL_SPEED.as_f64() * speed.as_f64().max(0.05);
+            let velocity = capped_velocity((target - photo.card.position().0) * SERVO_GAIN.as_f64(), max_speed);
             let spin = run.spin.value().map(Radians::new);
             photo.card.set_velocity(Some(velocity), spin);
             if run.animation.is_complete() {
@@ -160,7 +166,7 @@ fn random_point_in(min: Vec2<Pixels>, max: Vec2<Pixels>) -> Vec2<Pixels> {
 /// The interior patrol region: `bounds` shrunk by [`PATROL_MARGIN`]
 /// and clamped against tiny workspaces.
 fn patrol_region(bounds: Rect<Pixels>) -> (Vec2<Pixels>, Vec2<Pixels>) {
-    let inset = Vec2::<Pixels>::new(PATROL_MARGIN, PATROL_MARGIN);
+    let inset = Vec2::<Pixels>::new(PATROL_MARGIN.as_f64(), PATROL_MARGIN.as_f64());
     let min = bounds.min + inset;
     let limit = bounds.max() - inset;
     (min, Vec2::<Pixels>::new(limit.x.max(min.x), limit.y.max(min.y)))
@@ -191,7 +197,7 @@ fn random_easing() -> EasingFunction {
 /// jittered pace. The duration follows the sampled arc length, so the
 /// slider means speed, not leg time. Ported from the demo's
 /// `auto_patrol_animation`.
-pub fn patrol_animation(from: Vec2<Pixels>, bounds: Rect<Pixels>, speed: f64) -> TimedAnimation<BezierPath<Vec2<Pixels>>> {
+pub fn patrol_animation(from: Vec2<Pixels>, bounds: Rect<Pixels>, speed: Factor) -> TimedAnimation<BezierPath<Vec2<Pixels>>> {
     let (min, max) = patrol_region(bounds);
     // 1..4 interior controls before the endpoint: straight-ish legs
     // through deeply hooked wanders.
@@ -207,7 +213,7 @@ pub fn patrol_animation(from: Vec2<Pixels>, bounds: Rect<Pixels>, speed: f64) ->
     }
     // Leg pace jitters around the slider - dashes and loiters instead
     // of a metronome.
-    let leg_speed = PATROL_SPEED * speed.max(0.05) * gtk4::glib::random_double_range(0.4, 1.9);
+    let leg_speed = PATROL_SPEED.as_f64() * speed.as_f64().max(0.05) * gtk4::glib::random_double_range(0.4, 1.9);
     let duration = Duration::from_secs_f64((length / leg_speed).clamp(4.0, 180.0));
     let mut animation = TimedAnimation::new(path, duration, random_easing());
     animation.start();
@@ -219,13 +225,9 @@ pub fn patrol_animation(from: Vec2<Pixels>, bounds: Rect<Pixels>, speed: f64) ->
 /// The sim integrates it, so the spin survives bumps. The ramp
 /// duration is drawn from the `spin_seconds` slider range. Ported
 /// from the demo's `auto_spin_animation`.
-pub fn spin_animation(speed: f64, spin_seconds: (f64, f64)) -> TimedAnimation<Span<f64>> {
+pub fn spin_animation(speed: Factor, spin_seconds: Range<Seconds>) -> TimedAnimation<Span<f64>> {
     let rate = gtk4::glib::random_double_range(-1.8, 1.8);
-    let mut animation = TimedAnimation::new(
-        Span::new(0.0, rate),
-        Duration::from_secs_f64(gtk4::glib::random_double_range(spin_seconds.0, spin_seconds.1) / speed.max(0.25)),
-        random_easing(),
-    );
+    let mut animation = TimedAnimation::new(Span::new(0.0, rate), spin_seconds.draw(Seconds::ZERO).div_f64(speed.as_f64().max(0.25)), random_easing());
     animation.start();
     animation
 }
@@ -234,9 +236,9 @@ pub fn spin_animation(speed: f64, spin_seconds: (f64, f64)) -> TimedAnimation<Sp
 /// direction boosted by a factor drawn from the `kick_boost` slider
 /// range, plus a random spin, so contacts read as a knock, not a fade.
 /// Ported from the demo's `auto_kick`.
-fn patrol_kick(speed: f64, kick_boost: (f64, f64)) -> (Vec2<Pixels>, Radians) {
+fn patrol_kick(speed: Factor, kick_boost: Range<Factor>) -> (Vec2<Pixels>, Radians) {
     let direction = gtk4::glib::random_double_range(0.0, std::f64::consts::TAU);
-    let boost = PATROL_SPEED * speed.max(0.05) * gtk4::glib::random_double_range(kick_boost.0, kick_boost.1);
+    let boost = PATROL_SPEED.as_f64() * speed.as_f64().max(0.05) * kick_boost.draw().as_f64();
     (
         Vec2::<Pixels>::new(direction.cos() * boost, direction.sin() * boost),
         Radians::new(gtk4::glib::random_double_range(-2.5, 2.5)),

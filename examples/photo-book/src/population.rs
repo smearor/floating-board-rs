@@ -1,3 +1,5 @@
+use crate::photo_book::Range;
+use crate::photo_book::Seconds;
 use crate::photo_book::config::PhotoBookConfig;
 use std::time::Duration;
 use std::time::Instant;
@@ -11,15 +13,14 @@ use std::time::Instant;
 /// immediately. The governor is tick-driven - `due` is polled from the
 /// board's tick callback.
 pub struct Population {
-    /// Minimum live cards - a deficit spawns immediately.
-    pub min: usize,
-    /// Maximum live cards - respawns are skipped at or above it.
-    pub max: usize,
-    /// The lifetime draw range in seconds `(min, max)`.
-    pub lifetime: (f64, f64),
-    /// The rest delay draw range in seconds `(min, max)` between a
-    /// death and the gated respawn.
-    pub rest: (f64, f64),
+    /// The live-card bounds - a deficit under `min` spawns
+    /// immediately, respawns are skipped at `max`.
+    pub count: Range<usize>,
+    /// The lifetime draw range.
+    pub lifetime: Range<Seconds>,
+    /// The rest delay draw range between a death and the gated
+    /// respawn.
+    pub rest: Range<Seconds>,
     /// The scheduled respawn instant after a rest delay, if any.
     next_spawn: Option<Instant>,
 }
@@ -28,8 +29,7 @@ impl Population {
     /// A governor around the initial config ranges.
     pub fn new(config: &PhotoBookConfig) -> Self {
         Self {
-            min: config.photo_count.0,
-            max: config.photo_count.1,
+            count: config.photo_count,
             lifetime: config.lifetime_seconds,
             rest: config.rest_seconds,
             next_spawn: None,
@@ -38,18 +38,18 @@ impl Population {
 
     /// A fresh lifetime draw - never under one second.
     pub fn draw_lifetime(&self) -> Duration {
-        Duration::from_secs_f64(gtk4::glib::random_double_range(self.lifetime.0, self.lifetime.1).max(1.0))
+        self.lifetime.draw(Seconds::ONE)
     }
 
     /// Records a card leaving the population (`live_count` is the count
     /// after the removal): schedules a rest-gated respawn unless the
     /// population is at the max already.
     pub fn on_removed(&mut self, live_count: usize) {
-        if live_count >= self.max {
+        if live_count >= self.count.max() {
             self.next_spawn = None;
             return;
         }
-        self.next_spawn = Some(Instant::now() + self.draw_rest());
+        self.next_spawn = Some(Instant::now() + self.rest.draw(Seconds::ZERO));
     }
 
     /// Whether a spawn is due now: immediately while `live_count` is
@@ -57,11 +57,11 @@ impl Population {
     /// spawn is skipped while the population is at `max` already.
     /// Consumes the schedule.
     pub fn due(&mut self, live_count: usize) -> bool {
-        if live_count < self.min {
+        if live_count < self.count.min() {
             self.next_spawn = None;
             return true;
         }
-        if live_count >= self.max {
+        if live_count >= self.count.max() {
             self.next_spawn = None;
             return false;
         }
@@ -72,10 +72,5 @@ impl Population {
             }
             _ => false,
         }
-    }
-
-    /// A fresh rest draw.
-    fn draw_rest(&self) -> Duration {
-        Duration::from_secs_f64(gtk4::glib::random_double_range(self.rest.0, self.rest.1).max(0.0))
     }
 }
