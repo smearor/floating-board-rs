@@ -1,0 +1,550 @@
+use crate::photo_book::ControlsHandles;
+use crate::photo_book::PhotoBookConfig;
+use crate::photo_book::Scene;
+use crate::photo_book::range_slider::range_slider;
+use floating_board::BoundsMode;
+use floating_board::Card;
+use floating_board::CardAnchor;
+use floating_board::CardConfig;
+use floating_board::CardId;
+use floating_board::CardShape;
+use floating_board::DragHandle;
+use gtk4::Align;
+use gtk4::Button;
+use gtk4::DropDown;
+use gtk4::Entry;
+use gtk4::Label;
+use gtk4::Orientation;
+use gtk4::Scale;
+use gtk4::StringList;
+use gtk4::ToggleButton;
+use gtk4::prelude::*;
+use smearor_commons_color::Color;
+use smearor_commons_drawing::CairoTarget;
+use smearor_commons_drawing::DrawPrimitiveOps;
+use smearor_commons_drawing::FillCircle;
+use smearor_commons_drawing::FillPolygon;
+use smearor_commons_drawing::FillRect;
+use smearor_commons_drawing::FillSector;
+use smearor_commons_drawing::StrokeCircle;
+use smearor_commons_drawing::StrokePolygon;
+use smearor_commons_drawing::StrokeRect;
+use smearor_commons_drawing::StrokeSector;
+use smearor_commons_drawing::gtk::drawing_target;
+use smearor_commons_geometry::Annulus;
+use smearor_commons_geometry::Arc;
+use smearor_commons_geometry::Circle;
+use smearor_commons_geometry::Hexagon;
+use smearor_commons_geometry::Octagon;
+use smearor_commons_geometry::Pixels;
+use smearor_commons_geometry::Polygon;
+use smearor_commons_geometry::PolygonOrientation;
+use smearor_commons_geometry::Rect;
+use smearor_commons_geometry::RotationRad;
+use smearor_commons_geometry::Semicircle;
+use smearor_commons_geometry::Size;
+use smearor_commons_geometry::Vec2;
+use std::cell::Cell;
+use std::cell::RefCell;
+use std::rc::Rc;
+use tracing::debug;
+use tracing::warn;
+
+/// Every spawnable card shape - the toggle row's order. The enabled
+/// subset lives in the config; `Annulus` and `Semicircle` start off.
+const ALL_SHAPES: [CardShape; 6] = [
+    CardShape::Rectangle,
+    CardShape::Circle,
+    CardShape::Annulus,
+    CardShape::Semicircle,
+    CardShape::Hexagon,
+    CardShape::Octagon,
+];
+
+/// Builds the sticky controls card - folded at start into a round
+/// button - and wires every control into the scene's shared state:
+/// play/stop, speed, the three dual-handle ranges, the shape toggles,
+/// the config save/load row and the folder/background pickers.
+pub fn build_controls_card(scene: &Scene) {
+    let body = gtk4::Box::new(Orientation::Vertical, 6);
+    body.set_margin_top(4);
+    body.set_margin_bottom(4);
+    body.set_margin_start(4);
+    body.set_margin_end(4);
+
+    // --- Play/Stop: the book runs on start -----------------------------
+    let run_toggle = ToggleButton::with_label("Pause");
+    run_toggle.set_tooltip_text(Some("Pause/Run the photo book patrol"));
+    run_toggle.set_active(true);
+    run_toggle.connect_toggled({
+        let patrol = scene.patrol.clone();
+        move |toggle| {
+            let active = toggle.is_active();
+            toggle.set_label(if active { "Pause" } else { "Play" });
+            let mut patrol = patrol.borrow_mut();
+            patrol.enabled = active;
+            if !active {
+                patrol.release_all();
+            }
+            debug!(enabled = active, "patrol toggled");
+        }
+    });
+    body.append(&run_toggle);
+
+    // --- Speed: label before the slider like the range rows ------------
+    let speed_row = gtk4::Box::new(Orientation::Horizontal, 6);
+    let speed_label = Label::new(Some("Speed"));
+    speed_label.set_width_chars(10);
+    speed_label.set_xalign(0.0);
+    speed_row.append(&speed_label);
+    let speed_scale = Scale::with_range(Orientation::Horizontal, 0.5, 10.0, 0.25);
+    speed_scale.set_hexpand(true);
+    speed_scale.set_draw_value(true);
+    speed_scale.set_digits(2);
+    speed_scale.set_value_pos(gtk4::PositionType::Top);
+    speed_scale.set_value(scene.patrol.borrow().speed);
+    speed_scale.add_mark(0.5, gtk4::PositionType::Bottom, Some("×0.5"));
+    for mark in [1.0, 2.0, 5.0, 10.0] {
+        speed_scale.add_mark(mark, gtk4::PositionType::Bottom, Some(&format!("×{mark}")));
+    }
+    speed_scale.connect_value_changed({
+        let patrol = scene.patrol.clone();
+        move |scale| patrol.borrow_mut().speed = scale.value()
+    });
+    speed_row.append(&speed_scale);
+    body.append(&speed_row);
+
+    // --- The dual-handle ranges -----------------------------------------
+    let (count_row, count_slider) = range_slider("Photos", 2.0, 20.0, 5.0, 10.0, &[2.0, 5.0, 10.0, 15.0, 20.0]);
+    count_slider.connect_changed({
+        let (lower, upper) = (count_slider.lower.clone(), count_slider.upper.clone());
+        let population = scene.population.clone();
+        move || {
+            let mut population = population.borrow_mut();
+            population.min = lower.get().round() as usize;
+            population.max = upper.get().round() as usize;
+        }
+    });
+    body.append(&count_row);
+    let (lifetime_row, lifetime_slider) = range_slider("Lifetime s", 1.0, 120.0, 20.0, 40.0, &[1.0, 10.0, 30.0, 60.0, 120.0]);
+    lifetime_slider.connect_changed({
+        let (lower, upper) = (lifetime_slider.lower.clone(), lifetime_slider.upper.clone());
+        let population = scene.population.clone();
+        move || population.borrow_mut().lifetime = (lower.get(), upper.get())
+    });
+    body.append(&lifetime_row);
+    let (rest_row, rest_slider) = range_slider("Rest s", 0.0, 60.0, 10.0, 20.0, &[0.0, 5.0, 10.0, 20.0, 30.0, 60.0]);
+    rest_slider.connect_changed({
+        let (lower, upper) = (rest_slider.lower.clone(), rest_slider.upper.clone());
+        let population = scene.population.clone();
+        move || population.borrow_mut().rest = (lower.get(), upper.get())
+    });
+    body.append(&rest_row);
+    let (tumble, kick) = {
+        let patrol = scene.patrol.borrow();
+        (patrol.spin_seconds, patrol.kick_boost)
+    };
+    let (tumble_row, tumble_slider) = range_slider("Tumble s", 1.0, 30.0, tumble.0, tumble.1, &[1.0, 5.0, 10.0, 15.0, 20.0, 30.0]);
+    tumble_slider.connect_changed({
+        let (lower, upper) = (tumble_slider.lower.clone(), tumble_slider.upper.clone());
+        let patrol = scene.patrol.clone();
+        move || patrol.borrow_mut().spin_seconds = (lower.get(), upper.get())
+    });
+    body.append(&tumble_row);
+    let (kick_row, kick_slider) = range_slider("Kick x", 0.5, 20.0, kick.0, kick.1, &[0.5, 2.0, 5.0, 10.0, 15.0, 20.0]);
+    kick_slider.connect_changed({
+        let (lower, upper) = (kick_slider.lower.clone(), kick_slider.upper.clone());
+        let patrol = scene.patrol.clone();
+        move || patrol.borrow_mut().kick_boost = (lower.get(), upper.get())
+    });
+    body.append(&kick_row);
+
+    // --- Shape toggles: one per CardShape, at least one stays active ----
+    let shape_row = gtk4::Box::new(Orientation::Horizontal, 4);
+    shape_row.set_halign(Align::Center);
+    // `set_active` during a config load must not trip the non-empty
+    // guard - `suppress` skips the handler entirely.
+    let suppress = Rc::new(Cell::new(false));
+    let shape_toggles: Rc<RefCell<Vec<(CardShape, ToggleButton)>>> = Rc::new(RefCell::new(Vec::new()));
+    suppress.set(true);
+    for shape in ALL_SHAPES {
+        let toggle = ToggleButton::new();
+        toggle.set_child(Some(&shape_icon(shape)));
+        toggle.set_tooltip_text(Some(&format!("{shape:?} photo cards")));
+        toggle.set_active(scene.shapes.borrow().contains(&shape));
+        {
+            let scene_shapes = scene.shapes.clone();
+            let shape_toggles = shape_toggles.clone();
+            let suppress = suppress.clone();
+            toggle.connect_toggled(move |button| {
+                if suppress.get() {
+                    return;
+                }
+                // At least one shape must stay active: turning off the
+                // last enabled toggle re-engages it instead.
+                if !button.is_active() && !shape_toggles.borrow().iter().any(|(_, toggle)| toggle.is_active()) {
+                    button.set_active(true);
+                    return;
+                }
+                *scene_shapes.borrow_mut() = shape_toggles
+                    .borrow()
+                    .iter()
+                    .filter(|(_, toggle)| toggle.is_active())
+                    .map(|(shape, _)| *shape)
+                    .collect();
+            });
+        }
+        shape_row.append(&toggle);
+        shape_toggles.borrow_mut().push((shape, toggle));
+    }
+    suppress.set(false);
+    body.append(&shape_row);
+
+    // --- Folder + background pickers ------------------------------------
+    let pick_row = gtk4::Box::new(Orientation::Horizontal, 4);
+    let folder_button = Button::with_label("Photo folder…");
+    folder_button.set_tooltip_text(Some("Choose the folder the photo pool is drawn from"));
+    folder_button.connect_clicked({
+        let scene = scene.clone();
+        move |button| {
+            let dialog = gtk4::FileDialog::new();
+            let window = button.root().and_then(|root| root.downcast::<gtk4::Window>().ok());
+            let scene = scene.clone();
+            gtk4::glib::MainContext::default().spawn_local(async move {
+                let Ok(folder) = dialog.select_folder_future(window.as_ref()).await else {
+                    return;
+                };
+                let Some(path) = folder.path() else { return };
+                scene.pool.borrow_mut().load(path.clone());
+                debug!(folder = ?path, images = scene.pool.borrow().images.len(), "photo pool loaded");
+                scene.config.borrow_mut().image_folder = Some(path);
+            });
+        }
+    });
+    pick_row.append(&folder_button);
+    let background_button = Button::with_label("Background…");
+    background_button.set_tooltip_text(Some("Choose the background image under the card layer"));
+    background_button.connect_clicked({
+        let scene = scene.clone();
+        move |button| {
+            let dialog = gtk4::FileDialog::new();
+            let filter = gtk4::FileFilter::new();
+            filter.add_mime_type("image/*");
+            dialog.set_default_filter(Some(&filter));
+            let window = button.root().and_then(|root| root.downcast::<gtk4::Window>().ok());
+            let scene = scene.clone();
+            gtk4::glib::MainContext::default().spawn_local(async move {
+                let Ok(file) = dialog.open_future(window.as_ref()).await else {
+                    return;
+                };
+                let Some(path) = file.path() else { return };
+                scene.background.set_filename(Some(&path));
+                *scene.background_path.borrow_mut() = Some(path.clone());
+                scene.config.borrow_mut().background = Some(path);
+            });
+        }
+    });
+    pick_row.append(&background_button);
+    let clear_background_button = Button::from_icon_name("edit-clear-symbolic");
+    clear_background_button.set_tooltip_text(Some("Remove the background image"));
+    clear_background_button.connect_clicked({
+        let scene = scene.clone();
+        move |_| {
+            scene.background.set_filename(None::<&std::path::Path>);
+            *scene.background_path.borrow_mut() = None;
+            scene.config.borrow_mut().background = None;
+        }
+    });
+    pick_row.append(&clear_background_button);
+    body.append(&pick_row);
+
+    // --- Config: name entry + Save + Load + stored-config dropdown ------
+    let config_row = gtk4::Box::new(Orientation::Horizontal, 4);
+    let name_entry = Entry::new();
+    name_entry.set_text(&scene.config.borrow().name);
+    name_entry.set_placeholder_text(Some("config name"));
+    name_entry.set_hexpand(true);
+    config_row.append(&name_entry);
+    let config_dropdown = DropDown::from_strings(&[]);
+    let refresh_configs = {
+        let config_dropdown = config_dropdown.clone();
+        move |selected: Option<String>| {
+            let names = PhotoBookConfig::stored_names();
+            let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+            config_dropdown.set_model(Some(&StringList::new(&refs)));
+            if let Some(index) = selected.and_then(|name| names.iter().position(|candidate| *candidate == name)) {
+                config_dropdown.set_selected(index as u32);
+            }
+        }
+    };
+    refresh_configs(None);
+    config_dropdown.set_hexpand(true);
+    config_row.append(&config_dropdown);
+    let save_button = Button::with_label("Save");
+    save_button.connect_clicked({
+        let scene = scene.clone();
+        let name_entry = name_entry.clone();
+        let refresh_configs = refresh_configs.clone();
+        move |_| {
+            let text = name_entry.text();
+            let name = if text.trim().is_empty() { "default".to_string() } else { text.to_string() };
+            let config = {
+                let population = scene.population.borrow();
+                let patrol = scene.patrol.borrow();
+                PhotoBookConfig {
+                    name: name.clone(),
+                    image_folder: scene.pool.borrow().folder.clone(),
+                    background: scene.background_path.borrow().clone(),
+                    speed: patrol.speed,
+                    tumble_seconds: patrol.spin_seconds,
+                    kick_boost: patrol.kick_boost,
+                    photo_count: (population.min, population.max),
+                    lifetime_seconds: population.lifetime,
+                    rest_seconds: population.rest,
+                    shapes: scene.shapes.borrow().clone(),
+                }
+            };
+            match config.save() {
+                Ok(path) => {
+                    debug!(?path, "config saved");
+                    scene.config.borrow_mut().name = name.clone();
+                    if let Err(error) = PhotoBookConfig::save_current_name(&name) {
+                        warn!("current profile save failed: {error}");
+                    }
+                    refresh_configs(Some(name));
+                }
+                Err(error) => warn!("config save failed: {error}"),
+            }
+        }
+    });
+    config_row.append(&save_button);
+    let handles = ControlsHandles {
+        name_entry: name_entry.clone(),
+        speed_scale: speed_scale.clone(),
+        count_slider: count_slider.clone(),
+        lifetime_slider: lifetime_slider.clone(),
+        rest_slider: rest_slider.clone(),
+        tumble_slider: tumble_slider.clone(),
+        kick_slider: kick_slider.clone(),
+        shape_toggles: shape_toggles.clone(),
+        suppress: suppress.clone(),
+    };
+    let load_button = Button::with_label("Load");
+    load_button.connect_clicked({
+        let scene = scene.clone();
+        let config_dropdown = config_dropdown.clone();
+        let handles = handles.clone();
+        move |_| {
+            let Some(model) = config_dropdown.model().and_downcast::<StringList>() else {
+                return;
+            };
+            let Some(name) = model.string(config_dropdown.selected()).map(|name| name.to_string()) else {
+                return;
+            };
+            let path = PhotoBookConfig::file_for(&name);
+            let config = match PhotoBookConfig::load(&path) {
+                Ok(config) => config,
+                Err(error) => {
+                    warn!(?path, "config load failed: {error}");
+                    return;
+                }
+            };
+            apply_config(&scene, &config, &handles);
+            if let Err(error) = PhotoBookConfig::save_current_name(&config.name) {
+                warn!("current profile save failed: {error}");
+            }
+        }
+    });
+    config_row.append(&load_button);
+    body.append(&config_row);
+
+    // --- Debug tab: display/diagnostic toggles --------------------------
+    let debug_page = gtk4::Box::new(Orientation::Vertical, 6);
+    debug_page.set_margin_top(4);
+    debug_page.set_margin_bottom(4);
+    debug_page.set_margin_start(4);
+    debug_page.set_margin_end(4);
+    let satellites_toggle = ToggleButton::with_label("Satellites");
+    satellites_toggle.set_tooltip_text(Some("Show or hide the photo cards' satellite buttons"));
+    satellites_toggle.set_active(scene.satellites_open.get());
+    satellites_toggle.connect_toggled({
+        let scene = scene.clone();
+        move |toggle| {
+            let open = toggle.is_active();
+            scene.satellites_open.set(open);
+            for id in scene.photos.borrow().keys() {
+                let _ = scene.board.set_satellites_open(id, open);
+            }
+        }
+    });
+    debug_page.append(&satellites_toggle);
+    let colliders_toggle = ToggleButton::with_label("Colliders");
+    colliders_toggle.set_tooltip_text(Some(
+        "Red: sim collider. Green: predicted rendered footprint. Blue: actual stack allocation - all three should coincide.",
+    ));
+    colliders_toggle.set_active(scene.board.debug_colliders());
+    colliders_toggle.connect_toggled({
+        let board = scene.board.clone();
+        move |toggle| board.set_debug_colliders(toggle.is_active())
+    });
+    debug_page.append(&colliders_toggle);
+
+    // The card body: a notebook - "Profil" holds the book's controls,
+    // "Debug" the display/diagnostic toggles.
+    let notebook = gtk4::Notebook::new();
+    notebook.append_page(&body, Some(&Label::new(Some("Profil"))));
+    notebook.append_page(&debug_page, Some(&Label::new(Some("Debug"))));
+
+    // The card: sticky, header drag, folded at start into the round
+    // button.
+    let controls_id = scene
+        .board
+        .add_card_with_id(
+            "controls",
+            &notebook,
+            CardConfig {
+                title: Some("Photo Book".to_string()),
+                position: CardAnchor::TopLeft,
+                sticky: true,
+                foldable: true,
+                folded_content: Some(folded_button().upcast::<gtk4::Widget>()),
+                drag_handle: DragHandle::Header,
+                // The card - folded button or unfolded body, satellites
+                // included - may never leave the window: a sticky card's
+                // clamp bounds are the widget rect itself.
+                bounds_mode: BoundsMode::Contained,
+                max_width: Some(Pixels::new(420.0)),
+                ..Default::default()
+            },
+        )
+        .unwrap_or_else(|_| CardId::new("controls"));
+    if let Ok(card) = scene.board.card(&controls_id) {
+        card.set_folded(true);
+        *scene.controls_card.borrow_mut() = Some(card);
+    }
+
+    // Session restore: re-apply the profile the last session left
+    // active, before `Scene::start` begins spawning from it.
+    if let Some(config) = PhotoBookConfig::load_current() {
+        debug!(name = %config.name, "restoring last profile");
+        apply_config(scene, &config, &handles);
+    }
+}
+
+/// Applies a loaded config to the live state and the controls
+/// widgets: the ranges land in the governor via the slider listeners,
+/// the speed in the patrol, the shape set in the toggles and
+/// folder/background in pool and picture.
+fn apply_config(scene: &Scene, config: &PhotoBookConfig, handles: &ControlsHandles) {
+    handles.name_entry.set_text(&config.name);
+    // `set_value` fires the change listener which writes the speed.
+    handles.speed_scale.set_value(config.speed.clamp(0.5, 10.0));
+    // `set` fires the slider listeners which write the governor.
+    handles.count_slider.set(config.photo_count.0 as f64, config.photo_count.1 as f64);
+    handles.lifetime_slider.set(config.lifetime_seconds.0, config.lifetime_seconds.1);
+    handles.rest_slider.set(config.rest_seconds.0, config.rest_seconds.1);
+    handles.tumble_slider.set(config.tumble_seconds.0, config.tumble_seconds.1);
+    handles.kick_slider.set(config.kick_boost.0, config.kick_boost.1);
+    handles.suppress.set(true);
+    for (shape, toggle) in handles.shape_toggles.borrow().iter() {
+        toggle.set_active(config.shapes.contains(shape));
+    }
+    handles.suppress.set(false);
+    *scene.shapes.borrow_mut() = config.shapes.clone();
+    if let Some(folder) = &config.image_folder {
+        scene.pool.borrow_mut().load(folder.clone());
+    }
+    scene.background.set_filename(config.background.as_deref());
+    *scene.background_path.borrow_mut() = config.background.clone();
+    *scene.config.borrow_mut() = config.clone();
+    debug!(name = %config.name, "config applied");
+}
+
+/// The round button the folded controls card collapses into; a click
+/// unfolds the card again.
+fn folded_button() -> Button {
+    let button = Button::from_icon_name("open-menu-symbolic");
+    button.add_css_class("pb-round");
+    button.set_tooltip_text(Some("Photo book controls"));
+    button.connect_clicked(|button| {
+        // The button claims the click sequence before the card's own
+        // `unfold_on_click` gesture can see the release - unfold
+        // explicitly through the ancestor card.
+        if let Some(card) = button.ancestor(Card::static_type()).and_downcast::<Card>() {
+            card.set_folded(false);
+        }
+    });
+    button
+}
+
+/// `color` dimmed to a rim/outline shade for silhouette drawings.
+fn rim_shade(color: Color<f64>) -> Color<f64> {
+    Color::<f64>::new(color.r * 0.55, color.g * 0.55, color.b * 0.55)
+}
+
+/// The accent color of a card shape - the demo's marker palette.
+fn shape_color(shape: CardShape) -> Color<f64> {
+    Color::<f64>::from(match shape {
+        CardShape::Rectangle => Color::<u8>::new(0x35, 0x84, 0xe4),
+        CardShape::Circle => Color::<u8>::new(0x33, 0xd1, 0x7a),
+        CardShape::Annulus => Color::<u8>::new(0xe6, 0x61, 0x00),
+        CardShape::Hexagon => Color::<u8>::new(0xf6, 0xd3, 0x2d),
+        CardShape::Octagon => Color::<u8>::new(0x91, 0x41, 0xac),
+        CardShape::Semicircle => Color::<u8>::new(0x86, 0x5e, 0x3c),
+    })
+}
+
+/// The shape-toggle icon: the shape's silhouette drawn in its accent
+/// color. Ported from the demo's `shape_icon`.
+fn shape_icon(shape: CardShape) -> gtk4::Widget {
+    let color = shape_color(shape);
+    let rim = rim_shade(color);
+    drawing_target(Some(Size::new(40, 40)), move |target| draw_shape_silhouette(target, shape, color, rim)).upcast()
+}
+
+/// Draws `shape`'s silhouette into `target`: `face` fill plus a `rim`
+/// stroke. Ported from the demo's `draw_shape_silhouette`.
+fn draw_shape_silhouette(target: &mut CairoTarget, shape: CardShape, face: Color<f64>, rim: Color<f64>) {
+    let bounds = Rect::<Pixels>::from_size(target.size().to_f64().with_unit::<Pixels>()).inset(Pixels::new(3.0));
+    match shape {
+        CardShape::Circle => {
+            let radius = bounds.size.x.min(bounds.size.y) / 2.0;
+            let disc = Circle::new(bounds.center(), radius);
+            let _ = target.fill_circle(FillCircle::new(disc, face, 1.0));
+            let _ = target.stroke_circle(StrokeCircle::new(disc, rim, Pixels::new(3.0), 1.0));
+        }
+        CardShape::Annulus => {
+            let radius = bounds.size.x.min(bounds.size.y) / 2.0;
+            let ring = Annulus::new(bounds.center(), radius * 0.5, radius);
+            let _ = target.fill_sector(FillSector::new(ring, Arc::FULL, face, 1.0));
+            let _ = target.stroke_sector(StrokeSector::new(ring, Arc::FULL, rim, Pixels::new(3.0), 1.0));
+        }
+        CardShape::Semicircle => {
+            // The dome inscribed in `bounds`: flat chord at the
+            // bottom, half-arc sampled above.
+            let dome = Semicircle::inscribed_in(&bounds);
+            let polygon = Polygon::new(
+                (0..=8)
+                    .map(|segment| {
+                        dome.center + Vec2::from_polar(dome.radius, RotationRad::new(std::f64::consts::PI + segment as f64 * std::f64::consts::PI / 8.0))
+                    })
+                    .collect(),
+            );
+            let _ = target.fill_polygon(FillPolygon::new(polygon.clone(), face, 1.0));
+            let _ = target.stroke_polygon(StrokePolygon::new(polygon, rim, Pixels::new(3.0), 1.0));
+        }
+        CardShape::Rectangle => {
+            let _ = target.fill_rect(FillRect::new(bounds, face, 1.0));
+            let _ = target.stroke_rect(StrokeRect::new(bounds, rim, Pixels::new(3.0), 1.0));
+        }
+        _ => {
+            let polygon = if matches!(shape, CardShape::Octagon) {
+                Octagon::inscribed_in(&bounds, PolygonOrientation::FlatTop).to_polygon()
+            } else {
+                Hexagon::inscribed_in(&bounds, PolygonOrientation::FlatTop).to_polygon()
+            };
+            let _ = target.fill_polygon(FillPolygon::new(polygon.clone(), face, 1.0));
+            let _ = target.stroke_polygon(StrokePolygon::new(polygon, rim, Pixels::new(3.0), 1.0));
+        }
+    }
+}

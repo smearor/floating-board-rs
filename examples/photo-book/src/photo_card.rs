@@ -1,0 +1,469 @@
+use crate::photo_book::FrameStyle;
+use crate::photo_book::ImagePool;
+use crate::photo_book::Scene;
+use crate::photo_book::patrol::random_point;
+use floating_board::Card;
+use floating_board::CardAnchor;
+use floating_board::CardConfig;
+use floating_board::CardContent;
+use floating_board::CardId;
+use floating_board::CardPosition;
+use floating_board::CardSatellites;
+use floating_board::CardShape;
+use floating_board::DragHandle;
+use floating_board::SatelliteConfig;
+use gtk4::Button;
+use gtk4::DrawingArea;
+use gtk4::Image;
+use gtk4::Label;
+use gtk4::Overlay;
+use gtk4::ToggleButton;
+use gtk4::glib::closure_local;
+use gtk4::prelude::*;
+use smearor_commons_color::Color;
+use smearor_commons_drawing::DrawPrimitiveOps;
+use smearor_commons_drawing::FillCircle;
+use smearor_commons_drawing::FillSector;
+use smearor_commons_drawing::StrokeCircle;
+use smearor_commons_drawing::gtk::drawing_target;
+use smearor_commons_geometry::Annulus;
+use smearor_commons_geometry::Arc;
+use smearor_commons_geometry::Circle;
+use smearor_commons_geometry::Pixels;
+use smearor_commons_geometry::Rect;
+use smearor_commons_geometry::RotationRad;
+use smearor_commons_geometry::Size;
+use std::cell::Cell;
+use std::rc::Rc;
+use std::time::Duration;
+use std::time::Instant;
+use tracing::debug;
+
+/// Physics/lifetime suspension after a real user edit in seconds: a
+/// drag, rotate or scale drops the card's velocity channel for this
+/// long, then the patrol re-plans a leg and the lifetime restarts.
+const SUSPEND_SECONDS: f64 = 5.0;
+/// Gap between two `card-rotated` emits that still counts as one
+/// stream: the sim's spin write-back turns the rotation widget every
+/// frame (8-17 ms apart), a real edit is a lone emit.
+const ROTATED_STREAM_GAP: Duration = Duration::from_millis(80);
+/// Rapid `card-rotated` emits in a row that reveal the sim stream.
+const ROTATED_STREAM_STREAK: u32 = 3;
+
+/// A live photo card: the board card plus its lifetime bookkeeping and
+/// the pie satellite the bookkeeping keeps redrawing.
+pub struct PhotoCard {
+    /// The card id - also the patrol run's key.
+    pub id: CardId,
+    /// The card handle.
+    pub card: Card,
+    /// The drawn full lifetime.
+    pub lifetime: Duration,
+    /// When the card expires - restarted on a suspension resume.
+    pub expires_at: Instant,
+    /// Physics/lifetime suspension end after a user edit, if any.
+    pub suspended_until: Option<Instant>,
+    /// Remaining lifetime fraction `0.0..=1.0` driving the pie.
+    pub pie_fraction: Rc<Cell<f64>>,
+    /// The lifetime pie satellite widget.
+    pub pie: DrawingArea,
+    /// All satellite widgets (pin, pie, close) - the transparent
+    /// mode's input region unions their bounds with the card's.
+    pub satellites: Vec<gtk4::Widget>,
+    /// The last `card-rotated` emit - with `rotated_streak` the
+    /// sim's per-frame stream detection.
+    rotated_at: Option<Instant>,
+    /// Consecutive `card-rotated` emits inside [`ROTATED_STREAM_GAP`].
+    rotated_streak: u32,
+    /// Whether the active suspension was armed by a `card-rotated`
+    /// emit - only those roll back when the emit turns out to be the
+    /// sim's stream.
+    rotated_suspension: bool,
+}
+
+impl PhotoCard {
+    /// Whether the card is suspended at `now`.
+    pub fn suspended(&self, now: Instant) -> bool {
+        self.suspended_until.is_some_and(|until| now < until)
+    }
+
+    /// Suspends physics after a real user edit: the velocity channel
+    /// drops so the card coasts freely until [`SUSPEND_SECONDS`]
+    /// elapsed, then `resume` re-plans a leg and restarts the
+    /// lifetime.
+    pub fn suspend(&mut self, now: Instant) {
+        self.suspended_until = Some(now + Duration::from_secs_f64(SUSPEND_SECONDS));
+        self.rotated_suspension = false;
+        self.card.set_velocity(None, None);
+    }
+
+    /// A `card-rotated` emit: unlike `card-moved`/`card-scaled` this
+    /// signal also fires for sim-driven rotation - the spin
+    /// write-back turns the rotation widget every frame while the
+    /// patrol tumbles the card. A real rotate edit is a lone emit
+    /// (the quad transform commits one rotated/moved/scaled triple),
+    /// sim motion a frame-rate stream: lone emits suspend, emits in
+    /// a [`ROTATED_STREAM_STREAK`]-long streak roll the suspension
+    /// the stream's head armed back - unless a moved/scaled edit
+    /// armed it in between.
+    pub fn rotated_edit(&mut self, now: Instant) {
+        let streaming = self.rotated_at.is_some_and(|last| now.duration_since(last) < ROTATED_STREAM_GAP);
+        self.rotated_at = Some(now);
+        self.rotated_streak = if streaming { self.rotated_streak + 1 } else { 1 };
+        if self.rotated_streak >= ROTATED_STREAM_STREAK {
+            if self.rotated_suspension {
+                self.suspended_until = None;
+                self.rotated_suspension = false;
+            }
+            return;
+        }
+        if !self.suspended(now) {
+            self.suspended_until = Some(now + Duration::from_secs_f64(SUSPEND_SECONDS));
+            self.rotated_suspension = true;
+            self.card.set_velocity(None, None);
+        }
+    }
+
+    /// Ends a suspension: the patrol re-plans the leg (the caller's
+    /// `replan` flag) and the lifetime restarts at the drawn duration.
+    pub fn resume(&mut self, now: Instant) {
+        self.suspended_until = None;
+        self.rotated_suspension = false;
+        self.expires_at = now + self.lifetime;
+    }
+
+    /// Whether the card expired at `now` - suspended and pinned cards
+    /// never expire.
+    pub fn expired(&self, now: Instant) -> bool {
+        !self.card.sticky() && !self.suspended(now) && now >= self.expires_at
+    }
+
+    /// Refreshes the pie fraction and redraws the satellite; suspended
+    /// cards hold their dial, pinned cards show it full (they do not
+    /// consume lifetime).
+    pub fn tick_pie(&self, now: Instant) {
+        if self.card.sticky() {
+            self.pie_fraction.set(1.0);
+        } else if !self.suspended(now) {
+            let remaining = self.expires_at.saturating_duration_since(now).as_secs_f64();
+            self.pie_fraction.set((remaining / self.lifetime.as_secs_f64()).clamp(0.0, 1.0));
+        }
+        self.pie.queue_draw();
+    }
+}
+
+/// Spawns a photo card: a random image from the pool in a random frame
+/// on a random enabled shape at a random interior position, with the
+/// translucent satellite set and the suspend/bump signal wiring.
+pub fn spawn_photo_card(scene: &Scene) -> Option<CardId> {
+    let board = scene.board.clone();
+    let frame = FrameStyle::random();
+    let cap = quarter_screen_cap(&scene.window);
+    let shape = pick_shape(&scene.shapes.borrow());
+    let (content, width, height) = photo_content(&scene.pool.borrow(), frame, cap, shape);
+    let position = random_point(board.workspace_bounds());
+
+    // The satellite widgets must exist before the config consumes
+    // clones; their behavior is wired once the card handle exists.
+    let pin_toggle = icon_toggle("view-pin-symbolic", "Pin/Unpin");
+    let close_button = icon_button("window-close-symbolic", "Remove the photo");
+    let pie_fraction = Rc::new(Cell::new(1.0));
+    let pie = pie_satellite(&pie_fraction);
+
+    let id = board.add_card(
+        &content,
+        CardConfig {
+            title: None,
+            headerless: true,
+            // No chrome slots at all - the satellites are the only
+            // chrome and the photo the only content.
+            chrome: Some(Vec::new()),
+            position: CardAnchor::Explicit(CardPosition::new(position)),
+            shape,
+            // The photo fills the whole card - the silhouette clip is
+            // the only bound, cut corners are fine.
+            content: CardContent::Cover,
+            drag_handle: DragHandle::WholeCard,
+            content_padding: Pixels::new(0.0),
+            // The framed card is capped at a quarter of the monitor.
+            max_width: Some(Pixels::new(width)),
+            max_height: Some(Pixels::new(height)),
+            satellites: Some(CardSatellites {
+                open: scene.satellites_open.get(),
+                satellites: vec![
+                    SatelliteConfig::custom("pin", pin_toggle.clone()),
+                    SatelliteConfig::custom("lifetime", pie.clone()),
+                    SatelliteConfig::custom("close", close_button.clone()),
+                ],
+                ..Default::default()
+            }),
+            ..Default::default()
+        },
+    );
+    let Ok(card) = board.card(&id) else { return None };
+
+    {
+        let card = card.clone();
+        pin_toggle.connect_toggled(move |toggle| {
+            let pinned = toggle.is_active();
+            if pinned {
+                toggle.add_css_class("pb-pinned");
+            } else {
+                toggle.remove_css_class("pb-pinned");
+            }
+            card.set_sticky(pinned);
+        });
+    }
+    {
+        let board = board.clone();
+        let id = id.clone();
+        close_button.connect_clicked(move |_| {
+            let _ = board.remove_card(&id);
+        });
+    }
+    wire_signals(&card, scene);
+
+    let lifetime = scene.population.borrow().draw_lifetime();
+    let photo = PhotoCard {
+        id: id.clone(),
+        card,
+        lifetime,
+        expires_at: Instant::now() + lifetime,
+        suspended_until: None,
+        pie_fraction,
+        satellites: vec![pin_toggle.upcast(), pie.clone().upcast(), close_button.upcast()],
+        pie,
+        rotated_at: None,
+        rotated_streak: 0,
+        rotated_suspension: false,
+    };
+    scene.photos.borrow_mut().insert(id.clone(), photo);
+    debug!(card = %id, shape = ?shape, "photo card spawned");
+    Some(id)
+}
+
+/// A random spawnable shape - the toggle row keeps the set non-empty,
+/// so `Rectangle` is only a defensive fallback.
+fn pick_shape(shapes: &[CardShape]) -> CardShape {
+    shapes
+        .get(gtk4::glib::random_int_range(0, shapes.len().max(1) as i32) as usize)
+        .copied()
+        .unwrap_or_default()
+}
+
+/// The framed photo content: a `Picture` covering its whole
+/// allocation under a drawing area painting `frame` along `shape`'s
+/// silhouette, sized to the image's natural aspect inside `cap`. The
+/// card's `Cover` content mode clips both layers at the silhouette -
+/// the photo fills the card and the frame follows the shape.
+fn photo_content(pool: &ImagePool, frame: FrameStyle, cap: (f64, f64), shape: CardShape) -> (gtk4::Widget, f64, f64) {
+    let overlay = Overlay::new();
+    // The card's content holder is a plain vertical box: it hands a
+    // child its natural height (the `Picture`'s height-for-width
+    // request) instead of the card's extent - without `vexpand` a
+    // landscape photo ends up a horizontal slice inside a square
+    // silhouette card. Expanding makes the overlay claim the whole
+    // content allocation.
+    overlay.set_hexpand(true);
+    overlay.set_vexpand(true);
+    let frame_area = drawing_target(None, move |target| frame.draw(target, shape));
+    frame_area.set_hexpand(true);
+    frame_area.set_vexpand(true);
+    let (width, height) = match pool.pick() {
+        Some(path) => {
+            // The natural aspect comes from the texture - the card
+            // cap must not guess it from the widget.
+            let natural = gtk4::gdk::Texture::from_filename(path)
+                .ok()
+                .map(|texture| (f64::from(texture.width()), f64::from(texture.height())))
+                .unwrap_or((4.0, 3.0));
+            let fit = (cap.0 / natural.0).min(cap.1 / natural.1).clamp(0.05, 1.0);
+            let picture = gtk4::Picture::new();
+            picture.set_content_fit(gtk4::ContentFit::Cover);
+            // `can_shrink` drops the intrinsic-size minimum - belt and
+            // braces beside the explicit `size_request` below, so no
+            // measure path can anchor on the raw pixel size.
+            picture.set_can_shrink(true);
+            picture.set_filename(Some(path));
+            overlay.set_child(Some(&picture));
+            card_extent(shape, natural.0 * fit, natural.1 * fit)
+        }
+        None => {
+            let label = Label::new(Some("Pick a photo folder\nin the controls card"));
+            label.set_margin_top(12);
+            label.set_margin_bottom(12);
+            label.set_margin_start(12);
+            label.set_margin_end(12);
+            overlay.set_child(Some(&label));
+            card_extent(shape, 240.0, 180.0)
+        }
+    };
+    // Pin minimum == natural on the content: `gtk4::Fixed` (the card
+    // layer) allocates the transform stack at (min width, natural
+    // height) - a `can_shrink` picture reports a zero minimum beside
+    // the capped natural, and that split renders the stack displaced
+    // from the sim's collider footprint. An explicit request makes
+    // measure report the extent both ways, so sim body, predicted
+    // footprint and stack allocation coincide (the demo does the
+    // same via `set_size_request`).
+    overlay.set_size_request(width.ceil() as i32, height.ceil() as i32);
+    overlay.add_overlay(&frame_area);
+    (overlay.upcast(), width, height)
+}
+
+/// The card's bounding box for `shape` inside the photo's fitted
+/// `(width, height)` extent. Non-rectangular silhouettes keep their
+/// native aspect - any other box would leave dead card surface
+/// beside the centered shape region (the silhouette cannot span a
+/// non-native aspect box). `Rectangle` keeps the photo's aspect.
+fn card_extent(shape: CardShape, fit_width: f64, fit_height: f64) -> (f64, f64) {
+    const SQRT_3: f64 = 1.732_050_807_568_877_2;
+    match shape {
+        CardShape::Rectangle => (fit_width, fit_height),
+        CardShape::Circle | CardShape::Annulus | CardShape::Octagon => {
+            let side = fit_width.min(fit_height);
+            (side, side)
+        }
+        CardShape::Semicircle => {
+            // The dome's bounding box is `2r x r`.
+            let width = fit_width.min(fit_height * 2.0);
+            (width, width / 2.0)
+        }
+        CardShape::Hexagon => {
+            // A flat-top hexagon's bounding box is `2R x sqrt(3)R`.
+            let width = fit_width.min(fit_height * 2.0 / SQRT_3);
+            (width, width * SQRT_3 / 2.0)
+        }
+    }
+}
+
+/// A translucent satellite `ToggleButton` around a symbolic icon.
+fn icon_toggle(icon_name: &str, tooltip: &str) -> ToggleButton {
+    let toggle = ToggleButton::new();
+    toggle.set_child(Some(&icon_image(icon_name)));
+    toggle.set_tooltip_text(Some(tooltip));
+    toggle.add_css_class("pb-satellite");
+    toggle
+}
+
+/// A translucent satellite `Button` around a symbolic icon.
+fn icon_button(icon_name: &str, tooltip: &str) -> Button {
+    let button = Button::new();
+    button.set_child(Some(&icon_image(icon_name)));
+    button.set_tooltip_text(Some(tooltip));
+    button.add_css_class("pb-satellite");
+    button
+}
+
+/// A symbolic icon at satellite size.
+fn icon_image(icon_name: &str) -> Image {
+    let icon = Image::from_icon_name(icon_name);
+    icon.set_pixel_size(16);
+    icon
+}
+
+/// The lifetime pie satellite: a sector proportional to the remaining
+/// lifetime draining from the top, painted with commons-drawing and
+/// refreshed from the patrol tick via [`PhotoCard::tick_pie`].
+fn pie_satellite(fraction: &Rc<Cell<f64>>) -> DrawingArea {
+    let fraction = fraction.clone();
+    let pie = drawing_target(Some(Size::new(22, 22)), move |target| {
+        let bounds = Rect::<Pixels>::from_size(target.size().to_f64().with_unit::<Pixels>()).inset(Pixels::new(1.0));
+        let radius = bounds.size.x.min(bounds.size.y) / 2.0;
+        if radius <= 0.0 {
+            return;
+        }
+        let center = bounds.center();
+        // The faint full dial under the draining sector.
+        let disc = Circle::new(center, radius);
+        let _ = target.fill_circle(FillCircle::new(disc, Color::<f64>::new(0.9, 0.9, 0.9), 0.35));
+        let remaining = fraction.get();
+        if remaining > 0.0 {
+            // A zero-inner-radius annulus sector is the pie wedge -
+            // drained clockwise from twelve o'clock.
+            let sector = Annulus::new(center, 0.0, radius);
+            let arc = Arc::new(RotationRad::new(-std::f64::consts::FRAC_PI_2), RotationRad::new(std::f64::consts::TAU * remaining));
+            let _ = target.fill_sector(FillSector::new(sector, arc, Color::<f64>::new(0.95, 0.8, 0.25), 0.85));
+        }
+        let _ = target.stroke_circle(StrokeCircle::new(disc, Color::<f64>::new(0.2, 0.2, 0.2), Pixels::<f32>::new(1.0), 0.6));
+    });
+    pie.set_tooltip_text(Some("Remaining lifetime"));
+    pie.add_css_class("pb-satellite");
+    pie
+}
+
+/// Wires the per-card signals: `card-moved`/`card-scaled` suspend
+/// physics for [`SUSPEND_SECONDS`], `card-rotated` goes through the
+/// stream filter (the sim's spin write-back emits it per frame),
+/// `card-bumped` marks the patrol run released and flashes the card,
+/// `card-settled` lets it drive again. Ported from the demo's
+/// `wire_sim_signals`, extended by the suspend bookkeeping.
+fn wire_signals(card: &Card, scene: &Scene) {
+    let suspend = {
+        let photos = scene.photos.clone();
+        Rc::new(move |card: &Card| {
+            let now = Instant::now();
+            match photos.borrow_mut().get_mut(&card.id()) {
+                Some(photo) => photo.suspend(now),
+                None => card.set_velocity(None, None),
+            }
+        }) as Rc<dyn Fn(&Card)>
+    };
+    for signal in ["card-moved", "card-scaled"] {
+        let suspend = suspend.clone();
+        card.connect_closure(signal, false, closure_local!(move |card: Card| suspend(&card)));
+    }
+    {
+        let photos = scene.photos.clone();
+        card.connect_closure(
+            "card-rotated",
+            false,
+            closure_local!(move |card: Card| {
+                if let Some(photo) = photos.borrow_mut().get_mut(&card.id()) {
+                    photo.rotated_edit(Instant::now());
+                }
+            }),
+        );
+    }
+    {
+        let patrol = scene.patrol.clone();
+        card.connect_closure(
+            "card-bumped",
+            false,
+            closure_local!(move |card: Card| {
+                card.add_css_class("floating-card-bumped");
+                let bumped = card.clone();
+                gtk4::glib::timeout_add_local_once(Duration::from_millis(150), move || {
+                    bumped.remove_css_class("floating-card-bumped");
+                });
+                patrol.borrow_mut().bump(&card.id());
+            }),
+        );
+    }
+    {
+        let patrol = scene.patrol.clone();
+        card.connect_closure("card-settled", false, closure_local!(move |card: Card| patrol.borrow_mut().settle(&card.id())));
+    }
+}
+
+/// A quarter of the monitor geometry as `(width, height)` - the photo
+/// card cap: a large image would otherwise request its full pixel
+/// size. `monitor_at_surface` fails before the window maps onto a
+/// monitor, so fall back to the first one - and to a conservative
+/// default without any monitor.
+fn quarter_screen_cap(widget: &impl IsA<gtk4::Widget>) -> (f64, f64) {
+    widget
+        .native()
+        .and_then(|native| native.surface())
+        .and_then(|surface| {
+            surface
+                .display()
+                .monitor_at_surface(&surface)
+                .or_else(|| surface.display().monitors().item(0).and_downcast::<gtk4::gdk::Monitor>())
+        })
+        .map(|monitor| {
+            let geometry = monitor.geometry();
+            (geometry.width() as f64 * 0.25, geometry.height() as f64 * 0.25)
+        })
+        .unwrap_or((480.0, 270.0))
+}
