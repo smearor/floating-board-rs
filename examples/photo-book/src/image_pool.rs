@@ -32,7 +32,7 @@ impl ImagePool {
 /// Image files inside `folder` - a plain `read_dir` over the usual
 /// raster/vector extensions, sorted for a stable pool. Ported from the
 /// demo's `image_files`.
-fn image_files(folder: &Path) -> Vec<PathBuf> {
+pub fn image_files(folder: &Path) -> Vec<PathBuf> {
     const EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "gif", "webp", "bmp", "tif", "tiff", "svg", "ico"];
     let mut images: Vec<PathBuf> = std::fs::read_dir(folder)
         .map(|entries| {

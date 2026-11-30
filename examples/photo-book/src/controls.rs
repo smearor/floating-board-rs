@@ -1,8 +1,11 @@
 use crate::photo_book::ControlsHandles;
 use crate::photo_book::PhotoBookConfig;
 use crate::photo_book::Range;
+use crate::photo_book::RotationMode;
 use crate::photo_book::Scene;
 use crate::photo_book::Seconds;
+use crate::photo_book::config::sanitize_name;
+use crate::photo_book::image_pool::image_files;
 use crate::photo_book::range_slider::range_slider;
 use floating_board::BoundsMode;
 use floating_board::Card;
@@ -13,12 +16,14 @@ use floating_board::CardShape;
 use floating_board::DragHandle;
 use gtk4::Align;
 use gtk4::Button;
-use gtk4::DropDown;
 use gtk4::Entry;
+use gtk4::Grid;
+use gtk4::Image;
 use gtk4::Label;
 use gtk4::Orientation;
+use gtk4::Overlay;
 use gtk4::Scale;
-use gtk4::StringList;
+use gtk4::ScrolledWindow;
 use gtk4::ToggleButton;
 use gtk4::prelude::*;
 use smearor_commons_color::Color;
@@ -49,7 +54,10 @@ use smearor_commons_geometry::Size;
 use smearor_commons_geometry::Vec2;
 use std::cell::Cell;
 use std::cell::RefCell;
+use std::path::PathBuf;
 use std::rc::Rc;
+use std::time::Duration;
+use std::time::Instant;
 use tracing::debug;
 use tracing::warn;
 
@@ -274,33 +282,55 @@ pub fn build_controls_card(scene: &Scene) {
     pick_row.append(&clear_background_button);
     body.append(&pick_row);
 
-    // --- Config: name entry + Save + Load + stored-config dropdown ------
-    let config_row = gtk4::Box::new(Orientation::Horizontal, 4);
+    // --- Config: name entry + Save - profiles switch in the
+    // Select tab, not a Load button.
     let name_entry = Entry::new();
     name_entry.set_text(&scene.config.borrow().name);
     name_entry.set_placeholder_text(Some("config name"));
     name_entry.set_hexpand(true);
-    config_row.append(&name_entry);
-    let config_dropdown = DropDown::from_strings(&[]);
-    let refresh_configs = {
-        let config_dropdown = config_dropdown.clone();
-        move |selected: Option<String>| {
-            let names = PhotoBookConfig::stored_names();
-            let refs: Vec<&str> = names.iter().map(String::as_str).collect();
-            config_dropdown.set_model(Some(&StringList::new(&refs)));
-            if let Some(index) = selected.and_then(|name| names.iter().position(|candidate| *candidate == name)) {
-                config_dropdown.set_selected(index as u32);
-            }
-        }
+    let handles = ControlsHandles {
+        name_entry: name_entry.clone(),
+        speed_scale: speed_scale.clone(),
+        count_slider: count_slider.clone(),
+        size_slider: size_slider.clone(),
+        lifetime_slider: lifetime_slider.clone(),
+        rest_slider: rest_slider.clone(),
+        tumble_slider: tumble_slider.clone(),
+        kick_slider: kick_slider.clone(),
+        shape_toggles: shape_toggles.clone(),
+        suppress: suppress.clone(),
     };
-    refresh_configs(None);
-    config_dropdown.set_hexpand(true);
-    config_row.append(&config_dropdown);
+
+    // --- Select tab: one picture button per stored profile --------
+    let select_grid = Grid::new();
+    select_grid.set_column_homogeneous(true);
+    select_grid.set_column_spacing(6);
+    select_grid.set_row_spacing(6);
+    select_grid.set_margin_top(4);
+    select_grid.set_margin_bottom(4);
+    select_grid.set_margin_start(4);
+    select_grid.set_margin_end(4);
+    rebuild_select_grid(&select_grid, scene, &handles);
+    let select_scroll = ScrolledWindow::new();
+    select_scroll.set_child(Some(&select_grid));
+    select_scroll.set_propagate_natural_height(true);
+    select_scroll.set_max_content_height(360);
+    // The rotation timer fires the same switch the buttons run.
+    *scene.profile_switch.borrow_mut() = {
+        let scene = scene.clone();
+        let handles = handles.clone();
+        let grid = select_grid.clone();
+        Some(Rc::new(move |name: &str| switch_profile(&scene, name, &handles, &grid)) as Rc<dyn Fn(&str)>)
+    };
+
+    let config_row = gtk4::Box::new(Orientation::Horizontal, 4);
+    config_row.append(&name_entry);
     let save_button = Button::with_label("Save");
     save_button.connect_clicked({
         let scene = scene.clone();
         let name_entry = name_entry.clone();
-        let refresh_configs = refresh_configs.clone();
+        let select_grid = select_grid.clone();
+        let handles = handles.clone();
         move |_| {
             let text = name_entry.text();
             let name = if text.trim().is_empty() { "default".to_string() } else { text.to_string() };
@@ -328,53 +358,88 @@ pub fn build_controls_card(scene: &Scene) {
                     if let Err(error) = PhotoBookConfig::save_current_name(&name) {
                         warn!("current profile save failed: {error}");
                     }
-                    refresh_configs(Some(name));
+                    rebuild_select_grid(&select_grid, &scene, &handles);
                 }
                 Err(error) => warn!("config save failed: {error}"),
             }
         }
     });
     config_row.append(&save_button);
-    let handles = ControlsHandles {
-        name_entry: name_entry.clone(),
-        speed_scale: speed_scale.clone(),
-        count_slider: count_slider.clone(),
-        size_slider: size_slider.clone(),
-        lifetime_slider: lifetime_slider.clone(),
-        rest_slider: rest_slider.clone(),
-        tumble_slider: tumble_slider.clone(),
-        kick_slider: kick_slider.clone(),
-        shape_toggles: shape_toggles.clone(),
-        suppress: suppress.clone(),
-    };
-    let load_button = Button::with_label("Load");
-    load_button.connect_clicked({
+    body.append(&config_row);
+
+    // --- Rotation tab: automatic profile switching ----------------------
+    let rotation_page = gtk4::Box::new(Orientation::Vertical, 6);
+    rotation_page.set_margin_top(4);
+    rotation_page.set_margin_bottom(4);
+    rotation_page.set_margin_start(4);
+    rotation_page.set_margin_end(4);
+    let rotation_toggle = ToggleButton::with_label("Rotation");
+    rotation_toggle.set_tooltip_text(Some("Automatically switch profiles on a timer"));
+    rotation_toggle.set_active(scene.rotation.borrow().enabled);
+    rotation_toggle.connect_toggled({
         let scene = scene.clone();
-        let config_dropdown = config_dropdown.clone();
-        let handles = handles.clone();
-        move |_| {
-            let Some(model) = config_dropdown.model().and_downcast::<StringList>() else {
-                return;
-            };
-            let Some(name) = model.string(config_dropdown.selected()).map(|name| name.to_string()) else {
-                return;
-            };
-            let path = PhotoBookConfig::file_for(&name);
-            let config = match PhotoBookConfig::load(&path) {
-                Ok(config) => config,
-                Err(error) => {
-                    warn!(?path, "config load failed: {error}");
-                    return;
-                }
-            };
-            apply_config(&scene, &config, &handles);
-            if let Err(error) = PhotoBookConfig::save_current_name(&config.name) {
-                warn!("current profile save failed: {error}");
+        move |toggle| scene.rotation.borrow_mut().set_enabled(toggle.is_active(), Instant::now())
+    });
+    rotation_page.append(&rotation_toggle);
+
+    // The pick mode: a linked toggle group - exactly one is active.
+    let mode_row = gtk4::Box::new(Orientation::Horizontal, 0);
+    mode_row.add_css_class("linked");
+    let random_button = ToggleButton::with_label("Random");
+    let next_button = ToggleButton::with_label("Next");
+    random_button.set_hexpand(true);
+    next_button.set_hexpand(true);
+    random_button.set_group(Some(&next_button));
+    mode_row.append(&random_button);
+    mode_row.append(&next_button);
+    match scene.rotation.borrow().mode {
+        RotationMode::Random => random_button.set_active(true),
+        RotationMode::Next => next_button.set_active(true),
+    }
+    random_button.connect_toggled({
+        let scene = scene.clone();
+        move |toggle| {
+            if toggle.is_active() {
+                scene.rotation.borrow_mut().set_mode(RotationMode::Random);
             }
         }
     });
-    config_row.append(&load_button);
-    body.append(&config_row);
+    next_button.connect_toggled({
+        let scene = scene.clone();
+        move |toggle| {
+            if toggle.is_active() {
+                scene.rotation.borrow_mut().set_mode(RotationMode::Next);
+            }
+        }
+    });
+    rotation_page.append(&mode_row);
+
+    // The switch interval in minutes - 5 min to 24 h.
+    let interval_row = gtk4::Box::new(Orientation::Horizontal, 6);
+    let interval_label = Label::new(Some("Every min"));
+    interval_label.set_width_chars(10);
+    interval_label.set_xalign(0.0);
+    interval_row.append(&interval_label);
+    let interval_scale = Scale::with_range(Orientation::Horizontal, 5.0, 1440.0, 5.0);
+    interval_scale.set_hexpand(true);
+    interval_scale.set_draw_value(true);
+    interval_scale.set_digits(0);
+    interval_scale.set_value_pos(gtk4::PositionType::Top);
+    interval_scale.set_value(scene.rotation.borrow().interval.as_secs_f64() / 60.0);
+    for mark in [60.0, 240.0, 480.0, 720.0, 1440.0] {
+        interval_scale.add_mark(mark, gtk4::PositionType::Bottom, Some(&format!("{mark:.0}m")));
+    }
+    interval_scale.connect_value_changed({
+        let scene = scene.clone();
+        move |scale| {
+            scene
+                .rotation
+                .borrow_mut()
+                .set_interval(Duration::from_secs_f64(scale.value() * 60.0), Instant::now())
+        }
+    });
+    interval_row.append(&interval_scale);
+    rotation_page.append(&interval_row);
 
     // --- Debug tab: display/diagnostic toggles --------------------------
     let debug_page = gtk4::Box::new(Orientation::Vertical, 6);
@@ -407,10 +472,13 @@ pub fn build_controls_card(scene: &Scene) {
     });
     debug_page.append(&colliders_toggle);
 
-    // The card body: a notebook - "Profil" holds the book's controls,
-    // "Debug" the display/diagnostic toggles.
+    // The card body: a notebook - "Select" switches stored profiles,
+    // "Profil" holds the book's controls, "Rotation" the automatic
+    // switch, "Debug" the toggles.
     let notebook = gtk4::Notebook::new();
+    notebook.append_page(&select_scroll, Some(&Label::new(Some("Select"))));
     notebook.append_page(&body, Some(&Label::new(Some("Profil"))));
+    notebook.append_page(&rotation_page, Some(&Label::new(Some("Rotation"))));
     notebook.append_page(&debug_page, Some(&Label::new(Some("Debug"))));
 
     // The card: sticky, header drag, folded at start into the round
@@ -481,6 +549,130 @@ fn apply_config(scene: &Scene, config: &PhotoBookConfig, handles: &ControlsHandl
     *scene.background_path.borrow_mut() = config.background.clone();
     *scene.config.borrow_mut() = config.clone();
     debug!(name = %config.name, "config applied");
+}
+
+/// The Select-tab button's preview image: the profile's background,
+/// or the first photo in its folder - `None` when it has neither.
+fn profile_preview(config: &PhotoBookConfig) -> Option<PathBuf> {
+    if let Some(background) = &config.background {
+        return Some(background.clone());
+    }
+    config.image_folder.as_deref().and_then(|folder| image_files(folder).into_iter().next())
+}
+
+/// A Select-tab profile button: the profile's preview image fills it
+/// (a missing-image icon is the fallback) and the profile name sits
+/// centered on top - as text for the user and on the tooltip for
+/// `mark_active` to find the button again.
+fn profile_button(name: &str) -> Button {
+    let button = Button::new();
+    button.add_css_class("pb-profile");
+    button.set_tooltip_text(Some(name));
+    let preview = PhotoBookConfig::load(&PhotoBookConfig::file_for(name))
+        .ok()
+        .and_then(|config| profile_preview(&config));
+    let content: gtk4::Widget = match preview {
+        Some(path) => {
+            let picture = gtk4::Picture::for_filename(&path);
+            picture.set_content_fit(gtk4::ContentFit::Cover);
+            picture.set_can_shrink(true);
+            picture.set_size_request(160, 96);
+            picture.upcast()
+        }
+        None => {
+            let image = Image::from_icon_name("image-missing-symbolic");
+            image.set_size_request(160, 96);
+            image.set_pixel_size(32);
+            image.upcast()
+        }
+    };
+    let overlay = Overlay::new();
+    overlay.set_child(Some(&content));
+    let name_label = Label::new(Some(name));
+    name_label.set_halign(Align::Center);
+    name_label.set_valign(Align::Center);
+    name_label.add_css_class("pb-profile-name");
+    overlay.add_overlay(&name_label);
+    button.set_child(Some(&overlay));
+    button
+}
+
+/// Rebuilds the Select grid: one `profile_button` per stored profile,
+/// two per row, the active profile highlighted. Called at build and
+/// after every save - a new profile appears immediately.
+fn rebuild_select_grid(grid: &Grid, scene: &Scene, handles: &ControlsHandles) {
+    while let Some(child) = grid.first_child() {
+        grid.remove(&child);
+    }
+    let active = sanitize_name(&scene.config.borrow().name);
+    for (index, name) in PhotoBookConfig::stored_names().iter().enumerate() {
+        let button = profile_button(name);
+        if *name == active {
+            button.add_css_class("pb-active");
+        }
+        button.connect_clicked({
+            let scene = scene.clone();
+            let handles = handles.clone();
+            let grid = grid.clone();
+            let name = name.clone();
+            move |_| switch_profile(&scene, &name, &handles, &grid)
+        });
+        grid.attach(&button, (index % 2) as i32, (index / 2) as i32, 1, 1);
+    }
+}
+
+/// Switches to the stored profile `name`: quickens the old cards'
+/// expiry, applies the config, remembers it as `current` and updates
+/// the Select highlight. The Select buttons and the rotation timer
+/// share this path.
+fn switch_profile(scene: &Scene, name: &str, handles: &ControlsHandles, grid: &Grid) {
+    let path = PhotoBookConfig::file_for(name);
+    let config = match PhotoBookConfig::load(&path) {
+        Ok(config) => config,
+        Err(error) => {
+            warn!(?path, "config load failed: {error}");
+            return;
+        }
+    };
+    hasten_expiry(scene);
+    apply_config(scene, &config, handles);
+    if let Err(error) = PhotoBookConfig::save_current_name(&config.name) {
+        warn!("current profile save failed: {error}");
+    }
+    mark_active(grid, name);
+}
+
+/// Highlights the `name` profile's Select button and clears the
+/// marker off the rest - the profile name rides on the tooltip.
+fn mark_active(grid: &Grid, name: &str) {
+    let mut child = grid.first_child();
+    while let Some(widget) = child {
+        let next = widget.next_sibling();
+        if let Some(button) = widget.downcast_ref::<Button>() {
+            if button.tooltip_text().is_some_and(|text| text == name) {
+                button.add_css_class("pb-active");
+            } else {
+                button.remove_css_class("pb-active");
+            }
+        }
+        child = next;
+    }
+}
+
+/// Shortens the remaining lifetime of every unpinned photo card to a
+/// small random delay: a profile switch should feel quick, so the old
+/// profile's cards drift out one after another instead of living out
+/// their drawn lifetimes. `lifetime` shortens too - a suspended
+/// card's resume restarts `expires_at` from it.
+fn hasten_expiry(scene: &Scene) {
+    let now = Instant::now();
+    for photo in scene.photos.borrow_mut().values_mut() {
+        if photo.card.sticky() {
+            continue;
+        }
+        photo.lifetime = photo.lifetime.min(Duration::from_secs_f64(gtk4::glib::random_double_range(1.0, 4.0)));
+        photo.expires_at = photo.expires_at.min(now + photo.lifetime);
+    }
 }
 
 /// The round button the folded controls card collapses into; a click

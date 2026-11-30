@@ -145,5 +145,8 @@ pub const CSS: &str = "
 .pb-satellite:hover { opacity: 1.0; }
 .pb-satellite.pb-pinned { opacity: 0.9; background: #f6d32d; color: #1a1a1a; }
 .pb-round { border-radius: 50%; min-width: 46px; min-height: 46px; padding: 0; }
+.pb-profile { padding: 0; }
+.pb-profile.pb-active { outline: 3px solid #f6d32d; outline-offset: -3px; }
+.pb-profile-name { background: alpha(black, 0.55); color: white; font-weight: bold; padding: 2px 10px; border-radius: 8px; }
 window.pb-transparent { background-color: transparent; }
 ";

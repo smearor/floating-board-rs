@@ -4,6 +4,8 @@ use crate::photo_book::PhotoBookArgs;
 use crate::photo_book::PhotoBookConfig;
 use crate::photo_book::PhotoCard;
 use crate::photo_book::Population;
+use crate::photo_book::ProfileRotation;
+use crate::photo_book::config::sanitize_name;
 use crate::photo_book::frame_style;
 use crate::photo_book::photo_card::spawn_photo_card;
 use floating_board::Card;
@@ -23,6 +25,11 @@ use std::rc::Rc;
 use std::time::Instant;
 use tracing::debug;
 use tracing::warn;
+
+/// The wired profile-switch call: loads the named profile, quickens
+/// the live cards' expiry and applies the config - shared by the
+/// Select buttons and the rotation timer.
+pub type ProfileSwitch = Rc<dyn Fn(&str)>;
 
 /// The photo-book scene: window, board, background picture and the
 /// shared `Rc<RefCell<..>>` state the controls card, the spawner and
@@ -57,6 +64,13 @@ pub struct Scene {
     /// The controls card - set by `build_controls_card`; the
     /// transparent mode's input region must always include it.
     pub controls_card: Rc<RefCell<Option<Card>>>,
+    /// The profile rotation driver - armed/disarmed by the Rotation
+    /// tab, polled in `tick`.
+    pub rotation: Rc<RefCell<ProfileRotation>>,
+    /// The wired profile-switch handler - the Select tab's buttons
+    /// and the rotation timer share it; `build_controls_card`
+    /// installs it.
+    pub profile_switch: Rc<RefCell<Option<ProfileSwitch>>>,
     /// Transparent mode (`--transparent`): no background image and
     /// the input region tracks the cards instead of the window.
     pub transparent: bool,
@@ -138,6 +152,8 @@ impl Scene {
             satellites_open: Rc::new(Cell::new(false)),
             config,
             controls_card: Rc::new(RefCell::new(None)),
+            rotation: Rc::new(RefCell::new(ProfileRotation::new())),
+            profile_switch: Rc::new(RefCell::new(None)),
             transparent: args.transparent,
         };
         {
@@ -211,6 +227,18 @@ impl Scene {
         };
         if spawn_due {
             spawn_photo_card(self);
+        }
+        // The profile rotation fires a Select-style switch when due.
+        let rotation_due = {
+            let names = PhotoBookConfig::stored_names();
+            let current = sanitize_name(&self.config.borrow().name);
+            self.rotation.borrow_mut().due(now, &names, &current)
+        };
+        if let Some(name) = rotation_due
+            && let Some(switch) = self.profile_switch.borrow().clone()
+        {
+            debug!(profile = %name, "rotation switch");
+            switch(&name);
         }
         if self.transparent {
             self.sync_input_region();

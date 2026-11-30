@@ -14,6 +14,8 @@ pub mod photo_card;
 pub mod population;
 pub mod range;
 pub mod range_slider;
+pub mod rotation;
+pub mod rotation_mode;
 pub mod scene;
 pub mod seconds;
 
@@ -29,6 +31,8 @@ pub use photo_card::PhotoCard;
 pub use population::Population;
 pub use range::Range;
 pub use range_slider::RangeSlider;
+pub use rotation::ProfileRotation;
+pub use rotation_mode::RotationMode;
 pub use scene::Scene;
 pub use seconds::Seconds;
 

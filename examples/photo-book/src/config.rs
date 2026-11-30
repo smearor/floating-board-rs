@@ -142,8 +142,9 @@ impl PhotoBookConfig {
 
 /// A file-stem-safe config name: ASCII alphanumerics, `-` and `_` pass
 /// through, everything else folds to `_`; an empty result falls back
-/// to `config`.
-fn sanitize_name(name: &str) -> String {
+/// to `config`. `stored_names` returns these stems - compare profiles
+/// by stem, not by display name.
+pub fn sanitize_name(name: &str) -> String {
     let stem: String = name
         .trim()
         .chars()
