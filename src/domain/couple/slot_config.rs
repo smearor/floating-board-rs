@@ -1,3 +1,4 @@
+use crate::domain::LinkKind;
 use crate::domain::SlotPlacement;
 use crate::domain::SlotPolarity;
 
@@ -14,6 +15,11 @@ pub struct SlotConfig {
     /// Matching rule against the partner slot; `Neutral` accepts everything.
     #[cfg_attr(feature = "serde", serde(default))]
     pub polarity: SlotPolarity,
+    /// The [`LinkKind`](crate::domain::LinkKind) a coupling on this slot
+    /// forms. Snap commits take the kind only when *both* slots declare
+    /// the same one - a mismatch falls back to `Rigid`.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub kind: LinkKind,
 }
 
 impl SlotConfig {
@@ -22,11 +28,17 @@ impl SlotConfig {
         Self {
             placement,
             polarity: SlotPolarity::Neutral,
+            kind: LinkKind::Rigid,
         }
     }
 
     /// Returns the slot with the given polarity gate.
     pub fn with_polarity(self, polarity: SlotPolarity) -> Self {
         Self { polarity, ..self }
+    }
+
+    /// Returns the slot declaring the given link kind.
+    pub fn with_kind(self, kind: LinkKind) -> Self {
+        Self { kind, ..self }
     }
 }

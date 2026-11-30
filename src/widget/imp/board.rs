@@ -3,6 +3,7 @@ use crate::domain::CardId;
 use crate::domain::CoupleGraph;
 use crate::domain::FrameStamp;
 use crate::domain::GenerationCounter;
+use crate::domain::LinkId;
 use crate::domain::SeatAnchor;
 use crate::domain::SequenceNumber;
 use crate::widget::board::FloatingBoard;
@@ -36,6 +37,7 @@ use smearor_commons_geometry::Vec2;
 use smearor_commons_layout::View;
 use smearor_commons_layout::WorkspaceSize;
 use smearor_commons_physics::BodyId;
+use smearor_commons_physics::JointId;
 use smearor_commons_physics::World;
 use std::cell::Cell;
 use std::cell::OnceCell;
@@ -110,6 +112,13 @@ pub struct FloatingBoardImpl {
     /// Bounds the current walls were built around - `None` while no
     /// walls exist (degenerate or `Infinite` workspace).
     pub sim_wall_bounds: Cell<Option<Rect<Pixels>>>,
+    /// Physics `Joint`s mirroring the graph's non-`Rigid` links -
+    /// `Elastic`/`Hinge`/`Slide` hand their constraint to the world,
+    /// `Rigid` links stay with the velocity servo.
+    pub sim_joints: RefCell<BTreeMap<LinkId, JointId>>,
+    /// Whether the snap overlay strokes each group's convex-hull
+    /// silhouette - `FloatingBoard::set_group_overlay`.
+    pub group_overlay: Cell<bool>,
     /// The coupling graph: cards' slots, links and the groups they form.
     /// Pure data - the board owns the geometry and signals.
     pub(crate) couples: RefCell<CoupleGraph>,
@@ -140,10 +149,12 @@ impl Default for FloatingBoardImpl {
             view_rotate_delta: Cell::new(RotationRad::ZERO),
             seat_anchor: Cell::new(SeatAnchor::default()),
             sim: RefCell::new(World::default()),
-            sim_config: Cell::new(crate::domain::SimConfig::default()),
+            sim_config: Cell::new(SimConfig::default()),
             sim_last_frame: Cell::new(FrameStamp::ZERO),
             sim_walls: RefCell::new(Vec::new()),
             sim_wall_bounds: Cell::new(None),
+            sim_joints: RefCell::new(BTreeMap::new()),
+            group_overlay: Cell::new(true),
             couples: RefCell::new(CoupleGraph::default()),
             snap_drag: RefCell::new(None),
             slot_overlay: OnceCell::new(),
