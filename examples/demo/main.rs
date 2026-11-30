@@ -94,7 +94,7 @@ use table::marker_position;
 use table::next_user;
 use table::seat_badge_markup;
 use table::seat_for_point;
-use tracing::info;
+use tracing::debug;
 use tracing_subscriber::EnvFilter;
 
 /// Interactive test application for the floating board.
@@ -169,7 +169,7 @@ fn build_ui(application: &gtk4::Application, layer: Option<SmearorLayer>) {
             .surface()
             .and_then(|surface| surface.display().monitor_at_surface(&surface))
             .map(|monitor| (monitor.geometry(), monitor.scale_factor(), monitor.width_mm(), monitor.height_mm()));
-        info!(scale_factor = window.scale_factor(), monitor = ?monitor, "demo display");
+        debug!(scale_factor = window.scale_factor(), monitor = ?monitor, "demo display");
     });
 
     // --- Bottom layer: ordinary application content -------------------------
@@ -1205,7 +1205,7 @@ minimize docked below, star = custom
                     let _ = board.set_card_sticky(&id, button.is_active());
                 });
             }
-            info!(card = %id, shape = ?shape, "dynamic card added");
+            debug!(card = %id, shape = ?shape, "dynamic card added");
         }) as Rc<dyn Fn(CardShape)>
     };
     for (button, shape) in [
@@ -1250,7 +1250,7 @@ minimize docked below, star = custom
                 let window = button.root().and_then(|root| root.downcast::<gtk4::Window>().ok());
                 gtk4::glib::MainContext::default().spawn_local(async move {
                     if let Ok(file) = dialog.open_future(window.as_ref()).await {
-                        info!(file = ?file.path(), "video file chosen");
+                        debug!(file = ?file.path(), "video file chosen");
                         video.set_file(Some(&file));
                     }
                 });
@@ -1444,7 +1444,7 @@ minimize docked below, star = custom
             let layout = board.layout_snapshot();
             match serde_json::to_string_pretty(&layout) {
                 Ok(json) => {
-                    info!("layout snapshot:\n{json}");
+                    debug!("layout snapshot:\n{json}");
                     status.set_text(&format!("Snapshot saved ({} cards).", layout.len()));
                 }
                 Err(error) => status.set_text(&format!("Snapshot failed: {error}")),
@@ -1467,7 +1467,7 @@ minimize docked below, star = custom
         });
     }
 
-    content_button.connect_clicked(|_| info!("content button clicked - the gesture fell through the card layer"));
+    content_button.connect_clicked(|_| debug!("content button clicked - the gesture fell through the card layer"));
 
     // --- Live signal feedback ------------------------------------------------
     {
@@ -1631,16 +1631,16 @@ minimize docked below, star = custom
     }
     for id in [controls_id, info_id, display_id, parameters_id] {
         if let Ok(card) = board.card(&id) {
-            card.connect_closure("card-moved", false, closure_local!(move |card: floating_board::Card| info!(card = %card.id(), "card-moved")));
+            card.connect_closure("card-moved", false, closure_local!(move |card: floating_board::Card| debug!(card = %card.id(), "card-moved")));
             card.connect_closure(
                 "card-rotated",
                 false,
-                closure_local!(move |card: floating_board::Card| info!(card = %card.id(), "card-rotated")),
+                closure_local!(move |card: floating_board::Card| debug!(card = %card.id(), "card-rotated")),
             );
             card.connect_closure(
                 "card-folded",
                 false,
-                closure_local!(move |card: floating_board::Card| info!(card = %card.id(), folded = card.folded(), "card-folded")),
+                closure_local!(move |card: floating_board::Card| debug!(card = %card.id(), folded = card.folded(), "card-folded")),
             );
         }
     }
@@ -1865,7 +1865,7 @@ fn wire_sim_signals(card: &floating_board::Card) {
         "card-bumped",
         false,
         closure_local!(|card: floating_board::Card| {
-            info!(card = %card.id(), "card-bumped");
+            debug!(card = %card.id(), "card-bumped");
             card.add_css_class("floating-card-bumped");
             gtk4::glib::timeout_add_local_once(std::time::Duration::from_millis(150), move || {
                 card.remove_css_class("floating-card-bumped");

@@ -2977,7 +2977,7 @@ impl FloatingBoard {
                 // Diagnostic: two TouchBegins for one physical contact
                 // (slot + emulated/pointer dupe) would look identical
                 // here - sequence address + device distinguishes them.
-                info!(card = %id, sequence = ?sequence, "quad touch begin");
+                debug!(card = %id, sequence = ?sequence, "quad touch begin");
                 {
                     let cards = self.imp().cards.borrow();
                     if let Some(entry) = cards.get(id)
@@ -3092,7 +3092,7 @@ impl FloatingBoard {
                 before - touches.len()
             };
             if pruned > 0 {
-                info!(card = %id, pruned, "quad touches pruned (claimed or stale)");
+                debug!(card = %id, pruned, "quad touches pruned (claimed or stale)");
                 if entry.quad_touches.borrow().len() >= QUAD_MIN_POINTS {
                     self.refresh_quad_baseline(entry);
                 } else if let Some(baseline) = entry.quad_baseline.borrow_mut().take() {
@@ -3123,7 +3123,7 @@ impl FloatingBoard {
                 entry.claimed.borrow_mut().remove(sequence);
                 touches.len()
             };
-            info!(card = %id, active, "quad touch released");
+            debug!(card = %id, active, "quad touch released");
             if active >= QUAD_MIN_POINTS {
                 // A finger left while the transform is still running: snap a
                 // fresh baseline so the remaining fingers continue smoothly.
@@ -3173,9 +3173,9 @@ impl FloatingBoard {
             });
             touches.len()
         };
-        info!(active, point = ?point, "quad touch activated");
+        debug!(active, point = ?point, "quad touch activated");
         if active == QUAD_MIN_POINTS {
-            info!("quad transform active - denying card drag and click");
+            debug!("quad transform active - denying card drag and click");
             if let Some(card_drag) = card_drag {
                 deny_gesture(card_drag);
             }
@@ -3231,7 +3231,7 @@ impl FloatingBoard {
             return;
         }
         let (moved, rotated, scaled) = previous.as_ref().map(|b| (b.moved, b.rotated, b.scaled)).unwrap_or_default();
-        info!(points = ?points, position = ?entry.position.get(), scale = entry.scale.get().value(), rotation_deg = entry.rotation.get().to_degrees(), "quad baseline snapshot");
+        debug!(points = ?points, position = ?entry.position.get(), scale = entry.scale.get().value(), rotation_deg = entry.rotation.get().to_degrees(), "quad baseline snapshot");
         let members = self.quad_members(entry, previous.as_ref());
         if let Some(previous) = &previous {
             // Members that dropped out of the snapshot release their pin.
