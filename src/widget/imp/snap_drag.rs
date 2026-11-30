@@ -42,6 +42,14 @@ pub(crate) struct SnapDrag {
     /// budget the link constraint may spend on the dragged
     /// component's links, grown at bounded acceleration per tick.
     pub follow_budget: f64,
+    /// The gesture ended while a snap candidate rode the dock servo:
+    /// the pull-in outlives the drag and commits when the pair
+    /// physically seats - `SNAP_PULL_TIMEOUT` caps the grace period.
+    pub released: Option<Instant>,
+    /// The gesture delta last applied to the dragged card - needed to
+    /// re-anchor `drag_start` when a mid-drag pull-in commits, so the
+    /// card does not teleport back to the pointer.
+    pub last_delta: Vec2<Pixels>,
 }
 
 /// The nearest free-slot pair between the dragged card and another card's

@@ -263,6 +263,12 @@ const SNAP_KINEMATIC_PULL: f64 = 0.12;
 /// an angled approach does not bump the target away first.
 const SNAP_FIELD_RATIO: f64 = 2.5;
 
+/// Grace period for a released pull-in: after the gesture ends the
+/// dock servo keeps the candidate alive this long to finish the
+/// physical seat - never seating (obstacle between the slots, the
+/// card flung away on release) drops the pair unlinked.
+const SNAP_PULL_TIMEOUT: Duration = Duration::from_millis(1500);
+
 /// Velocity servo of the permanent link constraint (1/s): desired
 /// closing speed proportional to the anchor gap. Linked cards behave
 /// like one rigid body - each anchor chases its partner.
@@ -1408,15 +1414,21 @@ impl FloatingBoard {
             let rotation = entry.rotation.get();
             let anchor_a = Vec2::from(*position) + rotate_vec(offset_a * entry.scale.get().value(), rotation);
             let normal_a = (rotation + normal_a).normalized();
+            // The impulse pull-in (`sim_snap_attraction`) owns the
+            // docked approach while the sim runs - the pose tween only
+            // serves as the kinematic fallback.
+            let pull_in = self.sim_pull_in(entry);
             if candidate.distance <= snap.orientation_radius.as_f64() {
                 // Orientation stage: ease toward antiparallel normals
                 // (a fraction per update) instead of a hard snap -
                 // the card settles into dock orientation.
                 let theta = signed_arc(anchor_b.1 + RotationRad::HALF_TURN - normal_a) * SNAP_ALIGN_GAIN;
-                *position = CardPosition::from(anchor_b.0 + rotate_vec(Vec2::from(*position) - anchor_a, theta));
-                *rotation_delta = theta;
+                if !pull_in {
+                    *position = CardPosition::from(anchor_b.0 + rotate_vec(Vec2::from(*position) - anchor_a, theta));
+                    *rotation_delta = theta;
+                }
                 aligned = true;
-            } else {
+            } else if !pull_in {
                 // Translation stage: close the gap between the slots.
                 *position = CardPosition::from(Vec2::from(*position) + (anchor_b.0 - anchor_a));
             }
@@ -3460,6 +3472,8 @@ impl FloatingBoard {
                     locked: self.imp().couples.borrow().group_locked(id),
                     follow_velocity: Vec2::ZERO,
                     follow_budget: LINK_CONSTRAINT_MAX_SPEED * 0.2,
+                    released: None,
+                    last_delta: Vec2::ZERO,
                 }));
                 self.queue_slot_overlay();
             }
@@ -3488,14 +3502,22 @@ impl FloatingBoard {
             let mut rotation_delta = RotationRad::ZERO;
             self.update_snap_drag(id, entry, gesture, &mut position, &mut rotation_delta, &mut torn_links);
             trace!(card = %id, delta = ?delta, position = ?(position.x().as_f64(), position.y().as_f64()), "drag update");
-            entry.position.set(position);
-            self.apply_position(entry);
-            if rotation_delta != RotationRad::ZERO {
-                let rendered = entry.rotation.get() + rotation_delta + self.card_view(entry).rotation;
-                entry.rotation_widget.set_rotation(SmearorRotation::from(rendered));
+            if let Some(drag) = self.imp().snap_drag.borrow_mut().as_mut().filter(|drag| drag.dragged == *id) {
+                drag.last_delta = delta;
             }
-            if entry.config.bounds_mode == BoundsMode::Contained {
-                self.clamp_entry(entry);
+            // Under the impulse pull-in the body owns the pose: the
+            // gesture still evaluates candidates and tears links, but
+            // the card renders where the servo puts it.
+            if !self.sim_pull_in(entry) {
+                entry.position.set(position);
+                self.apply_position(entry);
+                if rotation_delta != RotationRad::ZERO {
+                    let rendered = entry.rotation.get() + rotation_delta + self.card_view(entry).rotation;
+                    entry.rotation_widget.set_rotation(SmearorRotation::from(rendered));
+                }
+                if entry.config.bounds_mode == BoundsMode::Contained {
+                    self.clamp_entry(entry);
+                }
             }
             self.track_sim_velocity(entry, gesture);
         }
@@ -3511,7 +3533,23 @@ impl FloatingBoard {
 
     fn on_card_drag_end(&self, id: &CardId, gesture: &GestureDrag, offset: Vec2<Pixels>) {
         self.on_card_drag_update(id, gesture, offset);
-        let snap = self.imp().snap_drag.borrow_mut().take();
+        // An engaged pull-in outlives the gesture: `snap_drag` stays
+        // for the dock servo, which finishes the physical seat and
+        // commits it (or drops the pair on `SNAP_PULL_TIMEOUT`).
+        let pull_in = {
+            let cards = self.imp().cards.borrow();
+            cards.get(id).is_some_and(|entry| self.sim_pull_in(entry))
+        };
+        let snap = match pull_in {
+            true => {
+                let kept = self.imp().snap_drag.borrow().clone();
+                if let Some(drag) = self.imp().snap_drag.borrow_mut().as_mut() {
+                    drag.released = Some(Instant::now());
+                }
+                kept
+            }
+            false => self.imp().snap_drag.borrow_mut().take(),
+        };
         if let Some(drag) = &snap {
             let cards = self.imp().cards.borrow();
             for peer in &drag.peers {
@@ -3549,7 +3587,8 @@ impl FloatingBoard {
         // held it into place), then every other coincident slot pair -
         // a vertex-docked card can close two links at once (the hex
         // pocket). `couple` re-verifies and rejects stale candidates.
-        if let Some(drag) = snap.filter(|drag| drag.dragged == *id) {
+        // A sim pull-in defers this to the dock servo's seat check.
+        if !pull_in && let Some(drag) = snap.filter(|drag| drag.dragged == *id) {
             let mut pairs: Vec<(SlotIndex, CardId, SlotIndex, LinkKind)> = Vec::new();
             if let Some(candidate) = &drag.candidate {
                 pairs.push((
@@ -4872,6 +4911,7 @@ impl FloatingBoard {
         let mut changed = false;
         let mut bumped = Vec::new();
         let mut settled = Vec::new();
+        let mut snap_seated = None;
         {
             let cards = self.imp().cards.borrow();
             for entry in cards.values() {
@@ -4880,7 +4920,7 @@ impl FloatingBoard {
             self.sim_sync_walls(&mut sim);
             if dt > Duration::ZERO {
                 self.sim_sync_joints(&mut sim, &cards);
-                self.sim_snap_attraction(&mut sim, &cards);
+                snap_seated = self.sim_snap_attraction(&mut sim, &cards);
                 self.sim_link_constraints(&mut sim, &cards, dt);
                 sim.step(dt);
             }
@@ -4933,6 +4973,9 @@ impl FloatingBoard {
             }
         }
         drop(sim);
+        if let Some((card_a, candidate)) = snap_seated {
+            self.snap_commit_pull_in(&card_a, &candidate);
+        }
         for card in bumped {
             card.emit_card_bumped();
         }
@@ -4994,31 +5037,48 @@ impl FloatingBoard {
     /// side's impulse is divided by its component's member count, so
     /// docking against an existing group pulls gently - the link
     /// constraint inside the group redistributes the pull.
-    fn sim_snap_attraction(&self, sim: &mut World<Pixels>, cards: &std::cell::Ref<'_, std::collections::BTreeMap<CardId, CardEntry>>) {
-        let Some(drag) = self.imp().snap_drag.borrow().clone() else {
-            return;
-        };
-        let Some(entry) = cards.get(&drag.dragged) else {
-            return;
-        };
+    /// Pulls the engaged pair together and returns the seated pair to
+    /// commit - `Some((dragged, candidate))` once the anchors satisfy
+    /// the kind's coincidence test. A released pull-in (`released`
+    /// set) keeps serving until the seat lands, the pair leaves the
+    /// field, or `SNAP_PULL_TIMEOUT` expires - the latter two drop the
+    /// drag state entirely.
+    fn sim_snap_attraction(
+        &self,
+        sim: &mut World<Pixels>,
+        cards: &std::cell::Ref<'_, std::collections::BTreeMap<CardId, CardEntry>>,
+    ) -> Option<(CardId, SnapCandidate)> {
+        let drag = self.imp().snap_drag.borrow().clone()?;
+        if let Some(released) = drag.released
+            && released.elapsed() > SNAP_PULL_TIMEOUT
+        {
+            debug!(card = %drag.dragged, "pull-in timed out unseated");
+            self.imp().snap_drag.borrow_mut().take();
+            return None;
+        }
+        let entry = cards.get(&drag.dragged)?;
         let Some(candidate) = self.snap_candidate(&drag.dragged, entry, &entry.position.get()) else {
-            return;
+            if drag.released.is_some() {
+                self.imp().snap_drag.borrow_mut().take();
+            }
+            return None;
         };
         let field = entry.config.couple_ops.snap.radius.as_f64() * SNAP_FIELD_RATIO;
         if candidate.distance > field {
-            return;
+            if drag.released.is_some() {
+                self.imp().snap_drag.borrow_mut().take();
+            }
+            return None;
         }
-        let Some(target) = cards.get(&candidate.card_b) else {
-            return;
-        };
+        let target = cards.get(&candidate.card_b)?;
         if target.sticky.get() != entry.sticky.get() {
-            return;
+            return None;
         }
         let (Ok((offset_a, normal_a)), Ok((offset_b, normal_b))) = (
             self.slot_local_geometry(&drag.dragged, entry, candidate.slot_a),
             self.slot_local_geometry(&candidate.card_b, target, candidate.slot_b),
         ) else {
-            return;
+            return None;
         };
         let normal_a = (entry.rotation.get() + normal_a).normalized();
         let normal_b = (target.rotation.get() + normal_b).normalized();
@@ -5081,6 +5141,56 @@ impl FloatingBoard {
             }
         }
         drop(couples);
+        // Seat: the anchors the servo just pulled together satisfy the
+        // kind's constraint - the same coincidence test `couple` makes.
+        // The gesture-side `drag.candidate` gates the commit so a
+        // rejected pair is not retried every tick.
+        let kind = self.slot_link_kind(&drag.dragged, candidate.slot_a, &candidate.card_b, candidate.slot_b);
+        let distance = (anchors[1] - anchors[0]).magnitude().as_f64();
+        let coincident = distance <= COUPLE_COINCIDENCE.as_f64();
+        let antiparallel = signed_arc(normal_b + RotationRad::HALF_TURN - normal_a).as_f64().abs() <= COUPLE_ALIGNMENT.as_f64();
+        let seated = match kind {
+            LinkKind::Elastic(..) => (distance - kind.rest_gap().as_f64()).abs() <= COUPLE_COINCIDENCE.as_f64(),
+            LinkKind::Hinge => coincident,
+            _ => coincident && antiparallel,
+        };
+        match seated && drag.candidate.is_some() {
+            true => Some((drag.dragged.clone(), candidate)),
+            false => None,
+        }
+    }
+
+    /// Commits the slot pair a pull-in seated physically - contact,
+    /// not tween. A mid-drag commit re-anchors `drag_start` onto the
+    /// docked pose so the card does not teleport to the pointer when
+    /// it goes kinematic again; a released commit ends the deferred
+    /// drag state. Rejection consumes the engagement: mid-drag the
+    /// card falls back to the pointer, released the pull-in gives up.
+    fn snap_commit_pull_in(&self, card_a: &CardId, candidate: &SnapCandidate) {
+        let kind = self.slot_link_kind(card_a, candidate.slot_a, &candidate.card_b, candidate.slot_b);
+        if let Err(error) = self.couple_kind(card_a, candidate.slot_a, &candidate.card_b, candidate.slot_b, kind) {
+            debug!(card = %card_a, %error, "pull-in commit rejected");
+        }
+        let released = {
+            let mut guard = self.imp().snap_drag.borrow_mut();
+            match guard.as_mut().filter(|drag| drag.dragged == *card_a) {
+                Some(drag) => {
+                    let released = drag.released.is_some();
+                    if !released {
+                        drag.candidate = None;
+                        let cards = self.imp().cards.borrow();
+                        if let Some(entry) = cards.get(card_a) {
+                            entry.drag_start.set(CardPosition::from(Vec2::from(entry.position.get()) - drag.last_delta));
+                        }
+                    }
+                    released
+                }
+                None => true,
+            }
+        };
+        if released {
+            self.imp().snap_drag.borrow_mut().take();
+        }
     }
 
     /// The constraint share one endpoint carries: `0.5` when the
@@ -5513,8 +5623,25 @@ impl FloatingBoard {
     /// Whether an external owner drives the card's pose right now - a
     /// drag/resize/rotate owner counter, an active quad transform or
     /// an in-flight glide. Owned cards run `Kinematic`.
+    /// `true` while the dragged card's engaged snap candidate rides
+    /// the dock servo: sim enabled and the card not sticky (sticky
+    /// bodies are `Static` regardless). The impulse pull-in replaces
+    /// the drag's pose tween - the card stays `Dynamic` so the
+    /// servo's impulses seat it physically and collisions along the
+    /// approach actually resolve.
+    fn sim_pull_in(&self, entry: &CardEntry) -> bool {
+        self.sim_config().enabled
+            && !entry.sticky.get()
+            && self
+                .imp()
+                .snap_drag
+                .borrow()
+                .as_ref()
+                .is_some_and(|drag| drag.dragged == entry.card.id() && drag.candidate.is_some())
+    }
+
     fn sim_owned(&self, entry: &CardEntry) -> bool {
-        entry.pose_owners.get() > 0 || entry.quad_baseline.borrow().is_some() || entry.glide_target.get().is_some()
+        !self.sim_pull_in(entry) && (entry.pose_owners.get() > 0 || entry.quad_baseline.borrow().is_some() || entry.glide_target.get().is_some())
     }
 
     /// The body pose matching the card: workspace position and
