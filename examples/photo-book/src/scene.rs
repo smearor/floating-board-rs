@@ -156,8 +156,8 @@ impl Scene {
     }
 
     /// Installs the tick driver - patrol, expiry, pie refresh and the
-    /// population spawn poll. The first ticks also spawn the initial
-    /// population (a deficit under `min` spawns immediately).
+    /// population spawn poll. The governor's warmup holds the first
+    /// spawns back, then the initial population trickles in paced.
     pub fn start(&self) {
         let scene = self.clone();
         self.board.add_tick_callback(move |_, _| {
