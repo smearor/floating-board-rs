@@ -7,7 +7,8 @@ use std::path::Path;
 /// lands as a box-size texture instead of a full-res one. `None` on
 /// any probe or decode failure.
 pub async fn scaled_cover_texture(path: &Path, target_width: i32, target_height: i32) -> Option<gtk4::gdk::Texture> {
-    let (_, natural_width, natural_height) = gdk_pixbuf::Pixbuf::file_info(path)?;
+    let size = imagesize::size(path).ok()?;
+    let (natural_width, natural_height) = (size.width as i32, size.height as i32);
     if natural_width <= 0 || natural_height <= 0 {
         return None;
     }

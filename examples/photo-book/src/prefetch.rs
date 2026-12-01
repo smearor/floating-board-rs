@@ -100,8 +100,9 @@ async fn decode_prefetched(path: &Path, edge: f64) -> Option<Prefetched> {
     let header_path = path.to_path_buf();
     let natural = gtk4::gio::spawn_blocking(move || {
         tracing::debug_span!("header_probe").in_scope(|| {
-            gdk_pixbuf::Pixbuf::file_info(&header_path)
-                .map(|(_format, width, height)| (f64::from(width), f64::from(height)))
+            imagesize::size(&header_path)
+                .ok()
+                .map(|size| (size.width as f64, size.height as f64))
                 .filter(|(width, height)| *width > 0.0 && *height > 0.0)
         })
     })
