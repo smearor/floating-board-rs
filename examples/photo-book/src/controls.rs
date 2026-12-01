@@ -7,6 +7,8 @@ use crate::photo_book::Seconds;
 use crate::photo_book::config::sanitize_name;
 use crate::photo_book::image_pool::image_files;
 use crate::photo_book::range_slider::range_slider;
+use crate::photo_book::scaled_texture::scaled_cover_texture;
+use crate::photo_book::scene::DEFAULT_FPS;
 use floating_board::BoundsMode;
 use floating_board::Card;
 use floating_board::CardAnchor;
@@ -493,6 +495,28 @@ pub fn build_controls_card(scene: &Scene) {
         move |toggle| board.set_debug_colliders(toggle.is_active())
     });
     debug_page.append(&colliders_toggle);
+    // FPS ceiling: retunes the scene tick and the board sim's
+    // `min_frame_dt` live - the repaints quantize to the same cap.
+    let fps_row = gtk4::Box::new(Orientation::Horizontal, 6);
+    let fps_label = Label::new(Some("FPS"));
+    fps_label.set_width_chars(10);
+    fps_label.set_xalign(0.0);
+    fps_row.append(&fps_label);
+    let fps_scale = Scale::with_range(Orientation::Horizontal, 10.0, 120.0, 5.0);
+    fps_scale.set_hexpand(true);
+    fps_scale.set_draw_value(true);
+    fps_scale.set_digits(0);
+    fps_scale.set_value_pos(gtk4::PositionType::Top);
+    fps_scale.set_value(DEFAULT_FPS);
+    for mark in [15.0, 30.0, 60.0, 120.0] {
+        fps_scale.add_mark(mark, gtk4::PositionType::Bottom, Some(&format!("{mark}")));
+    }
+    fps_scale.connect_value_changed({
+        let scene = scene.clone();
+        move |scale| scene.set_fps(scale.value())
+    });
+    fps_row.append(&fps_scale);
+    debug_page.append(&fps_row);
 
     // The card body: a notebook - "Select" switches stored profiles,
     // "Profil" holds the book's controls, "Rotation" the automatic
@@ -595,6 +619,11 @@ fn profile_preview(config: &PhotoBookConfig) -> Option<PathBuf> {
     config.image_folder.as_deref().and_then(|folder| image_files(folder).into_iter().next())
 }
 
+/// Twice the 160×96 button request, so scale-2 displays stay sharp.
+const PREVIEW_WIDTH: i32 = 320;
+/// See `PREVIEW_WIDTH`.
+const PREVIEW_HEIGHT: i32 = 192;
+
 /// A Select-tab profile button: the profile's preview image fills it
 /// (a missing-image icon is the fallback) and the profile name sits
 /// centered on top - as text for the user and on the tooltip for
@@ -608,10 +637,23 @@ fn profile_button(name: &str) -> Button {
         .and_then(|config| profile_preview(&config));
     let content: gtk4::Widget = match preview {
         Some(path) => {
-            let picture = gtk4::Picture::for_filename(&path);
+            // Empty picture first: a `for_filename` decode pins the
+            // image's full pixel size as a texture (~100 MB for a
+            // 24 MP photo) per profile button. The scaled decode lands
+            // async at preview cover size instead.
+            let picture = gtk4::Picture::new();
             picture.set_content_fit(gtk4::ContentFit::Cover);
             picture.set_can_shrink(true);
             picture.set_size_request(160, 96);
+            gtk4::glib::MainContext::default().spawn_local({
+                let picture = picture.clone();
+                async move {
+                    let Some(texture) = scaled_cover_texture(&path, PREVIEW_WIDTH, PREVIEW_HEIGHT).await else {
+                        return;
+                    };
+                    picture.set_paintable(Some(&texture));
+                }
+            });
             picture.upcast()
         }
         None => {

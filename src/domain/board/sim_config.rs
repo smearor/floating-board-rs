@@ -45,6 +45,13 @@ pub struct SimConfig {
     /// Longest `dt` one sim tick integrates - frame stalls beyond this
     /// are dropped instead of tunneling cards through each other.
     pub max_frame_dt: Duration,
+    /// Shortest interval between two sim steps - frames arriving
+    /// faster are skipped. `Duration::ZERO` (default) steps every
+    /// frame; a nonzero value caps the step rate, which quantizes
+    /// pose write-backs - and with them the repaint frequency - to
+    /// that ceiling.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub min_frame_dt: Duration,
 }
 
 impl Default for SimConfig {
@@ -63,6 +70,7 @@ impl Default for SimConfig {
             wall_material: Material::new(Fraction::new(0.3), Friction::new(0.5), Damping::ZERO),
             wall_thickness: Distance::new(400.0),
             max_frame_dt: Duration::from_millis(50),
+            min_frame_dt: Duration::ZERO,
         }
     }
 }

@@ -16,6 +16,7 @@ pub mod range;
 pub mod range_slider;
 pub mod rotation;
 pub mod rotation_mode;
+pub mod scaled_texture;
 pub mod scene;
 pub mod seconds;
 

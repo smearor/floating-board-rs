@@ -7,7 +7,7 @@ use std::time::Instant;
 
 /// Startup grace without any spawns - the book breathes a moment
 /// before the first card drifts in.
-const WARMUP: Duration = Duration::from_millis(1500);
+const WARMUP: Duration = Duration::from_millis(4000);
 /// Minimum spacing between two spawns - the cards appear one after
 /// another instead of bursting in at once.
 const SPAWN_GAP: Duration = Duration::from_millis(600);
@@ -40,6 +40,10 @@ pub struct Population {
     started_at: Instant,
     /// The last accepted spawn - [`SPAWN_GAP`] paces the next one.
     last_spawn: Option<Instant>,
+    /// A spawn's async decode is in flight - `due` holds the next one
+    /// until it lands (or fails), so only one card ever spawns at a
+    /// time. Set by `spawn_photo_card`, cleared by `finish_spawn`.
+    pub pending: bool,
 }
 
 impl Population {
@@ -53,6 +57,7 @@ impl Population {
             next_spawn: None,
             started_at: Instant::now(),
             last_spawn: None,
+            pending: false,
         }
     }
 
@@ -73,13 +78,17 @@ impl Population {
     }
 
     /// Whether a spawn is due now: a population under `min` or an
-    /// elapsed rest timer wants one - gated by [`WARMUP`] at startup
-    /// and paced by [`SPAWN_GAP`] between spawns. A pending timer is
+    /// elapsed rest timer wants one - gated by [`WARMUP`] at startup,
+    /// serialized by `pending` while a spawn's decode is in flight and
+    /// paced by [`SPAWN_GAP`] between spawns. A pending timer is
     /// dropped while the population is at `max` already.
     pub fn due(&mut self, live_count: usize) -> bool {
         let now = Instant::now();
         if live_count >= self.count.max() {
             self.next_spawn = None;
+            return false;
+        }
+        if self.pending {
             return false;
         }
         if now < self.started_at + WARMUP {

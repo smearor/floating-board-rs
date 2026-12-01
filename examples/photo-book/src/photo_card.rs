@@ -221,6 +221,10 @@ pub fn spawn_photo_card(scene: &Scene) {
         finish_spawn(scene, shape, &photo_content(&label.upcast(), frame, shape, width, height), width, height, None);
         return;
     };
+    // The spawn is committed: `pending` holds the governor's next
+    // `due` until `finish_spawn` (or a decode failure) clears it - one
+    // card spawns at a time.
+    scene.population.borrow_mut().pending = true;
     // A header-only probe for the natural aspect - the decode itself
     // runs async at cover size, this only reads the file's header.
     let natural = gdk_pixbuf::Pixbuf::file_info(&path)
@@ -232,9 +236,11 @@ pub fn spawn_photo_card(scene: &Scene) {
     let scene = scene.clone();
     gtk4::glib::MainContext::default().spawn_local(async move {
         let Some(picture) = load_cover_picture(&path, width, height, natural).await else {
-            // A failed decode returns the path to the pool - the
-            // in-use mark must not leak.
+            // A failed decode returns the path to the pool and frees
+            // the spawn slot - neither the in-use mark nor `pending`
+            // may leak.
             scene.pool.borrow_mut().release(&path);
+            scene.population.borrow_mut().pending = false;
             return;
         };
         let content = photo_content(&picture.upcast(), frame, shape, width, height);
@@ -247,6 +253,8 @@ pub fn spawn_photo_card(scene: &Scene) {
 /// suspend/bump signal wiring, registered in the live map. `path` is
 /// the in-use pool photo the card owns - released on removal.
 fn finish_spawn(scene: &Scene, shape: CardShape, content: &Overlay, width: f64, height: f64, path: Option<PathBuf>) -> Option<CardId> {
+    // The spawn slot frees - the next `due` may accept one again.
+    scene.population.borrow_mut().pending = false;
     let board = scene.board.clone();
     let position = random_point(board.workspace_bounds());
 

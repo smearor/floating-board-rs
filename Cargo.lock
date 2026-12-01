@@ -243,6 +243,7 @@ dependencies = [
  "smearor-commons-layer",
  "smearor-commons-layout",
  "smearor-commons-physics",
+ "smearor-commons-timing",
  "smearor-wrot-rotation",
  "thiserror",
  "toml",
@@ -1150,6 +1151,14 @@ dependencies = [
  "serde",
  "smearor-commons-geometry",
  "thiserror",
+]
+
+[[package]]
+name = "smearor-commons-timing"
+version = "0.1.0"
+source = "git+https://github.com/smearor/smearor-commons.git#197151b7ad6d1c80458f3422c86c545291d7751f"
+dependencies = [
+ "serde",
 ]
 
 [[package]]

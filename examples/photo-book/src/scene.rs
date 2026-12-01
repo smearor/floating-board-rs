@@ -8,6 +8,7 @@ use crate::photo_book::ProfileRotation;
 use crate::photo_book::config::sanitize_name;
 use crate::photo_book::frame_style;
 use crate::photo_book::photo_card::spawn_photo_card;
+use crate::photo_book::scaled_texture::scaled_cover_texture;
 use floating_board::Card;
 use floating_board::CardId;
 use floating_board::CardShape;
@@ -22,10 +23,11 @@ use gtk4_layer_shell::LayerShell;
 use smearor_commons_animation::EasingFunction;
 use smearor_commons_animation::Span;
 use smearor_commons_animation::TimedAnimation;
+use smearor_commons_timing::FrameLimiter;
+use smearor_commons_timing::FrameRate;
 use std::cell::Cell;
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::path::Path;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
@@ -41,6 +43,10 @@ pub type ProfileSwitch = Rc<dyn Fn(&str)>;
 /// The background crossfade duration on a profile switch.
 const BACKGROUND_FADE: Duration = Duration::from_millis(700);
 
+/// The default frame-rate ceiling - scene tick and board sim share
+/// it; the Debug tab's FPS slider retunes both live.
+pub const DEFAULT_FPS: f64 = 60.0;
+
 /// The photo-book scene: window, board, background picture and the
 /// shared `Rc<RefCell<..>>` state the controls card, the spawner and
 /// the tick driver all reach into - the demo's wiring pattern.
@@ -54,6 +60,16 @@ pub struct Scene {
     pub background: Picture,
     /// The current background image path (config persistence).
     pub background_path: Rc<RefCell<Option<PathBuf>>>,
+    /// The texture `background` currently shows - kept so a profile
+    /// switch hands it to the crossfade overlay instead of decoding
+    /// the outgoing image a second time.
+    background_texture: Rc<RefCell<Option<gtk4::gdk::Texture>>>,
+    /// The FPS ceiling pacing the frame-clock callback - retuned
+    /// live by `set_fps`.
+    tick_limiter: Rc<FrameLimiter>,
+    /// Whether the surface is minimized/hidden - the tick skips its
+    /// work entirely then.
+    occluded: Rc<Cell<bool>>,
     /// The crossfade picture stacked over `background` - holds the
     /// outgoing background while the new one decodes underneath, then
     /// fades out. Driven by `tick`.
@@ -148,12 +164,23 @@ impl Scene {
         crossfade.set_vexpand(true);
         crossfade.set_visible(!args.transparent);
         crossfade.set_opacity(0.0);
+        // Graphics offload diverts the never-changing background to
+        // the compositor's own pipeline when it can - one less layer
+        // the GPU composites every frame.
+        let offload = gtk4::GraphicsOffload::new(Some(&background));
+        offload.set_enabled(gtk4::GraphicsOffloadEnabled::Enabled);
         let background_layer = Overlay::new();
-        background_layer.set_child(Some(&background));
+        background_layer.set_child(Some(&offload));
         background_layer.add_overlay(&crossfade);
         let board = FloatingBoard::new(&background_layer);
         board.set_vexpand(true);
         board.set_sim_enabled(true);
+        // The same ceiling as the scene tick: sim steps slower than
+        // this are skipped, so pose write-backs - and the repaints
+        // they cause - quantize to it too.
+        let mut sim = board.sim_config();
+        sim.min_frame_dt = Duration::from_secs_f64(1.0 / DEFAULT_FPS);
+        board.set_sim_config(&sim);
         window.set_child(Some(&board));
 
         let config = Rc::new(RefCell::new(PhotoBookConfig::default()));
@@ -171,6 +198,9 @@ impl Scene {
             board,
             background,
             background_path: Rc::new(RefCell::new(None)),
+            background_texture: Rc::new(RefCell::new(None)),
+            tick_limiter: Rc::new(FrameLimiter::new(FrameRate::new(DEFAULT_FPS))),
+            occluded: Rc::new(Cell::new(false)),
             crossfade,
             crossfade_anim: Rc::new(RefCell::new(None)),
             pool: Rc::new(RefCell::new(pool)),
@@ -197,18 +227,47 @@ impl Scene {
             );
         }
         scene.window.present();
+        // Minimized/hidden surfaces stop the tick's work - the cards
+        // freeze in place until the window is back.
+        if let Some(surface) = scene.window.surface() {
+            let occluded = scene.occluded.clone();
+            surface.connect_notify_local(Some("state"), move |surface, _| {
+                let state = surface
+                    .downcast_ref::<gtk4::gdk::Toplevel>()
+                    .map(|toplevel| toplevel.state())
+                    .unwrap_or_else(gtk4::gdk::ToplevelState::empty);
+                occluded.set(state.contains(gtk4::gdk::ToplevelState::MINIMIZED));
+            });
+        }
         scene
     }
 
     /// Installs the tick driver - patrol, expiry, pie refresh and the
     /// population spawn poll. The governor's warmup holds the first
     /// spawns back, then the initial population trickles in paced.
+    /// The callback itself fires per frame; the FPS ceiling
+    /// paces the real work to 30 Hz and an occluded surface skips it
+    /// entirely.
     pub fn start(&self) {
         let scene = self.clone();
         self.board.add_tick_callback(move |_, _| {
+            if scene.occluded.get() || !scene.tick_limiter.acquire() {
+                return gtk4::glib::ControlFlow::Continue;
+            }
             scene.tick();
             gtk4::glib::ControlFlow::Continue
         });
+    }
+
+    /// Retunes the frame-rate ceiling live: both the scene tick's
+    /// limiter and the board sim's `min_frame_dt` follow, so pose
+    /// assertions, sim steps and their repaints all quantize to the
+    /// same cap.
+    pub fn set_fps(&self, fps: f64) {
+        self.tick_limiter.set_rate(FrameRate::new(fps));
+        let mut sim = self.board.sim_config();
+        sim.min_frame_dt = Duration::from_secs_f64(1.0 / fps);
+        self.board.set_sim_config(&sim);
     }
 
     /// `card-removed` bookkeeping for photo cards: drop the card from
@@ -306,12 +365,11 @@ impl Scene {
         if old.as_deref() == path.map(PathBuf::as_path) {
             return;
         }
-        let fade_out = match (&old, path) {
-            (Some(old_path), Some(_)) if !self.transparent => Some(old_path.clone()),
-            _ => None,
-        };
-        if let Some(old_path) = fade_out {
-            self.crossfade.set_filename(Some(&old_path));
+        // The held outgoing texture rides the crossfade overlay - no
+        // re-decode of the previous image.
+        let old_texture = self.background_texture.borrow_mut().take();
+        if old_texture.is_some() && path.is_some() && !self.transparent {
+            self.crossfade.set_paintable(old_texture.as_ref());
             self.crossfade.set_opacity(1.0);
             let mut animation = TimedAnimation::new(Span::new(1.0, 0.0), BACKGROUND_FADE, EasingFunction::EaseInOut);
             animation.start_at(Instant::now());
@@ -319,9 +377,33 @@ impl Scene {
         } else {
             *self.crossfade_anim.borrow_mut() = None;
             self.crossfade.set_opacity(0.0);
+            self.crossfade.set_paintable(None::<&gtk4::gdk::Paintable>);
         }
-        self.background.set_filename(path);
         *self.background_path.borrow_mut() = path.cloned();
+        let Some(path) = path else {
+            self.background.set_paintable(None::<&gtk4::gdk::Paintable>);
+            return;
+        };
+        // Decode at the window's pixel size - a full-res `set_filename`
+        // pins a multi-MP texture the widget downscales anyway.
+        let (mut width, mut height) = (f64::from(self.window.width()), f64::from(self.window.height()));
+        if width <= 0.0 || height <= 0.0 {
+            (width, height) = (1920.0, 1080.0);
+        }
+        let scale = f64::from(self.window.scale_factor().max(1));
+        let (width, height) = ((width * scale).ceil() as i32, (height * scale).ceil() as i32);
+        let scene = self.clone();
+        let path = path.clone();
+        gtk4::glib::MainContext::default().spawn_local(async move {
+            let Some(texture) = scaled_cover_texture(&path, width, height).await else {
+                return;
+            };
+            // A newer pick wins - a stale decode must not overwrite it.
+            if scene.background_path.borrow().as_deref() == Some(path.as_path()) {
+                scene.background.set_paintable(Some(&texture));
+                *scene.background_texture.borrow_mut() = Some(texture);
+            }
+        });
     }
 
     /// Drives the running background crossfade; clears the overlay
@@ -337,7 +419,7 @@ impl Scene {
         if animation.is_complete_at(now) {
             *anim = None;
             self.crossfade.set_opacity(0.0);
-            self.crossfade.set_filename(None::<&Path>);
+            self.crossfade.set_paintable(None::<&gtk4::gdk::Paintable>);
         }
     }
 

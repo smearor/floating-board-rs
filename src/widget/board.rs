@@ -119,6 +119,7 @@ use smearor_commons_physics::Mobility;
 use smearor_commons_physics::MomentOfInertia;
 use smearor_commons_physics::Obb;
 use smearor_commons_physics::World;
+use smearor_commons_timing::FrameRate;
 use smearor_wrot_rotation::RotationControlHandler;
 use smearor_wrot_rotation::RotationWidget;
 use smearor_wrot_rotation::SmearorRotation;
@@ -656,6 +657,9 @@ impl FloatingBoard {
         // instead of waiting for the first group mutation.
         entry.card.sync_slot_conditions();
         self.imp().cards.borrow_mut().insert(id.clone(), entry);
+        // A new body reconciles on the next frame, not after the
+        // current rate-limit slot.
+        self.imp().sim_limiter.invalidate();
 
         // Satellite mount reveal (P5.2): an initially-open set emerges
         // from the collapsed seed instead of appearing at once.
@@ -4848,6 +4852,11 @@ impl FloatingBoard {
         if old == *config {
             return;
         }
+        // The step-rate gate mirrors `min_frame_dt` - the limiter's
+        // own clock already counts elapsed time toward the new rate.
+        if config.min_frame_dt > Duration::ZERO {
+            self.imp().sim_limiter.set_rate(FrameRate::new(1.0 / config.min_frame_dt.as_secs_f64()));
+        }
         // Wall flags/material/thickness and bounds changes all funnel
         // through `sim_sync_walls` - forgetting the ring forces it.
         self.imp().sim_wall_bounds.set(None);
@@ -4904,6 +4913,12 @@ impl FloatingBoard {
         let config = self.sim_config();
         if !config.enabled {
             self.imp().sim_last_frame.set(FrameStamp::ZERO);
+            return;
+        }
+        // `min_frame_dt` caps the step rate through the limiter -
+        // `invalidate` (kicks, fresh cards) still lands a step on the
+        // next frame instead of waiting the full slot.
+        if config.min_frame_dt > Duration::ZERO && !self.imp().sim_limiter.acquire() {
             return;
         }
         let now = FrameStamp::new(frame_clock.frame_time());
@@ -6217,6 +6232,9 @@ impl FloatingBoard {
         };
         entry.sim_external_velocity.set(velocity);
         entry.sim_external_spin.set(spin);
+        // A fresh velocity must not wait out a `min_frame_dt` slot -
+        // the kick lands on the next frame.
+        self.imp().sim_limiter.invalidate();
         Ok(())
     }
 

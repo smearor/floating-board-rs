@@ -39,6 +39,8 @@ use smearor_commons_layout::WorkspaceSize;
 use smearor_commons_physics::BodyId;
 use smearor_commons_physics::JointId;
 use smearor_commons_physics::World;
+use smearor_commons_timing::FrameLimiter;
+use smearor_commons_timing::FrameRate;
 use std::cell::Cell;
 use std::cell::OnceCell;
 use std::cell::RefCell;
@@ -105,6 +107,12 @@ pub struct FloatingBoardImpl {
     /// `frame_clock.frame_time()` of the last sim tick, used to derive
     /// the step `dt` - `0` until the first tick ran.
     pub sim_last_frame: Cell<FrameStamp>,
+    /// The step-rate gate (`SimConfig::min_frame_dt`): `sim_tick`
+    /// consults `acquire` once a cap is configured, and consumers'
+    /// latency-sensitive assertions (`set_card_velocity`, `add_card`)
+    /// call `invalidate` so a kick or a fresh body does not wait out
+    /// the current slot.
+    pub sim_limiter: FrameLimiter,
     /// Draw every sim body's collider outline on the slot overlay -
     /// collision debugging: the stroked path is the shape the solver
     /// sees, overlaid on the rendered card so drift is visible.
@@ -155,6 +163,7 @@ impl Default for FloatingBoardImpl {
             sim: RefCell::new(World::default()),
             sim_config: Cell::new(SimConfig::default()),
             sim_last_frame: Cell::new(FrameStamp::ZERO),
+            sim_limiter: FrameLimiter::new(FrameRate::new(60.0)),
             sim_walls: RefCell::new(Vec::new()),
             sim_wall_bounds: Cell::new(None),
             sim_joints: RefCell::new(BTreeMap::new()),
