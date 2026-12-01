@@ -226,7 +226,9 @@ name = "floating-board"
 version = "0.1.0"
 dependencies = [
  "clap",
+ "floating-board",
  "fluent-bundle",
+ "gdk-pixbuf",
  "glib",
  "gtk4",
  "gtk4-layer-shell",

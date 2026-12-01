@@ -12,16 +12,23 @@ use floating_board::Card;
 use floating_board::CardId;
 use floating_board::CardShape;
 use floating_board::FloatingBoard;
+use floating_board::ScaleFactor;
+use gtk4::Overlay;
 use gtk4::Picture;
 use gtk4::glib::closure_local;
 use gtk4::prelude::*;
 use gtk4_layer_shell::Edge;
 use gtk4_layer_shell::LayerShell;
+use smearor_commons_animation::EasingFunction;
+use smearor_commons_animation::Span;
+use smearor_commons_animation::TimedAnimation;
 use std::cell::Cell;
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::path::Path;
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::time::Duration;
 use std::time::Instant;
 use tracing::debug;
 use tracing::warn;
@@ -30,6 +37,9 @@ use tracing::warn;
 /// the live cards' expiry and applies the config - shared by the
 /// Select buttons and the rotation timer.
 pub type ProfileSwitch = Rc<dyn Fn(&str)>;
+
+/// The background crossfade duration on a profile switch.
+const BACKGROUND_FADE: Duration = Duration::from_millis(700);
 
 /// The photo-book scene: window, board, background picture and the
 /// shared `Rc<RefCell<..>>` state the controls card, the spawner and
@@ -44,6 +54,12 @@ pub struct Scene {
     pub background: Picture,
     /// The current background image path (config persistence).
     pub background_path: Rc<RefCell<Option<PathBuf>>>,
+    /// The crossfade picture stacked over `background` - holds the
+    /// outgoing background while the new one decodes underneath, then
+    /// fades out. Driven by `tick`.
+    crossfade: Picture,
+    /// The running background crossfade ramp, if any.
+    crossfade_anim: Rc<RefCell<Option<TimedAnimation<Span<f64>>>>>,
     /// The image pool photo cards are drawn from.
     pub pool: Rc<RefCell<ImagePool>>,
     /// The population governor: rest timers, min/max and spawn polls.
@@ -118,13 +134,24 @@ impl Scene {
         // The board's bottom layer: the background image alone - the
         // card layer covers it, empty areas let clicks fall through.
         // Transparent mode hides it entirely; the input region then
-        // does the real fall-through (see `sync_input_region`).
+        // does the real fall-through (see `sync_input_region`). The
+        // `crossfade` picture stacked on top carries the outgoing
+        // background while a profile switch's new one decodes.
         let background = Picture::new();
         background.set_content_fit(gtk4::ContentFit::Cover);
         background.set_hexpand(true);
         background.set_vexpand(true);
         background.set_visible(!args.transparent);
-        let board = FloatingBoard::new(&background);
+        let crossfade = Picture::new();
+        crossfade.set_content_fit(gtk4::ContentFit::Cover);
+        crossfade.set_hexpand(true);
+        crossfade.set_vexpand(true);
+        crossfade.set_visible(!args.transparent);
+        crossfade.set_opacity(0.0);
+        let background_layer = Overlay::new();
+        background_layer.set_child(Some(&background));
+        background_layer.add_overlay(&crossfade);
+        let board = FloatingBoard::new(&background_layer);
         board.set_vexpand(true);
         board.set_sim_enabled(true);
         window.set_child(Some(&board));
@@ -144,6 +171,8 @@ impl Scene {
             board,
             background,
             background_path: Rc::new(RefCell::new(None)),
+            crossfade,
+            crossfade_anim: Rc::new(RefCell::new(None)),
             pool: Rc::new(RefCell::new(pool)),
             population: Rc::new(RefCell::new(population)),
             patrol: Rc::new(RefCell::new(Patrol::default())),
@@ -187,8 +216,19 @@ impl Scene {
     /// about the rest-gated respawn.
     fn on_card_removed(&self, card: &Card) {
         let id = card.id();
-        if self.photos.borrow_mut().remove(&id).is_none() {
+        // Closing the controls card ends the app - its close chrome
+        // removes the card like any other.
+        if id.as_str() == "controls" {
+            self.window.close();
             return;
+        }
+        let Some(photo) = self.photos.borrow_mut().remove(&id) else {
+            return;
+        };
+        // The photo goes back to the pool - a new card may draw it
+        // again now that its owner is gone.
+        if let Some(path) = &photo.path {
+            self.pool.borrow_mut().release(path);
         }
         self.patrol.borrow_mut().runs.remove(&id);
         let live_count = self.photos.borrow().len();
@@ -215,11 +255,22 @@ impl Scene {
         for id in expired {
             let _ = self.board.remove_card(&id);
         }
-        {
-            let photos = self.photos.borrow();
-            for photo in photos.values() {
-                photo.tick_pie(now);
-            }
+        // The fade writes run after the borrow is released:
+        // `Card::set_scale` emits `card-scaled` and its handler needs
+        // the `photos` cell.
+        let fades: Vec<(Card, gtk4::Overlay, f64)> = {
+            let mut photos = self.photos.borrow_mut();
+            photos
+                .values_mut()
+                .filter_map(|photo| {
+                    photo.tick_pie(now);
+                    photo.fade_step(now)
+                })
+                .collect()
+        };
+        for (card, content, ease) in fades {
+            card.set_scale(ScaleFactor::new(0.35 + 0.65 * ease));
+            content.set_opacity(ease);
         }
         let spawn_due = {
             let live_count = self.photos.borrow().len();
@@ -240,8 +291,53 @@ impl Scene {
             debug!(profile = %name, "rotation switch");
             switch(&name);
         }
+        self.tick_crossfade(now);
         if self.transparent {
             self.sync_input_region();
+        }
+    }
+
+    /// Switches the background to `path`. With a previous image and a
+    /// visible background, the outgoing image rides the crossfade
+    /// overlay at full opacity while the new one settles underneath,
+    /// then the overlay fades out - `tick_crossfade` drives the ramp.
+    pub fn set_background(&self, path: Option<&PathBuf>) {
+        let old = self.background_path.borrow().clone();
+        if old.as_deref() == path.map(PathBuf::as_path) {
+            return;
+        }
+        let fade_out = match (&old, path) {
+            (Some(old_path), Some(_)) if !self.transparent => Some(old_path.clone()),
+            _ => None,
+        };
+        if let Some(old_path) = fade_out {
+            self.crossfade.set_filename(Some(&old_path));
+            self.crossfade.set_opacity(1.0);
+            let mut animation = TimedAnimation::new(Span::new(1.0, 0.0), BACKGROUND_FADE, EasingFunction::EaseInOut);
+            animation.start_at(Instant::now());
+            *self.crossfade_anim.borrow_mut() = Some(animation);
+        } else {
+            *self.crossfade_anim.borrow_mut() = None;
+            self.crossfade.set_opacity(0.0);
+        }
+        self.background.set_filename(path);
+        *self.background_path.borrow_mut() = path.cloned();
+    }
+
+    /// Drives the running background crossfade; clears the overlay
+    /// picture once done so the stale frame's texture is released.
+    fn tick_crossfade(&self, now: Instant) {
+        let mut anim = self.crossfade_anim.borrow_mut();
+        let Some(animation) = anim.as_mut() else {
+            return;
+        };
+        if let Some(opacity) = animation.value_at(now) {
+            self.crossfade.set_opacity(opacity);
+        }
+        if animation.is_complete_at(now) {
+            *anim = None;
+            self.crossfade.set_opacity(0.0);
+            self.crossfade.set_filename(None::<&Path>);
         }
     }
 

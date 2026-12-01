@@ -144,7 +144,11 @@ pub const CSS: &str = "
 .pb-satellite { opacity: 0.35; }
 .pb-satellite:hover { opacity: 1.0; }
 .pb-satellite.pb-pinned { opacity: 0.9; background: #f6d32d; color: #1a1a1a; }
-.pb-round { border-radius: 50%; min-width: 46px; min-height: 46px; padding: 0; }
+/* The folded FAB: libadwaita's translucent button face (alpha ~0.1)
+   vanishes over the photo background - a muted face + shadow keeps
+   the FAB subtle yet readable under every theme. */
+.pb-round { border-radius: 50%; min-width: 46px; min-height: 46px; padding: 0; background: alpha(#2e3436, 0.55); color: white; box-shadow: 0 1px 4px alpha(black, 0.3); }
+.pb-round:hover { background: alpha(#2e3436, 0.8); }
 .pb-profile { padding: 0; }
 .pb-profile.pb-active { outline: 3px solid #f6d32d; outline-offset: -3px; }
 .pb-profile-name { background: alpha(black, 0.55); color: white; font-weight: bold; padding: 2px 10px; border-radius: 8px; }

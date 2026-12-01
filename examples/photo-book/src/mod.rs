@@ -38,6 +38,7 @@ pub use seconds::Seconds;
 
 use clap::Parser;
 use gtk4::prelude::*;
+use tracing::warn;
 use tracing_subscriber::EnvFilter;
 
 /// Application entry point: tracing, the GTK application object and the
@@ -46,6 +47,11 @@ use tracing_subscriber::EnvFilter;
 pub fn run() {
     tracing_subscriber::fmt().with_env_filter(EnvFilter::from_default_env()).init();
     let args = PhotoBookArgs::parse();
+    // libadwaita must be initialized before the controls card's
+    // `ChromeStyle::Adwaita` builds its `adw::HeaderBar` chrome.
+    if let Err(error) = floating_board::adw::init() {
+        warn!(%error, "libadwaita init failed - adwaita chrome falls back");
+    }
     let application = gtk4::Application::new(Some("io.smearor.floating-board.photo-book"), Default::default());
     application.connect_activate(move |application| {
         let scene = Scene::build(application, &args);

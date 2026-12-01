@@ -11,13 +11,16 @@ use floating_board::BoundsMode;
 use floating_board::Card;
 use floating_board::CardAnchor;
 use floating_board::CardConfig;
+use floating_board::CardFoldAnimation;
 use floating_board::CardId;
 use floating_board::CardShape;
+use floating_board::ChromeStyle;
 use floating_board::DragHandle;
 use gtk4::Align;
 use gtk4::Button;
 use gtk4::Entry;
-use gtk4::Grid;
+use gtk4::FlowBox;
+use gtk4::FlowBoxChild;
 use gtk4::Image;
 use gtk4::Label;
 use gtk4::Orientation;
@@ -72,16 +75,20 @@ const ALL_SHAPES: [CardShape; 6] = [
     CardShape::Octagon,
 ];
 
+/// A release after a card drag of more than this many pixels is a
+/// move, not a click - the folded button must not unfold then.
+const DRAG_THRESHOLD: f64 = 5.0;
+
 /// Builds the sticky controls card - folded at start into a round
 /// button - and wires every control into the scene's shared state:
 /// play/stop, speed, the three dual-handle ranges, the shape toggles,
 /// the config save/load row and the folder/background pickers.
 pub fn build_controls_card(scene: &Scene) {
     let body = gtk4::Box::new(Orientation::Vertical, 6);
-    body.set_margin_top(4);
-    body.set_margin_bottom(4);
-    body.set_margin_start(4);
-    body.set_margin_end(4);
+    body.set_margin_top(10);
+    body.set_margin_bottom(10);
+    body.set_margin_start(10);
+    body.set_margin_end(10);
 
     // --- Play/Stop: the book runs on start -----------------------------
     let run_toggle = ToggleButton::with_label("Pause");
@@ -100,7 +107,6 @@ pub fn build_controls_card(scene: &Scene) {
             debug!(enabled = active, "patrol toggled");
         }
     });
-    body.append(&run_toggle);
 
     // --- Speed: label before the slider like the range rows ------------
     let speed_row = gtk4::Box::new(Orientation::Horizontal, 6);
@@ -224,16 +230,26 @@ pub fn build_controls_card(scene: &Scene) {
     suppress.set(false);
     body.append(&shape_row);
 
+    // --- Config: name entry + Save - profiles switch in the
+    // Select tab, not a Load button. The entry is created before the
+    // pickers: a chosen folder autofills it with the folder name.
+    let name_entry = Entry::new();
+    name_entry.set_text(&scene.config.borrow().name);
+    name_entry.set_placeholder_text(Some("config name"));
+    name_entry.set_hexpand(true);
+
     // --- Folder + background pickers ------------------------------------
     let pick_row = gtk4::Box::new(Orientation::Horizontal, 4);
     let folder_button = Button::with_label("Photo folder…");
     folder_button.set_tooltip_text(Some("Choose the folder the photo pool is drawn from"));
     folder_button.connect_clicked({
         let scene = scene.clone();
+        let name_entry = name_entry.clone();
         move |button| {
             let dialog = gtk4::FileDialog::new();
             let window = button.root().and_then(|root| root.downcast::<gtk4::Window>().ok());
             let scene = scene.clone();
+            let name_entry = name_entry.clone();
             gtk4::glib::MainContext::default().spawn_local(async move {
                 let Ok(folder) = dialog.select_folder_future(window.as_ref()).await else {
                     return;
@@ -241,7 +257,12 @@ pub fn build_controls_card(scene: &Scene) {
                 let Some(path) = folder.path() else { return };
                 scene.pool.borrow_mut().load(path.clone());
                 debug!(folder = ?path, images = scene.pool.borrow().images.len(), "photo pool loaded");
-                scene.config.borrow_mut().image_folder = Some(path);
+                scene.config.borrow_mut().image_folder = Some(path.clone());
+                // A fresh pick names the profile after the folder's
+                // basename.
+                if let Some(folder_name) = path.file_name().and_then(|name| name.to_str()) {
+                    name_entry.set_text(folder_name);
+                }
             });
         }
     });
@@ -262,8 +283,7 @@ pub fn build_controls_card(scene: &Scene) {
                     return;
                 };
                 let Some(path) = file.path() else { return };
-                scene.background.set_filename(Some(&path));
-                *scene.background_path.borrow_mut() = Some(path.clone());
+                scene.set_background(Some(&path));
                 scene.config.borrow_mut().background = Some(path);
             });
         }
@@ -274,20 +294,12 @@ pub fn build_controls_card(scene: &Scene) {
     clear_background_button.connect_clicked({
         let scene = scene.clone();
         move |_| {
-            scene.background.set_filename(None::<&std::path::Path>);
-            *scene.background_path.borrow_mut() = None;
+            scene.set_background(None);
             scene.config.borrow_mut().background = None;
         }
     });
     pick_row.append(&clear_background_button);
     body.append(&pick_row);
-
-    // --- Config: name entry + Save - profiles switch in the
-    // Select tab, not a Load button.
-    let name_entry = Entry::new();
-    name_entry.set_text(&scene.config.borrow().name);
-    name_entry.set_placeholder_text(Some("config name"));
-    name_entry.set_hexpand(true);
     let handles = ControlsHandles {
         name_entry: name_entry.clone(),
         speed_scale: speed_scale.clone(),
@@ -301,20 +313,30 @@ pub fn build_controls_card(scene: &Scene) {
         suppress: suppress.clone(),
     };
 
-    // --- Select tab: one picture button per stored profile --------
-    let select_grid = Grid::new();
-    select_grid.set_column_homogeneous(true);
+    // --- Select tab: run toggle on top, then one picture button per
+    // stored profile in a wrapping flow. The scrolled window does not
+    // propagate its natural height - many profiles scroll inside the
+    // card instead of growing it.
+    let select_page = gtk4::Box::new(Orientation::Vertical, 6);
+    select_page.set_margin_top(10);
+    select_page.set_margin_bottom(10);
+    select_page.set_margin_start(10);
+    select_page.set_margin_end(10);
+    select_page.append(&run_toggle);
+    let select_grid = FlowBox::new();
+    select_grid.set_homogeneous(true);
+    // Both bounds pinned: the previews' natural size is the image's
+    // pixel size, which would never fit two per line.
+    select_grid.set_min_children_per_line(2);
+    select_grid.set_max_children_per_line(2);
     select_grid.set_column_spacing(6);
     select_grid.set_row_spacing(6);
-    select_grid.set_margin_top(4);
-    select_grid.set_margin_bottom(4);
-    select_grid.set_margin_start(4);
-    select_grid.set_margin_end(4);
     rebuild_select_grid(&select_grid, scene, &handles);
     let select_scroll = ScrolledWindow::new();
     select_scroll.set_child(Some(&select_grid));
-    select_scroll.set_propagate_natural_height(true);
-    select_scroll.set_max_content_height(360);
+    select_scroll.set_propagate_natural_height(false);
+    select_scroll.set_vexpand(true);
+    select_page.append(&select_scroll);
     // The rotation timer fires the same switch the buttons run.
     *scene.profile_switch.borrow_mut() = {
         let scene = scene.clone();
@@ -369,10 +391,10 @@ pub fn build_controls_card(scene: &Scene) {
 
     // --- Rotation tab: automatic profile switching ----------------------
     let rotation_page = gtk4::Box::new(Orientation::Vertical, 6);
-    rotation_page.set_margin_top(4);
-    rotation_page.set_margin_bottom(4);
-    rotation_page.set_margin_start(4);
-    rotation_page.set_margin_end(4);
+    rotation_page.set_margin_top(10);
+    rotation_page.set_margin_bottom(10);
+    rotation_page.set_margin_start(10);
+    rotation_page.set_margin_end(10);
     let rotation_toggle = ToggleButton::with_label("Rotation");
     rotation_toggle.set_tooltip_text(Some("Automatically switch profiles on a timer"));
     rotation_toggle.set_active(scene.rotation.borrow().enabled);
@@ -443,10 +465,10 @@ pub fn build_controls_card(scene: &Scene) {
 
     // --- Debug tab: display/diagnostic toggles --------------------------
     let debug_page = gtk4::Box::new(Orientation::Vertical, 6);
-    debug_page.set_margin_top(4);
-    debug_page.set_margin_bottom(4);
-    debug_page.set_margin_start(4);
-    debug_page.set_margin_end(4);
+    debug_page.set_margin_top(10);
+    debug_page.set_margin_bottom(10);
+    debug_page.set_margin_start(10);
+    debug_page.set_margin_end(10);
     let satellites_toggle = ToggleButton::with_label("Satellites");
     satellites_toggle.set_tooltip_text(Some("Show or hide the photo cards' satellite buttons"));
     satellites_toggle.set_active(scene.satellites_open.get());
@@ -476,7 +498,7 @@ pub fn build_controls_card(scene: &Scene) {
     // "Profil" holds the book's controls, "Rotation" the automatic
     // switch, "Debug" the toggles.
     let notebook = gtk4::Notebook::new();
-    notebook.append_page(&select_scroll, Some(&Label::new(Some("Select"))));
+    notebook.append_page(&select_page, Some(&Label::new(Some("Select"))));
     notebook.append_page(&body, Some(&Label::new(Some("Profil"))));
     notebook.append_page(&rotation_page, Some(&Label::new(Some("Rotation"))));
     notebook.append_page(&debug_page, Some(&Label::new(Some("Debug"))));
@@ -490,11 +512,25 @@ pub fn build_controls_card(scene: &Scene) {
             &notebook,
             CardConfig {
                 title: Some("Photo Book".to_string()),
+                // The libadwaita chrome: `adw::HeaderBar` + window
+                // controls instead of the builtin chrome.
+                chrome_style: ChromeStyle::Adwaita,
                 position: CardAnchor::TopLeft,
                 sticky: true,
                 foldable: true,
                 folded_content: Some(folded_button().upcast::<gtk4::Widget>()),
-                drag_handle: DragHandle::Header,
+                // Folded, the whole FAB is the drag source; unfolded,
+                // the mode falls back to the header strip.
+                drag_handle: DragHandle::WholeCardFolded,
+                // The card morphs through a zoom dip into the FAB and
+                // back - `unfold_animation` None replays it mirrored.
+                fold_animation: CardFoldAnimation::Shrink,
+                // The bottom-corner chrome grips: resize (end) and
+                // rotate (start), plus the window close - its card
+                // removal quits the app (`on_card_removed`).
+                resizable: true,
+                rotate_grip: true,
+                closable: true,
                 // The card - folded button or unfolded body, satellites
                 // included - may never leave the window: a sticky card's
                 // clamp bounds are the widget rect itself.
@@ -545,8 +581,7 @@ fn apply_config(scene: &Scene, config: &PhotoBookConfig, handles: &ControlsHandl
     if let Some(folder) = &config.image_folder {
         scene.pool.borrow_mut().load(folder.clone());
     }
-    scene.background.set_filename(config.background.as_deref());
-    *scene.background_path.borrow_mut() = config.background.clone();
+    scene.set_background(config.background.as_ref());
     *scene.config.borrow_mut() = config.clone();
     debug!(name = %config.name, "config applied");
 }
@@ -597,27 +632,26 @@ fn profile_button(name: &str) -> Button {
     button
 }
 
-/// Rebuilds the Select grid: one `profile_button` per stored profile,
-/// two per row, the active profile highlighted. Called at build and
-/// after every save - a new profile appears immediately.
-fn rebuild_select_grid(grid: &Grid, scene: &Scene, handles: &ControlsHandles) {
+/// Rebuilds the Select flow: one `profile_button` per stored profile,
+/// wrapped by the flow box, the active profile highlighted. Called at
+/// build and after every save - a new profile appears immediately.
+fn rebuild_select_grid(grid: &FlowBox, scene: &Scene, handles: &ControlsHandles) {
     while let Some(child) = grid.first_child() {
         grid.remove(&child);
     }
     let active = sanitize_name(&scene.config.borrow().name);
-    for (index, name) in PhotoBookConfig::stored_names().iter().enumerate() {
-        let button = profile_button(name);
-        if *name == active {
+    for name in PhotoBookConfig::stored_names() {
+        let button = profile_button(&name);
+        if name == active {
             button.add_css_class("pb-active");
         }
         button.connect_clicked({
             let scene = scene.clone();
             let handles = handles.clone();
             let grid = grid.clone();
-            let name = name.clone();
             move |_| switch_profile(&scene, &name, &handles, &grid)
         });
-        grid.attach(&button, (index % 2) as i32, (index / 2) as i32, 1, 1);
+        grid.insert(&button, -1);
     }
 }
 
@@ -625,7 +659,7 @@ fn rebuild_select_grid(grid: &Grid, scene: &Scene, handles: &ControlsHandles) {
 /// expiry, applies the config, remembers it as `current` and updates
 /// the Select highlight. The Select buttons and the rotation timer
 /// share this path.
-fn switch_profile(scene: &Scene, name: &str, handles: &ControlsHandles, grid: &Grid) {
+fn switch_profile(scene: &Scene, name: &str, handles: &ControlsHandles, grid: &FlowBox) {
     let path = PhotoBookConfig::file_for(name);
     let config = match PhotoBookConfig::load(&path) {
         Ok(config) => config,
@@ -644,11 +678,16 @@ fn switch_profile(scene: &Scene, name: &str, handles: &ControlsHandles, grid: &G
 
 /// Highlights the `name` profile's Select button and clears the
 /// marker off the rest - the profile name rides on the tooltip.
-fn mark_active(grid: &Grid, name: &str) {
+fn mark_active(grid: &FlowBox, name: &str) {
     let mut child = grid.first_child();
     while let Some(widget) = child {
         let next = widget.next_sibling();
-        if let Some(button) = widget.downcast_ref::<Button>() {
+        // The flow box wraps each button in a `FlowBoxChild`.
+        let button = widget
+            .downcast_ref::<FlowBoxChild>()
+            .and_then(|wrap| wrap.child())
+            .and_then(|child| child.downcast::<Button>().ok());
+        if let Some(button) = button {
             if button.tooltip_text().is_some_and(|text| text == name) {
                 button.add_css_class("pb-active");
             } else {
@@ -681,11 +720,32 @@ fn folded_button() -> Button {
     let button = Button::from_icon_name("open-menu-symbolic");
     button.add_css_class("pb-round");
     button.set_tooltip_text(Some("Photo book controls"));
-    button.connect_clicked(|button| {
-        // The button claims the click sequence before the card's own
-        // `unfold_on_click` gesture can see the release - unfold
-        // explicitly through the ancestor card.
-        if let Some(card) = button.ancestor(Card::static_type()).and_downcast::<Card>() {
+    // A card drag and a click share the release: where the card sat at
+    // press time decides - a release after a real move must not unfold.
+    let press_position = Rc::new(Cell::new(None::<(f64, f64)>));
+    let click = gtk4::GestureClick::new();
+    click.set_button(0);
+    click.connect_pressed({
+        let press_position = press_position.clone();
+        let button = button.clone();
+        move |_, _, _, _| {
+            let position = button
+                .ancestor(Card::static_type())
+                .and_downcast::<Card>()
+                .map(|card| (card.geometry().position.0.x, card.geometry().position.0.y));
+            press_position.set(position);
+        }
+    });
+    button.add_controller(click);
+    button.connect_clicked(move |button| {
+        let Some(card) = button.ancestor(Card::static_type()).and_downcast::<Card>() else {
+            return;
+        };
+        let position = card.geometry().position.0;
+        let moved = press_position
+            .take()
+            .is_some_and(|(x, y)| (position.x - x).hypot(position.y - y) > DRAG_THRESHOLD);
+        if !moved {
             card.set_folded(false);
         }
     });
