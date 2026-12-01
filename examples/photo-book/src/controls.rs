@@ -258,6 +258,8 @@ pub fn build_controls_card(scene: &Scene) {
                 };
                 let Some(path) = folder.path() else { return };
                 scene.pool.borrow_mut().load(path.clone());
+                // Prefetched textures belong to the old pool.
+                scene.prefetch.borrow_mut().clear();
                 debug!(folder = ?path, images = scene.pool.borrow().images.len(), "photo pool loaded");
                 scene.config.borrow_mut().image_folder = Some(path.clone());
                 // A fresh pick names the profile after the folder's
@@ -604,6 +606,8 @@ fn apply_config(scene: &Scene, config: &PhotoBookConfig, handles: &ControlsHandl
     *scene.shapes.borrow_mut() = config.shapes.clone();
     if let Some(folder) = &config.image_folder {
         scene.pool.borrow_mut().load(folder.clone());
+        // Prefetched textures belong to the old pool.
+        scene.prefetch.borrow_mut().clear();
     }
     scene.set_background(config.background.as_ref());
     *scene.config.borrow_mut() = config.clone();

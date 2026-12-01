@@ -48,6 +48,7 @@ use smearor_commons_geometry::Radians;
 use smearor_commons_geometry::Rect;
 use smearor_commons_geometry::Rotation;
 use smearor_commons_geometry::RotationDirection;
+use smearor_commons_geometry::RotationRad;
 use smearor_commons_geometry::Vec2;
 use smearor_commons_geometry::WidgetSizeExt;
 use smearor_commons_layout::Seat;
@@ -290,6 +291,21 @@ impl Card {
     pub fn set_scale(&self, scale: ScaleFactor) {
         if let Some(board) = self.board() {
             board.set_card_scale(&self.id(), scale);
+        }
+    }
+
+    /// Asserts a transient render excursion: rotation/zoom applied
+    /// around the card's allocation center at render time, on top of
+    /// the logical geometry. Unlike [`set_rotation`](Self::set_rotation)
+    /// / [`set_scale`](Self::set_scale) this never re-measures - a
+    /// repaint is the whole cost - so it is the channel for per-frame
+    /// animation (spawn fades, pulses); `RotationRad::ZERO` /
+    /// `ScaleFactor::new(1.0)` restore identity. The footprint math
+    /// composes the excursion, keeping rendered bounds truthful
+    /// while it runs.
+    pub fn set_render_transform(&self, rotation: RotationRad, zoom: ScaleFactor) {
+        if let Some(board) = self.board() {
+            board.set_card_render_transform(&self.id(), rotation, zoom);
         }
     }
 

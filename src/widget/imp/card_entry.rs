@@ -153,6 +153,15 @@ pub(crate) struct CardEntry {
     /// Zoom excursion the running fold morph applied - same purpose
     /// as `fold_render_rotation`.
     pub fold_render_zoom: Cell<GeometryScaleFactor>,
+    /// Render excursion asserted through
+    /// `FloatingBoard::set_card_render_transform` - the consumer-side
+    /// animation channel (spawn fades, pulses). Composed like
+    /// `fold_render_rotation` onto the logical rotation in render
+    /// math; a `queue_draw` repaint, never a re-measure.
+    pub render_rotation: Cell<Radians>,
+    /// Zoom leg of the consumer render excursion - same purpose as
+    /// `render_rotation`.
+    pub render_zoom: Cell<GeometryScaleFactor>,
     /// The unfold morph gates the satellite reveal
     /// (`CardConfig::unfold_timing`): while set, `on_card_folded`
     /// skips `begin_satellite_transitions` and the fold tick fires

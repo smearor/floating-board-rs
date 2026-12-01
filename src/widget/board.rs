@@ -637,6 +637,8 @@ impl FloatingBoard {
             fold_generation: Cell::new(GenerationCounter::default()),
             fold_render_rotation: Cell::new(Radians::ZERO),
             fold_render_zoom: Cell::new(ViewScaleFactor::ONE),
+            render_rotation: Cell::new(Radians::ZERO),
+            render_zoom: Cell::new(ViewScaleFactor::ONE),
             unfold_reveal_pending: Cell::new(false),
             body_id: Cell::new(None),
             pose_owners: Cell::new(0),
@@ -2288,6 +2290,25 @@ impl FloatingBoard {
         self.emit_geometry_changed();
     }
 
+    /// Asserts a transient render excursion on a card: rotation/zoom
+    /// applied around the card's allocation center at render time,
+    /// on top of its logical geometry. Unlike `set_card_rotation` /
+    /// `set_card_scale` this never re-measures - a `queue_draw`
+    /// repaint is the whole cost, which makes it the channel for
+    /// per-frame animation (spawn fades, pulses). The footprint math
+    /// composes the excursion, so rendered bounds stay truthful while
+    /// it runs. `RotationRad::ZERO`/`ScaleFactor::ONE` restore
+    /// identity.
+    pub(crate) fn set_card_render_transform(&self, id: &CardId, rotation: RotationRad, zoom: ScaleFactor) {
+        let cards = self.imp().cards.borrow();
+        if let Some(entry) = cards.get(id) {
+            let zoom = ViewScaleFactor::new(zoom.value());
+            entry.render_rotation.set(rotation.0);
+            entry.render_zoom.set(zoom);
+            entry.scaling.set_render_transform(rotation, zoom);
+        }
+    }
+
     /// Resets a card to its configured initial geometry: the `position`
     /// anchor re-resolved against the current bounds, `Deg0` rotation and
     /// scale `1.0`.
@@ -2832,7 +2853,7 @@ impl FloatingBoard {
     /// rotation, centered on its board position.
     fn entry_footprint(&self, entry: &CardEntry) -> Region {
         let (_, natural) = entry.card.measure_size();
-        let (excursion, zoom) = self.fold_render_transform(entry);
+        let (excursion, zoom) = self.render_transform(entry);
         let scale = entry.scale.get().value() * zoom * self.card_view_zoom(entry);
         let view = self.card_view(entry);
         let center = view.to_widget(entry.position.get().into(), self.widget_bounds());
@@ -4632,7 +4653,7 @@ impl FloatingBoard {
         // The fold morph's excursions compose on top of the logical
         // transform - syncing without them would erase the pose every
         // allocation pass (the morph triggers one per frame).
-        let (excursion, zoom) = self.fold_render_transform(entry);
+        let (excursion, zoom) = self.render_transform(entry);
         let rendered_rotation = entry.rotation.get() + excursion + self.card_view(entry).rotation;
         if rendered_rotation.signed_delta_to(entry.rotation_widget.rotation()).abs() > RotationRad::from_degrees(0.0001) {
             entry.rotation_widget.set_rotation(SmearorRotation::from(rendered_rotation));
@@ -4682,7 +4703,7 @@ impl FloatingBoard {
     fn rendered_footprint_at(&self, entry: &CardEntry, geometry: &CardGeometry) -> Rect<Pixels> {
         let view = self.card_view(entry);
         let (_, natural) = self.live_measure(entry);
-        let (excursion, zoom) = self.fold_render_transform(entry);
+        let (excursion, zoom) = self.render_transform(entry);
         let size = (natural * (geometry.scale.value() * zoom * self.card_view_zoom(entry)))
             .rotated_bounds(geometry.rotation.to_rotation_rad() + excursion + view.rotation);
         let size = match size.x > 0.0 && size.y > 0.0 {
@@ -4710,7 +4731,7 @@ impl FloatingBoard {
         // measured natural - which includes the zoom - so leaving it
         // out would mis-place the stack and wobble the card off its
         // center during the dip.
-        let (excursion, zoom) = self.fold_render_transform(entry);
+        let (excursion, zoom) = self.render_transform(entry);
         let scale = geometry.scale.value() * zoom * self.card_view_zoom(entry);
         let rotation = geometry.rotation.to_rotation_rad() + excursion + self.card_view(entry).rotation;
         let min_size = (minimum * scale).rotated_bounds(rotation);
@@ -5999,13 +6020,17 @@ impl FloatingBoard {
         }
     }
 
-    /// Transient render transform while the fold morph runs: the
-    /// pose's rotation/zoom excursions the last tick applied. Every
+    /// Transient render transform on top of the logical geometry:
+    /// the fold morph's pose excursions composed with the
+    /// consumer-asserted `set_card_render_transform` excursion. Every
     /// footprint and allocation calculation composes them onto the
-    /// logical values so the spinning, zooming card gets its true
-    /// rendered bounds.
-    fn fold_render_transform(&self, entry: &CardEntry) -> (RotationRad, f64) {
-        (RotationRad::from(entry.fold_render_rotation.get()), entry.fold_render_zoom.get().as_f64())
+    /// logical values so the rendered bounds stay truthful while the
+    /// excursions run.
+    fn render_transform(&self, entry: &CardEntry) -> (RotationRad, f64) {
+        (
+            RotationRad::from(entry.fold_render_rotation.get() + entry.render_rotation.get()),
+            entry.fold_render_zoom.get().as_f64() * entry.render_zoom.get().as_f64(),
+        )
     }
 
     /// Predicted workspace extent: rotated bounding box of the card's
@@ -6021,7 +6046,7 @@ impl FloatingBoard {
     /// natural size times the rendered scale (card scale x view zoom).
     fn predicted_rendered_size(&self, entry: &CardEntry) -> Vec2<Pixels> {
         let (_, natural) = entry.card.measure_size();
-        let (excursion, zoom) = self.fold_render_transform(entry);
+        let (excursion, zoom) = self.render_transform(entry);
         let scale = entry.scale.get().value() * zoom * self.card_view_zoom(entry);
         (natural.to_f64().with_unit::<Pixels>() * scale).rotated_bounds(entry.rotation.get() + excursion + self.card_view(entry).rotation)
     }

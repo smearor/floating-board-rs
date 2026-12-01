@@ -6,11 +6,13 @@ use glib::subclass::types::ObjectSubclassExt;
 use gtk4::Orientation;
 use gtk4::glib::Properties;
 use gtk4::gsk::Transform;
+use gtk4::prelude::SnapshotExt;
 use gtk4::prelude::WidgetExt;
 use gtk4::subclass::layout_manager::LayoutManagerImpl;
 use gtk4::subclass::prelude::DerivedObjectProperties;
 use gtk4::subclass::prelude::WidgetClassExt;
 use gtk4::subclass::prelude::WidgetImpl;
+use gtk4::subclass::prelude::WidgetImplExt;
 use smearor_commons_geometry::CenteredTransform;
 use smearor_commons_geometry::RotationRad;
 use smearor_commons_geometry::ScaleFactor;
@@ -24,10 +26,27 @@ use std::cell::RefCell;
 /// The widget itself only tracks the child; the scale transform lives in
 /// [`ScalingLayoutImpl`] as a notify-able property so observers (the board)
 /// can react to scale changes.
-#[derive(Default)]
 pub struct ScalingWidgetImpl {
     /// The wrapped child (a `RotationWidget` in the card stack).
     pub child: RefCell<Option<gtk4::Widget>>,
+    /// Transient render excursion asserted through
+    /// `ScalingWidget::set_render_transform` - applied around the
+    /// allocation center at snapshot time, on top of the layout's
+    /// persistent scale. A `queue_draw` animation channel that never
+    /// re-measures.
+    pub render_rotation: Cell<RotationRad>,
+    /// Zoom leg of the render excursion - see `render_rotation`.
+    pub render_zoom: Cell<ScaleFactor>,
+}
+
+impl Default for ScalingWidgetImpl {
+    fn default() -> Self {
+        Self {
+            child: RefCell::new(None),
+            render_rotation: Cell::new(RotationRad::ZERO),
+            render_zoom: Cell::new(ScaleFactor::ONE),
+        }
+    }
 }
 
 #[glib::object_subclass]
@@ -66,6 +85,25 @@ impl WidgetImpl for ScalingWidgetImpl {
             .compute_point(&card, &gtk4::graphene::Point::new(x as f32, y as f32))
             .map(|point| card.contains(f64::from(point.x()), f64::from(point.y())))
             .unwrap_or_default()
+    }
+
+    /// The render excursion wraps the whole stack in a centered
+    /// transform at render time - the layout's persistent scale still
+    /// applies inside via the child's allocation transform.
+    fn snapshot(&self, snapshot: &gtk4::Snapshot) {
+        let rotation = self.render_rotation.get();
+        let zoom = self.render_zoom.get();
+        if rotation == RotationRad::ZERO && zoom == ScaleFactor::ONE {
+            self.parent_snapshot(snapshot);
+            return;
+        }
+        let widget = self.obj();
+        let allocated = Size::new(widget.width(), widget.height());
+        let transform = Transform::from(CenteredTransform::new(allocated.to_f32().half(), allocated.to_f32(), rotation, zoom));
+        snapshot.save();
+        snapshot.transform(Some(&transform));
+        self.parent_snapshot(snapshot);
+        snapshot.restore();
     }
 }
 

@@ -7,7 +7,9 @@ use crate::photo_book::Population;
 use crate::photo_book::ProfileRotation;
 use crate::photo_book::config::sanitize_name;
 use crate::photo_book::frame_style;
+use crate::photo_book::photo_card::spawn_hint_card;
 use crate::photo_book::photo_card::spawn_photo_card;
+use crate::photo_book::prefetch::Prefetch;
 use crate::photo_book::scaled_texture::scaled_cover_texture;
 use floating_board::Card;
 use floating_board::CardId;
@@ -23,6 +25,7 @@ use gtk4_layer_shell::LayerShell;
 use smearor_commons_animation::EasingFunction;
 use smearor_commons_animation::Span;
 use smearor_commons_animation::TimedAnimation;
+use smearor_commons_geometry::RotationRad;
 use smearor_commons_timing::FrameLimiter;
 use smearor_commons_timing::FrameRate;
 use std::cell::Cell;
@@ -78,6 +81,10 @@ pub struct Scene {
     crossfade_anim: Rc<RefCell<Option<TimedAnimation<Span<f64>>>>>,
     /// The image pool photo cards are drawn from.
     pub pool: Rc<RefCell<ImagePool>>,
+    /// The decode-ahead pipeline: `refill` keeps up to two decoded
+    /// images waiting so a due spawn is a ~1 ms UI step, not a
+    /// glycin decode wait.
+    pub prefetch: Rc<RefCell<Prefetch>>,
     /// The population governor: rest timers, min/max and spawn polls.
     pub population: Rc<RefCell<Population>>,
     /// The patrol driver: bezier legs, tumbles and collision release.
@@ -204,6 +211,7 @@ impl Scene {
             crossfade,
             crossfade_anim: Rc::new(RefCell::new(None)),
             pool: Rc::new(RefCell::new(pool)),
+            prefetch: Rc::new(RefCell::new(Prefetch::default())),
             population: Rc::new(RefCell::new(population)),
             patrol: Rc::new(RefCell::new(Patrol::default())),
             photos: Rc::new(RefCell::new(HashMap::new())),
@@ -299,6 +307,8 @@ impl Scene {
     /// and resumes), expires finished cards, refreshes the lifetime
     /// pies and polls the population governor for due spawns.
     fn tick(&self) {
+        let _tick_span = tracing::debug_span!("scene_tick").entered();
+        let tick_started = Instant::now();
         let now = Instant::now();
         {
             let mut patrol = self.patrol.borrow_mut();
@@ -314,9 +324,8 @@ impl Scene {
         for id in expired {
             let _ = self.board.remove_card(&id);
         }
-        // The fade writes run after the borrow is released:
-        // `Card::set_scale` emits `card-scaled` and its handler needs
-        // the `photos` cell.
+        // The fade writes run after the borrow is released so the
+        // step never holds `photos` across a card call.
         let fades: Vec<(Card, gtk4::Overlay, f64)> = {
             let mut photos = self.photos.borrow_mut();
             photos
@@ -327,17 +336,41 @@ impl Scene {
                 })
                 .collect()
         };
-        for (card, content, ease) in fades {
-            card.set_scale(ScaleFactor::new(0.35 + 0.65 * ease));
-            content.set_opacity(ease);
+        {
+            let _fades_span = tracing::debug_span!("fade_writes").entered();
+            for (card, content, ease) in fades {
+                // The render excursion grows the card visually without a
+                // re-measure - the footprint (and so the collider) already
+                // stands at its final size.
+                card.set_render_transform(RotationRad::ZERO, ScaleFactor::new(0.35 + 0.65 * ease));
+                content.set_opacity(ease);
+            }
         }
         let spawn_due = {
             let live_count = self.photos.borrow().len();
             self.population.borrow_mut().due(live_count)
         };
         if spawn_due {
-            spawn_photo_card(self);
+            if self.pool.borrow().images.is_empty() {
+                spawn_hint_card(self);
+            } else {
+                // The spawn is committed: `pending` holds the next
+                // `due` until a prefetched image lands it below.
+                self.population.borrow_mut().pending = Some(now);
+            }
         }
+        // A pending spawn consumes the next ready image the prefetch
+        // pipeline offers - normally the same tick it was accepted.
+        let ready_spawn = {
+            let pending = self.population.borrow().pending;
+            pending.and_then(|spawn_started| self.prefetch.borrow_mut().take_ready().map(|entry| (spawn_started, entry)))
+        };
+        if let Some((spawn_started, entry)) = ready_spawn {
+            spawn_photo_card(self, entry, spawn_started);
+        }
+        // Top the pipeline back up - prefetch runs independent of
+        // the spawn cadence, so it also warms the queue at startup.
+        self.prefetch.borrow_mut().refill(self);
         // The profile rotation fires a Select-style switch when due.
         let rotation_due = {
             let names = PhotoBookConfig::stored_names();
@@ -353,6 +386,10 @@ impl Scene {
         self.tick_crossfade(now);
         if self.transparent {
             self.sync_input_region();
+        }
+        let tick_ms = tick_started.elapsed().as_secs_f64() * 1000.0;
+        if tick_ms > 4.0 {
+            debug!(tick_ms, "slow scene tick");
         }
     }
 

@@ -12,6 +12,7 @@ pub mod patrol;
 pub mod patrol_run;
 pub mod photo_card;
 pub mod population;
+pub mod prefetch;
 pub mod range;
 pub mod range_slider;
 pub mod rotation;
@@ -41,12 +42,25 @@ use clap::Parser;
 use gtk4::prelude::*;
 use tracing::warn;
 use tracing_subscriber::EnvFilter;
+use tracing_subscriber::Layer;
+use tracing_subscriber::layer::SubscriberExt;
+use tracing_subscriber::util::SubscriberInitExt;
 
 /// Application entry point: tracing, the GTK application object and the
 /// activation handler building the scene, the controls card and the
 /// tick driver.
 pub fn run() {
-    tracing_subscriber::fmt().with_env_filter(EnvFilter::from_default_env()).init();
+    // Console logs follow RUST_LOG; the chrome trace always captures
+    // debug spans - open /tmp/photo-book-trace.json in
+    // chrome://tracing or Perfetto.
+    let (chrome_layer, chrome_guard) = tracing_chrome::ChromeLayerBuilder::new()
+        .file("/tmp/photo-book-trace.json")
+        .include_args(true)
+        .build();
+    tracing_subscriber::registry()
+        .with(tracing_subscriber::fmt::layer().with_filter(EnvFilter::from_default_env()))
+        .with(chrome_layer.with_filter(tracing::level_filters::LevelFilter::DEBUG))
+        .init();
     let args = PhotoBookArgs::parse();
     // libadwaita must be initialized before the controls card's
     // `ChromeStyle::Adwaita` builds its `adw::HeaderBar` chrome.
@@ -58,10 +72,22 @@ pub fn run() {
         let scene = Scene::build(application, &args);
         controls::build_controls_card(&scene);
         scene.start();
+        // `PHOTO_BOOK_QUIT_AFTER=<secs>` exits gracefully - needed so
+        // profiling runs return through `run_with_args` and the chrome
+        // trace guard can flush (a killed process never flushes).
+        if let Ok(secs) = std::env::var("PHOTO_BOOK_QUIT_AFTER").map(|value| value.parse::<u32>())
+            && let Ok(secs) = secs
+        {
+            let application = application.clone();
+            gtk4::glib::timeout_add_seconds_local_once(secs, move || application.quit());
+        }
     });
     // `run` would feed the raw argv to GApplication, which rejects
     // unknown arguments - clap already consumed them, so GTK sees
     // just the program name.
     let program = std::env::args().next().unwrap_or_default();
     application.run_with_args(&[program]);
+    // The guard lives for the whole `run_with_args` - dropping it
+    // flushes the trace file on exit.
+    drop(chrome_guard);
 }

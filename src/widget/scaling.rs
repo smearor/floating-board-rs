@@ -7,6 +7,8 @@ use gtk4::LayoutManager;
 use gtk4::Widget;
 use gtk4::prelude::*;
 use gtk4::subclass::prelude::*;
+use smearor_commons_geometry::RotationRad;
+use smearor_commons_geometry::ScaleFactor;
 
 glib::wrapper! {
     /// Layout manager driving [`ScalingWidget`]; exposes `scale` as a
@@ -51,6 +53,19 @@ impl ScalingWidget {
             layout.layout_changed();
         }
         self.queue_resize();
+    }
+
+    /// Transient render excursion: rotation/zoom applied around the
+    /// allocation center at snapshot time, on top of the persistent
+    /// `scale` property. Asserting it costs a `queue_draw` only - no
+    /// re-measure, no re-allocation - which makes it the cheap
+    /// channel for per-frame animation (spawn fades, pulses). Pass
+    /// `RotationRad::ZERO`/`ScaleFactor::ONE` to restore identity.
+    pub fn set_render_transform(&self, rotation: RotationRad, zoom: ScaleFactor) {
+        let imp = self.imp();
+        imp.render_rotation.set(rotation);
+        imp.render_zoom.set(zoom);
+        self.queue_draw();
     }
 
     /// Returns the wrapped child widget.

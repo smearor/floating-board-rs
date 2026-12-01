@@ -1,6 +1,7 @@
 use crate::photo_book::FrameStyle;
 use crate::photo_book::Scene;
 use crate::photo_book::patrol::random_point;
+use crate::photo_book::prefetch::Prefetched;
 use floating_board::Card;
 use floating_board::CardAnchor;
 use floating_board::CardConfig;
@@ -34,7 +35,6 @@ use smearor_commons_geometry::Rect;
 use smearor_commons_geometry::RotationRad;
 use smearor_commons_geometry::Size;
 use std::cell::Cell;
-use std::path::Path;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
@@ -107,9 +107,8 @@ impl PhotoCard {
 
     /// The spawn fade-in step: the eased progress over [`FADE_IN`]
     /// with the card and content handles to apply it to - the write
-    /// itself is [`Scene`]'s job because `Card::set_scale` emits
-    /// `card-scaled` and the signal handlers need the `photos` cell
-    /// free. `None` once the fade finished.
+    /// itself is [`Scene`]'s job so the tick never holds the `photos`
+    /// borrow across a card call. `None` once the fade finished.
     pub fn fade_step(&mut self, now: Instant) -> Option<(Card, Overlay, f64)> {
         if self.fade_done {
             return None;
@@ -117,6 +116,7 @@ impl PhotoCard {
         let progress = (now.saturating_duration_since(self.born_at).as_secs_f64() / FADE_IN.as_secs_f64()).min(1.0);
         if progress >= 1.0 {
             self.fade_done = true;
+            debug!(card = %self.id, settle_ms = self.born_at.elapsed().as_secs_f64() * 1000.0, "fade complete");
         }
         let ease = 1.0 - (1.0 - progress).powi(3);
         Some((self.card.clone(), self.content.clone(), ease))
@@ -194,67 +194,62 @@ impl PhotoCard {
     }
 }
 
-/// Spawns a photo card: a random image from the pool in a random frame
-/// on a random enabled shape at a random interior position, with the
-/// translucent satellite set and the suspend/bump signal wiring. The
-/// image loads scaled and off the UI thread - the card only lands on
-/// the board once its texture is ready, so the decode never stutters
-/// a frame. With an empty pool a hint card spawns immediately.
-pub fn spawn_photo_card(scene: &Scene) {
+/// The empty-pool placeholder: a hint label card instead of a
+/// photo. [`Scene`] calls it when a spawn is due while the pool
+/// has no images at all.
+#[tracing::instrument(level = "debug", skip_all)]
+pub fn spawn_hint_card(scene: &Scene) {
     let frame = FrameStyle::random();
-    let cap = quarter_screen_cap(&scene.window);
     let shape = pick_shape(&scene.shapes.borrow());
     let size = scene.population.borrow().card_size.draw();
-    let Some(path) = scene.pool.borrow_mut().take() else {
-        // An exhausted pool just skips the spawn - the governor keeps
-        // polling and a card's removal returns its photo. Only the
-        // truly empty pool shows the hint card.
-        if !scene.pool.borrow().images.is_empty() {
-            return;
-        }
-        let label = Label::new(Some("Pick a photo folder\nin the controls card"));
-        label.set_margin_top(12);
-        label.set_margin_bottom(12);
-        label.set_margin_start(12);
-        label.set_margin_end(12);
-        let (width, height) = scaled_extent(shape, 240.0, 180.0, size);
-        finish_spawn(scene, shape, &photo_content(&label.upcast(), frame, shape, width, height), width, height, None);
-        return;
-    };
-    // The spawn is committed: `pending` holds the governor's next
-    // `due` until `finish_spawn` (or a decode failure) clears it - one
-    // card spawns at a time.
-    scene.population.borrow_mut().pending = true;
-    // A header-only probe for the natural aspect - the decode itself
-    // runs async at cover size, this only reads the file's header.
-    let natural = gdk_pixbuf::Pixbuf::file_info(&path)
-        .map(|(_format, width, height)| (f64::from(width), f64::from(height)))
-        .filter(|(width, height)| *width > 0.0 && *height > 0.0)
-        .unwrap_or((4.0, 3.0));
-    let fit = (cap.0 / natural.0).min(cap.1 / natural.1).clamp(0.05, 1.0);
-    let (width, height) = scaled_extent(shape, natural.0 * fit, natural.1 * fit, size);
-    let scene = scene.clone();
-    gtk4::glib::MainContext::default().spawn_local(async move {
-        let Some(picture) = load_cover_picture(&path, width, height, natural).await else {
-            // A failed decode returns the path to the pool and frees
-            // the spawn slot - neither the in-use mark nor `pending`
-            // may leak.
-            scene.pool.borrow_mut().release(&path);
-            scene.population.borrow_mut().pending = false;
-            return;
-        };
-        let content = photo_content(&picture.upcast(), frame, shape, width, height);
-        finish_spawn(&scene, shape, &content, width, height, Some(path));
-    });
+    let label = Label::new(Some("Pick a photo folder\nin the controls card"));
+    label.set_margin_top(12);
+    label.set_margin_bottom(12);
+    label.set_margin_start(12);
+    label.set_margin_end(12);
+    let (width, height) = scaled_extent(shape, 240.0, 180.0, size);
+    finish_spawn(
+        scene,
+        shape,
+        &photo_content(&label.upcast(), frame, shape, width, height),
+        width,
+        height,
+        None,
+        Instant::now(),
+    );
+}
+
+/// Spawns a photo card from a prefetched image: a random frame on a
+/// random enabled shape at a random interior position, with the
+/// translucent satellite set and the suspend/bump signal wiring.
+/// The prefetch pipeline decoded the image ahead of time, so the
+/// spawn is a pure UI step (~1 ms). `spawn_started` marks when the
+/// governor accepted the spawn - the profile line reports the
+/// queue wait plus this step.
+#[tracing::instrument(level = "debug", skip_all)]
+pub fn spawn_photo_card(scene: &Scene, entry: Prefetched, spawn_started: Instant) {
+    let frame = FrameStyle::random();
+    let shape = pick_shape(&scene.shapes.borrow());
+    let size = scene.population.borrow().card_size.draw();
+    let cap = quarter_screen_cap(&scene.window);
+    let fit = (cap.0 / entry.natural.0).min(cap.1 / entry.natural.1).clamp(0.05, 1.0);
+    let (width, height) = scaled_extent(shape, entry.natural.0 * fit, entry.natural.1 * fit, size);
+    let picture = gtk4::Picture::new();
+    picture.set_content_fit(gtk4::ContentFit::Cover);
+    picture.set_paintable(Some(&entry.texture));
+    picture.set_can_shrink(true);
+    let content = photo_content(&picture.upcast(), frame, shape, width, height);
+    finish_spawn(scene, shape, &content, width, height, Some(entry.path), spawn_started);
 }
 
 /// Lands the framed `content` on the board: a card at a random
 /// interior position with the translucent satellite set and the
 /// suspend/bump signal wiring, registered in the live map. `path` is
 /// the in-use pool photo the card owns - released on removal.
-fn finish_spawn(scene: &Scene, shape: CardShape, content: &Overlay, width: f64, height: f64, path: Option<PathBuf>) -> Option<CardId> {
+#[tracing::instrument(level = "debug", skip_all, fields(shape = ?shape))]
+fn finish_spawn(scene: &Scene, shape: CardShape, content: &Overlay, width: f64, height: f64, path: Option<PathBuf>, spawn_started: Instant) -> Option<CardId> {
     // The spawn slot frees - the next `due` may accept one again.
-    scene.population.borrow_mut().pending = false;
+    scene.population.borrow_mut().pending = None;
     let board = scene.board.clone();
     let position = random_point(board.workspace_bounds());
 
@@ -265,6 +260,8 @@ fn finish_spawn(scene: &Scene, shape: CardShape, content: &Overlay, width: f64, 
     let pie_fraction = Rc::new(Cell::new(1.0));
     let pie = pie_satellite(&pie_fraction);
 
+    let add_started = Instant::now();
+    let add_span = tracing::debug_span!("add_card").entered();
     let id = board.add_card(
         content,
         CardConfig {
@@ -295,6 +292,8 @@ fn finish_spawn(scene: &Scene, shape: CardShape, content: &Overlay, width: f64, 
             ..Default::default()
         },
     );
+    drop(add_span);
+    let add_ms = add_started.elapsed().as_secs_f64() * 1000.0;
     let Ok(card) = board.card(&id) else { return None };
 
     {
@@ -337,14 +336,20 @@ fn finish_spawn(scene: &Scene, shape: CardShape, content: &Overlay, width: f64, 
         path,
     };
     scene.photos.borrow_mut().insert(id.clone(), photo);
-    // The fade-in's starting state - applied while the photo already
-    // sits in the map so the `card-scaled` emit lands in the grace
-    // window and skips the suspension.
+    // The fade-in's starting state: a render excursion - the
+    // footprint (and the sim collider) already stand at the final
+    // size, only the rendering grows in.
     if let Some(photo) = scene.photos.borrow().get(&id) {
-        photo.card.set_scale(ScaleFactor::new(0.35));
+        photo.card.set_render_transform(RotationRad::ZERO, ScaleFactor::new(0.35));
     }
     content.set_opacity(0.0);
-    debug!(card = %id, shape = ?shape, "photo card spawned");
+    debug!(
+        card = %id,
+        shape = ?shape,
+        add_ms,
+        total_ms = spawn_started.elapsed().as_secs_f64() * 1000.0,
+        "photo card spawned"
+    );
     Some(id)
 }
 
@@ -387,36 +392,6 @@ fn photo_content(child: &gtk4::Widget, frame: FrameStyle, shape: CardShape, widt
     overlay.set_size_request(width.ceil() as i32, height.ceil() as i32);
     overlay.add_overlay(&frame_area);
     overlay
-}
-
-/// The image at `path` as a `Picture` decoded just large enough to
-/// cover the `(width, height)` card box - the async pixbuf pipeline
-/// reads and scales off the UI thread, so a 24 MP photo lands as a
-/// card-size picture instead of a full-resolution decode on the
-/// spawn path.
-async fn load_cover_picture(path: &Path, width: f64, height: f64, natural: (f64, f64)) -> Option<gtk4::Picture> {
-    // Cover, not fit: scale until the photo blankets the box in both
-    // dimensions, then decode exactly that - `preserve_aspect=false`
-    // hits the target without distorting.
-    let cover = (width / natural.0).max(height / natural.1);
-    let (target_width, target_height) = ((natural.0 * cover).ceil() as i32, (natural.1 * cover).ceil() as i32);
-    let stream = gtk4::gio::File::for_path(path).read_future(gtk4::glib::Priority::LOW).await.ok()?;
-    let pixbuf = gdk_pixbuf::Pixbuf::from_stream_at_scale_future(&stream, target_width, target_height, false)
-        .await
-        .ok()?;
-    // Pixbuf straight-alpha pixels into a `MemoryTexture` - the
-    // pixbuf paintable constructors are deprecated since GTK 4.12.
-    let format = if pixbuf.n_channels() == 4 {
-        gtk4::gdk::MemoryFormat::R8g8b8a8
-    } else {
-        gtk4::gdk::MemoryFormat::R8g8b8
-    };
-    let texture = gtk4::gdk::MemoryTexture::new(pixbuf.width(), pixbuf.height(), format, &pixbuf.read_pixel_bytes(), pixbuf.rowstride() as usize);
-    let picture = gtk4::Picture::new();
-    picture.set_content_fit(gtk4::ContentFit::Cover);
-    picture.set_paintable(Some(&texture));
-    picture.set_can_shrink(true);
-    Some(picture)
 }
 
 /// The card's bounding box for `shape`: the photo's fitted
@@ -521,9 +496,8 @@ fn wire_signals(card: &Card, scene: &Scene) {
         Rc::new(move |card: &Card| {
             let now = Instant::now();
             // A card inside its grace window ignores the suspension:
-            // the spawn fade-in's `set_scale` emits `card-scaled`
-            // too and must not drop its physics or restart its
-            // lifetime.
+            // scale events while it settles must not drop its
+            // physics or restart its lifetime.
             let young = photos.borrow().get(&card.id()).is_some_and(|photo| photo.young(now));
             if young {
                 return;
