@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"enum":["CardCloseAction"],"struct":["Card","CardAlignment","CardConfig","CardLayer","CardSatellites","FloatingBoard","SatelliteConfig","ScalingLayout","ScalingWidget"]};
+window.SIDEBAR_ITEMS = {"enum":["CardCloseAction"],"fn":["mask_silhouette"],"struct":["Card","CardAlignment","CardConfig","CardLayer","CardSatellites","FloatingBoard","SatelliteConfig","ScalingLayout","ScalingWidget"]};
