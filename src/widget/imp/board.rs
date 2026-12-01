@@ -107,6 +107,10 @@ pub struct FloatingBoardImpl {
     /// `frame_clock.frame_time()` of the last sim tick, used to derive
     /// the step `dt` - `0` until the first tick ran.
     pub sim_last_frame: Cell<FrameStamp>,
+    /// `frame_clock.frame_time()` of the last tick *callback* - stepped
+    /// or skipped. `sim_tick` reads the tick cadence from it to round
+    /// `min_frame_dt` onto the tick grid instead of always flooring.
+    pub sim_last_tick: Cell<FrameStamp>,
     /// The step-rate gate (`SimConfig::min_frame_dt`): `sim_tick`
     /// consults `acquire` once a cap is configured, and consumers'
     /// latency-sensitive assertions (`set_card_velocity`, `add_card`)
@@ -163,6 +167,7 @@ impl Default for FloatingBoardImpl {
             sim: RefCell::new(World::default()),
             sim_config: Cell::new(SimConfig::default()),
             sim_last_frame: Cell::new(FrameStamp::ZERO),
+            sim_last_tick: Cell::new(FrameStamp::ZERO),
             sim_limiter: FrameLimiter::new(FrameRate::new(60.0)),
             sim_walls: RefCell::new(Vec::new()),
             sim_wall_bounds: Cell::new(None),

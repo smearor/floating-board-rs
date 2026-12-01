@@ -4931,23 +4931,34 @@ impl FloatingBoard {
     /// `Static` bodies are pose assertions, not proposals - only
     /// `Dynamic` writes back.
     fn sim_tick(&self, frame_clock: &gtk4::gdk::FrameClock) {
+        let _sim_span = tracing::debug_span!("sim_tick").entered();
         let config = self.sim_config();
         if !config.enabled {
             self.imp().sim_last_frame.set(FrameStamp::ZERO);
             return;
         }
-        // `min_frame_dt` caps the step rate through the limiter -
-        // `invalidate` (kicks, fresh cards) still lands a step on the
-        // next frame instead of waiting the full slot.
-        if config.min_frame_dt > Duration::ZERO && !self.imp().sim_limiter.acquire() {
-            return;
-        }
         let now = FrameStamp::new(frame_clock.frame_time());
-        let last = self.imp().sim_last_frame.replace(now);
+        let tick_dt = match self.imp().sim_last_tick.replace(now) {
+            FrameStamp::ZERO => Duration::ZERO,
+            prev => now.duration_since(prev, config.max_frame_dt),
+        };
+        let last = self.imp().sim_last_frame.get();
         let dt = match last {
             FrameStamp::ZERO => Duration::ZERO,
             _ => now.duration_since(last, config.max_frame_dt),
         };
+        // `min_frame_dt` targets a step interval on the tick grid:
+        // rounding the accumulated `dt` by half a tick snaps a cap
+        // landing between ticks to the nearer grid point - a 60 Hz cap
+        // on a 75 Hz clock steps every tick (75 Hz) instead of every
+        // other (37.5 Hz). The limiter is still consulted each tick so
+        // `invalidate` (kicks, fresh cards) lands a step on the next
+        // frame instead of waiting the full slot.
+        let limiter_passed = self.imp().sim_limiter.acquire();
+        if config.min_frame_dt > Duration::ZERO && dt + tick_dt / 2 < config.min_frame_dt && !limiter_passed {
+            return;
+        }
+        self.imp().sim_last_frame.set(now);
         let mut sim = self.imp().sim.borrow_mut();
         let mut changed = false;
         let mut bumped = Vec::new();
@@ -4955,19 +4966,26 @@ impl FloatingBoard {
         let mut snap_seated = None;
         {
             let cards = self.imp().cards.borrow();
-            for entry in cards.values() {
-                self.sim_reconcile(&mut sim, entry);
+            {
+                let _phase = tracing::debug_span!("sim_reconcile").entered();
+                for entry in cards.values() {
+                    self.sim_reconcile(&mut sim, entry);
+                }
+                self.sim_sync_walls(&mut sim);
             }
-            self.sim_sync_walls(&mut sim);
             if dt > Duration::ZERO {
+                let _phase = tracing::debug_span!("sim_step").entered();
                 self.sim_sync_joints(&mut sim, &cards);
                 snap_seated = self.sim_snap_attraction(&mut sim, &cards);
                 self.sim_link_constraints(&mut sim, &cards, dt);
                 sim.step(dt);
             }
 
-            for entry in cards.values() {
-                changed |= self.sim_write_back(&mut sim, entry);
+            {
+                let _phase = tracing::debug_span!("sim_write_back").entered();
+                for entry in cards.values() {
+                    changed |= self.sim_write_back(&mut sim, entry);
+                }
             }
             if self.imp().debug_colliders.get()
                 && let Some(layer) = self.card_layer()
@@ -5009,6 +5027,7 @@ impl FloatingBoard {
                 }
             }
             if dt > Duration::ZERO {
+                let _phase = tracing::debug_span!("sim_events").entered();
                 bumped = self.sim_contact_cards(&sim, &cards);
                 settled = self.sim_rested_cards(&sim, &cards);
             }

@@ -70,6 +70,13 @@ pub struct Scene {
     /// The FPS ceiling pacing the frame-clock callback - retuned
     /// live by `set_fps`.
     tick_limiter: Rc<FrameLimiter>,
+    /// The last tick-callback instant - stepped or skipped. The gate
+    /// reads the tick cadence from it to round the rate cap onto the
+    /// tick grid instead of always flooring to the slower grid point.
+    previous_tick: Rc<Cell<Option<Instant>>>,
+    /// The instant `tick` last ran - the accumulated gap since then is
+    /// what the rate gate rounds to the nearest tick multiple.
+    last_executed_tick: Rc<Cell<Option<Instant>>>,
     /// Whether the surface is minimized/hidden - the tick skips its
     /// work entirely then.
     occluded: Rc<Cell<bool>>,
@@ -207,6 +214,8 @@ impl Scene {
             background_path: Rc::new(RefCell::new(None)),
             background_texture: Rc::new(RefCell::new(None)),
             tick_limiter: Rc::new(FrameLimiter::new(FrameRate::new(DEFAULT_FPS))),
+            previous_tick: Rc::new(Cell::new(None)),
+            last_executed_tick: Rc::new(Cell::new(None)),
             occluded: Rc::new(Cell::new(false)),
             crossfade,
             crossfade_anim: Rc::new(RefCell::new(None)),
@@ -259,9 +268,29 @@ impl Scene {
     pub fn start(&self) {
         let scene = self.clone();
         self.board.add_tick_callback(move |_, _| {
-            if scene.occluded.get() || !scene.tick_limiter.acquire() {
+            if scene.occluded.get() {
                 return gtk4::glib::ControlFlow::Continue;
             }
+            // Same nearest-tick-grid rounding as the board sim: a cap
+            // landing between two ticks snaps to the nearer grid point
+            // (60 Hz on a 75 Hz clock ticks every frame = 75 Hz)
+            // instead of always flooring to every other tick.
+            let limiter_passed = scene.tick_limiter.acquire();
+            let now = Instant::now();
+            let tick_dt = scene
+                .previous_tick
+                .replace(Some(now))
+                .map(|prev| now.saturating_duration_since(prev))
+                .unwrap_or_default();
+            let since_tick = scene
+                .last_executed_tick
+                .get()
+                .map(|prev| now.saturating_duration_since(prev))
+                .unwrap_or(Duration::MAX);
+            if since_tick + tick_dt / 2 < scene.tick_limiter.rate().frame_budget() && !limiter_passed {
+                return gtk4::glib::ControlFlow::Continue;
+            }
+            scene.last_executed_tick.set(Some(now));
             scene.tick();
             gtk4::glib::ControlFlow::Continue
         });
