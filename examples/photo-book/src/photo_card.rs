@@ -26,6 +26,7 @@ use smearor_commons_drawing::DrawPrimitiveOps;
 use smearor_commons_drawing::FillCircle;
 use smearor_commons_drawing::FillSector;
 use smearor_commons_drawing::StrokeCircle;
+use smearor_commons_drawing::CairoTarget;
 use smearor_commons_drawing::gtk::drawing_target;
 use smearor_commons_geometry::Annulus;
 use smearor_commons_geometry::Arc;
@@ -35,6 +36,7 @@ use smearor_commons_geometry::Rect;
 use smearor_commons_geometry::RotationRad;
 use smearor_commons_geometry::Size;
 use std::cell::Cell;
+use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
@@ -378,7 +380,37 @@ fn photo_content(child: &gtk4::Widget, frame: FrameStyle, shape: CardShape, widt
     overlay.set_hexpand(true);
     overlay.set_vexpand(true);
     overlay.set_child(Some(child));
-    let frame_area = drawing_target(None, move |target| frame.draw(target, shape));
+    // The frame is static per (style, shape, size): rasterize it once
+    // into an image surface, then only blit. Without the cache the
+    // DrawingArea's recording replays the whole band stroking into a
+    // software rasterization on every damaged frame - moving cards
+    // paid a card-sized cairo pass per frame.
+    let frame_cache: Rc<RefCell<Option<(u32, u32, gtk4::cairo::ImageSurface)>>> = Rc::new(RefCell::new(None));
+    let frame_area = drawing_target(None, move |target| {
+        let size = target.size();
+        if size.x == 0 || size.y == 0 {
+            return;
+        }
+        let cached = frame_cache.borrow().as_ref().and_then(|(w, h, surface)| (*w == size.x && *h == size.y).then(|| surface.clone()));
+        let surface = cached.or_else(|| {
+            let rendered = gtk4::cairo::ImageSurface::create(gtk4::cairo::Format::ARgb32, size.x as i32, size.y as i32)
+                .ok()
+                .and_then(|surface| {
+                    let context = gtk4::cairo::Context::new(&surface).ok()?;
+                    frame.draw(&mut CairoTarget::new(&context, size), shape);
+                    drop(context);
+                    surface.flush();
+                    Some(surface)
+                });
+            *frame_cache.borrow_mut() = rendered.clone().map(|surface| (size.x, size.y, surface));
+            rendered
+        });
+        if let Some(surface) = surface {
+            let context = target.context();
+            let _ = context.set_source_surface(&surface, 0.0, 0.0);
+            let _ = context.paint();
+        }
+    });
     frame_area.set_hexpand(true);
     frame_area.set_vexpand(true);
     // Pin minimum == natural on the content: `gtk4::Fixed` (the card
