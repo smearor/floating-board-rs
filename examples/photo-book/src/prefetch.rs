@@ -5,7 +5,6 @@
 //! still happen at spawn time.
 
 use crate::photo_book::scene::Scene;
-use gtk4::prelude::FileExt;
 use std::collections::VecDeque;
 use std::path::Path;
 use std::path::PathBuf;
@@ -15,9 +14,9 @@ use tracing::debug;
 /// Ready-queue depth: one spawning card plus a buffer behind it.
 const DEPTH: usize = 2;
 
-/// A decoded pool image waiting for its spawn slot. The texture's
-/// short edge covers `card_size` max, so any card box the later
-/// shape/size draws produce is covered.
+/// A decoded pool image waiting for its spawn slot. The pixels' short
+/// edge covers `card_size` max, so any card box the later shape/size
+/// draws produce is covered.
 pub struct Prefetched {
     /// The pool path the image came from - its in-use mark is held
     /// until the spawned card releases it on removal.
@@ -25,8 +24,14 @@ pub struct Prefetched {
     /// The image's natural pixel size - the aspect source for
     /// `scaled_extent` at spawn time.
     pub natural: (f64, f64),
-    /// The decoded texture.
-    pub texture: gtk4::gdk::MemoryTexture,
+    /// Decoded pixels, `RGBA8` straight alpha, `width * height * 4`
+    /// bytes - kept as CPU pixels so the content bake runs inside
+    /// `gio::spawn_blocking` without touching `gdk` objects.
+    pub pixels: Vec<u8>,
+    /// Decoded width after the cover-downscale (pixels).
+    pub width: u32,
+    /// Decoded height after the cover-downscale (pixels).
+    pub height: u32,
 }
 
 /// The prefetch slot machine: `refill` keeps `ready` plus in-flight
@@ -88,68 +93,44 @@ impl Prefetch {
     }
 }
 
-/// Reads `path`'s header and decodes it so the short edge covers
-/// `edge` - large enough for any card box up to `card_size` max,
-/// whatever shape the spawn later draws. Fully off the UI thread:
-/// the header probe rides the blocking pool (a synchronous glycin
-/// read costs tens of milliseconds), the decode the async glycin
-/// pipeline.
+/// Reads `path` and decodes it so the short edge covers `edge` -
+/// large enough for any card box up to `card_size` max, whatever
+/// shape the spawn later draws. Fully off the UI thread on the
+/// blocking pool: `image` decodes natively (no glycin round-trip,
+/// no gdk-pixbuf chunked main-context decode) and the `rayon`
+/// feature parallelizes the resample filter.
 #[tracing::instrument(level = "debug", skip_all, fields(path = %path.display()))]
 async fn decode_prefetched(path: &Path, edge: f64) -> Option<Prefetched> {
-    let header_started = Instant::now();
-    let header_path = path.to_path_buf();
-    let natural = gtk4::gio::spawn_blocking(move || {
-        tracing::debug_span!("header_probe").in_scope(|| {
-            imagesize::size(&header_path)
-                .ok()
-                .map(|size| (size.width as f64, size.height as f64))
-                .filter(|(width, height)| *width > 0.0 && *height > 0.0)
+    let path_owned = path.to_path_buf();
+    gtk4::gio::spawn_blocking(move || {
+        let decode_started = Instant::now();
+        let bytes = tracing::debug_span!("file_read").in_scope(|| std::fs::read(&path_owned)).ok()?;
+        let image = tracing::debug_span!("image_decode").in_scope(|| image::load_from_memory(&bytes)).ok()?;
+        let natural = (image.width() as f64, image.height() as f64);
+        // `Cover` semantics: the short edge must reach `edge` so any
+        // card box up to `card_size` max is covered - scaling up
+        // beyond the natural size only wastes memory.
+        let factor = (edge / natural.0.min(natural.1)).min(1.0);
+        let (width, height) = ((natural.0 * factor).ceil() as u32, (natural.1 * factor).ceil() as u32);
+        let scaled = if factor < 1.0 {
+            tracing::debug_span!("cover_resize").in_scope(|| image.resize_exact(width, height, image::imageops::FilterType::Lanczos3))
+        } else {
+            image
+        };
+        let pixels = scaled.to_rgba8().into_raw();
+        debug!(
+            decode_ms = decode_started.elapsed().as_secs_f64() * 1000.0,
+            target = format!("{}x{}", scaled.width(), scaled.height()),
+            "prefetch decode"
+        );
+        Some(Prefetched {
+            path: path_owned,
+            natural,
+            pixels,
+            width: scaled.width(),
+            height: scaled.height(),
         })
     })
     .await
-    .ok()??;
-    debug!(header_ms = header_started.elapsed().as_secs_f64() * 1000.0, "prefetch header probe");
-    // `Cover` semantics: the short edge must reach `edge` so any card
-    // box up to `card_size` max is covered - scaling up beyond the
-    // natural size only wastes memory, the picture upscales anyway.
-    let factor = (edge / natural.0.min(natural.1)).min(1.0);
-    let (target_width, target_height) = ((natural.0 * factor).ceil() as i32, (natural.1 * factor).ceil() as i32);
-    let read_started = Instant::now();
-    // Entered across the await: the span must outlive the suspension
-    // to show the *wait* as wall-time on the trace timeline (events
-    // of other main-context tasks during the suspension nest inside
-    // it - acceptable profiling noise).
-    let read_span = tracing::debug_span!("file_read").entered();
-    let stream = gtk4::gio::File::for_path(path).read_future(gtk4::glib::Priority::LOW).await.ok()?;
-    drop(read_span);
-    let read_ms = read_started.elapsed().as_secs_f64() * 1000.0;
-    let scale_started = Instant::now();
-    let decode_span = tracing::debug_span!("glycin_decode").entered();
-    let pixbuf = gdk_pixbuf::Pixbuf::from_stream_at_scale_future(&stream, target_width, target_height, false)
-        .await
-        .ok()?;
-    drop(decode_span);
-    let scale_ms = scale_started.elapsed().as_secs_f64() * 1000.0;
-    let texture_started = Instant::now();
-    // Pixbuf straight-alpha pixels into a `MemoryTexture` - the
-    // pixbuf paintable constructors are deprecated since GTK 4.12.
-    let format = if pixbuf.n_channels() == 4 {
-        gtk4::gdk::MemoryFormat::R8g8b8a8
-    } else {
-        gtk4::gdk::MemoryFormat::R8g8b8
-    };
-    let texture = tracing::debug_span!("memory_texture")
-        .in_scope(|| gtk4::gdk::MemoryTexture::new(pixbuf.width(), pixbuf.height(), format, &pixbuf.read_pixel_bytes(), pixbuf.rowstride() as usize));
-    debug!(
-        read_ms,
-        scale_ms,
-        texture_ms = texture_started.elapsed().as_secs_f64() * 1000.0,
-        target = format!("{target_width}x{target_height}"),
-        "prefetch decode phases"
-    );
-    Some(Prefetched {
-        path: path.to_path_buf(),
-        natural,
-        texture,
-    })
+    .ok()?
 }

@@ -739,6 +739,59 @@ impl Card {
         self.imp().content_holder.get().and_then(|holder| holder.first_child())
     }
 
+    /// Mounts `surface` masked to the card's silhouette as the card's
+    /// content: [`mask_silhouette`](crate::widget::mask_silhouette)
+    /// cuts the alpha once here, replacing the per-frame silhouette
+    /// clip - a moving card's snapshot then composites one texture
+    /// instead of running the clip machinery every frame. For static
+    /// raster content; pair with `CardContent::Cover` so the holder
+    /// allocates the full bounding box the surface was drawn at.
+    ///
+    /// The clip is off for the whole card afterwards: the `face`
+    /// widget is hidden (it only exists to paint the background
+    /// inside the clip), and every other child renders outside the
+    /// silhouette if it would - use this on cards whose visuals are
+    /// the masked content alone. Repeated calls re-mask and swap the
+    /// content (a resize wants a re-rendered surface, not a stretch).
+    /// The surface is consumed: `mask_silhouette` keeps it the only
+    /// reference so its pixels can be read back for the texture.
+    pub fn set_masked_content(&self, surface: gtk4::cairo::ImageSurface) {
+        let imp = self.imp();
+        let Some(mut masked) = crate::widget::mask_silhouette(imp.shape.get(), imp.hole_ratio.get(), surface) else {
+            return;
+        };
+        let (width, height) = (masked.width(), masked.height());
+        let stride = masked.stride() as usize;
+        let Ok(data) = masked.data() else { return };
+        let bytes = glib::Bytes::from(&data[..stride * height as usize]);
+        drop(data);
+        // cairo `ARgb32` is premultiplied BGRA in memory on
+        // little-endian - `B8g8r8a8Premultiplied` uploads it without a
+        // swizzle.
+        let texture = gtk4::gdk::MemoryTexture::new(width, height, gtk4::gdk::MemoryFormat::B8g8r8a8Premultiplied, &bytes, stride);
+        let picture = gtk4::Picture::for_paintable(&texture);
+        picture.set_size_request(width, height);
+        if let Some(holder) = imp.content_holder.get() {
+            // A standing fade on the outgoing content carries over -
+            // the masked upload continues at the same opacity.
+            if let Some(outgoing) = holder.first_child() {
+                picture.set_opacity(outgoing.opacity());
+            }
+            while let Some(child) = holder.first_child() {
+                holder.remove(&child);
+            }
+            holder.append(&picture);
+        }
+        imp.masked_content.set(true);
+        // The face only paints the background inside the silhouette
+        // clip - with the clip off its rectangle would bleed through
+        // the masked-out corners.
+        if let Some(face) = imp.face.get() {
+            face.set_visible(false);
+        }
+        self.queue_draw();
+    }
+
     /// Emits `card-moved` (called by the board at drag end).
     pub(crate) fn emit_card_moved(&self) {
         self.emit_by_name::<()>(CardSignal::Moved.name(), &[]);

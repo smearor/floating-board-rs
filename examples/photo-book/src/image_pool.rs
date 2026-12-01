@@ -28,6 +28,9 @@ impl ImagePool {
     /// pool is empty or every image is on a live card already.
     pub fn take(&mut self) -> Option<PathBuf> {
         let available: Vec<&PathBuf> = self.images.iter().filter(|path| !self.in_use.contains(*path)).collect();
+        if available.is_empty() {
+            return None;
+        }
         let path = available.get(gtk4::glib::random_int_range(0, available.len() as i32) as usize)?;
         let path = (*path).clone();
         self.in_use.insert(path.clone());

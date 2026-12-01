@@ -111,6 +111,13 @@ pub struct CardImpl {
     /// Whether the card offers the resize grip - kept so `set_folded`
     /// can gate the grip's visibility on the fold state.
     pub resizable: Cell<bool>,
+    /// `Card::set_masked_content` mounted content that went through
+    /// [`mask_silhouette`](crate::widget::mask_silhouette): its pixels
+    /// already carry the silhouette's alpha, so the snapshot skips
+    /// the per-frame silhouette clip. Every other child renders
+    /// unclipped then - callers promise their children stay inside
+    /// the shape.
+    pub masked_content: Cell<bool>,
     /// Bottom-left rotate grip (`CardConfig::rotate_grip`) - hidden by
     /// default, shown from `Card::build` and while unfolded.
     pub rotate_grip: OnceCell<DrawingArea>,
@@ -213,6 +220,7 @@ impl Default for CardImpl {
             close_button: OnceCell::new(),
             resize_grip: OnceCell::new(),
             resizable: Cell::new(false),
+            masked_content: Cell::new(false),
             rotate_grip: OnceCell::new(),
             rotate_grip_enabled: Cell::new(false),
             folded: Cell::new(false),
@@ -254,6 +262,18 @@ impl ObjectSubclass for CardImpl {
 }
 
 impl ObjectImpl for CardImpl {
+    fn dispose(&self) {
+        // A palette provider is display-scoped - dropping the
+        // `CssProvider` handle does not unregister it. Without this
+        // each destroyed palette card would leak its stylesheet on
+        // the display.
+        if let Some((_, provider)) = self.palette.borrow_mut().take()
+            && let Some(display) = gtk4::gdk::Display::default()
+        {
+            gtk4::style_context_remove_provider_for_display(&display, &provider);
+        }
+    }
+
     fn constructed(&self) {
         self.parent_constructed();
         let card = self.obj();
@@ -346,7 +366,7 @@ impl WidgetImpl for CardImpl {
     /// `Cover` content on every shape (for `Circle`/`Semicircle`
     /// the path coincides with the CSS rounded background).
     fn snapshot(&self, snapshot: &Snapshot) {
-        if let Some(path) = self.silhouette_path() {
+        if let Some(path) = (!self.masked_content.get()).then(|| self.silhouette_path()).flatten() {
             let widget = self.obj();
             let mask = crate::widget::imp::shape_clip::fill_mask_texture(
                 &self.silhouette_mask,

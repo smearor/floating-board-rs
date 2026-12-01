@@ -22,6 +22,7 @@ mod satellite_config;
 mod satellite_fx;
 mod scaling;
 mod shape_clip;
+mod shape_mask;
 mod silhouette_box;
 mod silhouette_stage;
 
@@ -37,3 +38,4 @@ pub use card_satellites::CardSatellites;
 pub use satellite_config::SatelliteConfig;
 pub use scaling::ScalingLayout;
 pub use scaling::ScalingWidget;
+pub use shape_mask::mask_silhouette;

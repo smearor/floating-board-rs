@@ -355,7 +355,7 @@ impl Scene {
         }
         // The fade writes run after the borrow is released so the
         // step never holds `photos` across a card call.
-        let fades: Vec<(Card, gtk4::Overlay, f64)> = {
+        let fades: Vec<(Card, gtk4::Widget, f64)> = {
             let mut photos = self.photos.borrow_mut();
             photos
                 .values_mut()

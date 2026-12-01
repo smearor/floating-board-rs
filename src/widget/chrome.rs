@@ -54,9 +54,59 @@ use smearor_commons_geometry::Degrees;
 use smearor_commons_geometry::RotationDirection;
 use smearor_commons_geometry::Vec2;
 use smearor_commons_geometry::WidgetSizeExt;
+use std::cell::RefCell;
 use std::f64::consts::FRAC_PI_2;
+use std::rc::Rc;
 use tracing::debug;
 use tracing::warn;
+
+/// The `color` property's channels as bit patterns for cache keys -
+/// the resolved color is part of what a chrome drawing paints, so a
+/// palette or theme change must re-rasterize.
+fn rgba_bits(rgba: &gtk4::gdk::RGBA) -> [u32; 4] {
+    [rgba.red().to_bits(), rgba.green().to_bits(), rgba.blue().to_bits(), rgba.alpha().to_bits()]
+}
+
+/// A cached image-surface blit behind `set_draw_func`: without it the
+/// area's recording re-rasterizes the whole vector drawing on every
+/// damaged frame, and a moving card is damaged every frame. The key
+/// must name everything `raster` reads (size, shape parameters,
+/// resolved colors); the expensive pass then runs once per key and
+/// the recording only replays a surface blit.
+fn blit_cached<K: PartialEq>(
+    cache: &RefCell<Option<(K, gtk4::cairo::ImageSurface)>>,
+    key: K,
+    cr: &gtk4::cairo::Context,
+    width: i32,
+    height: i32,
+    raster: impl FnOnce(&gtk4::cairo::Context),
+) {
+    if width <= 0 || height <= 0 {
+        return;
+    }
+    let cached = cache
+        .borrow()
+        .as_ref()
+        .and_then(|(cached_key, surface)| (*cached_key == key).then(|| surface.clone()));
+    let surface = cached.or_else(|| {
+        let rendered = gtk4::cairo::ImageSurface::create(gtk4::cairo::Format::ARgb32, width, height)
+            .ok()
+            .and_then(|surface| {
+                gtk4::cairo::Context::new(&surface).ok().map(|context| {
+                    raster(&context);
+                    drop(context);
+                    surface.flush();
+                    surface
+                })
+            });
+        *cache.borrow_mut() = rendered.clone().map(|surface| (key, surface));
+        rendered
+    });
+    if let Some(surface) = surface {
+        let _ = cr.set_source_surface(&surface, 0.0, 0.0);
+        let _ = cr.paint();
+    }
+}
 
 /// Icon the inline minimize slot shows while unfolded (toggles to
 /// `go-up-symbolic` while folded - see `Card::set_folded`).
@@ -465,49 +515,72 @@ fn arc_band(card: &Card) -> DrawingArea {
     band.add_css_class(CLASS_ARC_BAND);
     band.set_can_target(false);
     let card_weak = card.downgrade();
+    let cache: Rc<RefCell<Option<(ArcBandKey, gtk4::cairo::ImageSurface)>>> = Rc::new(RefCell::new(None));
     band.set_draw_func(move |area, cr, width, height| {
         let Some(card) = card_weak.upgrade() else { return };
-        // The virtual circle's center and mid-band radius follow the
-        // shape: the disc's own center on `Circle`, the dome's bottom
-        // middle on `Semicircle` (the dome has no bottom arc).
-        let (center_x, center_y, radius) = match card.imp().shape.get() {
-            CardShape::Semicircle => (
-                f64::from(width) / 2.0,
-                f64::from(height),
-                (f64::from(width) / 2.0).min(f64::from(height)) - ARC_CHROME_BAND / 2.0,
-            ),
-            // The ring's chrome line is the band's mid radius, not
-            // just inside the rim like on a disc.
-            CardShape::Annulus => {
-                let outer = f64::from(width.min(height)) / 2.0;
-                (f64::from(width) / 2.0, f64::from(height) / 2.0, outer * (1.0 + card.imp().hole_ratio.get().as_f64()) / 2.0)
-            }
-            _ => (f64::from(width) / 2.0, f64::from(height) / 2.0, f64::from(width.min(height)) / 2.0 - ARC_CHROME_BAND / 2.0),
+        let imp = card.imp();
+        let (has_top, has_bottom) = {
+            let items = imp.arc_items.borrow();
+            (
+                items.iter().any(|(_, slot)| slot.placement.is_top_arc()),
+                items.iter().any(|(_, slot)| slot.placement.is_bar()),
+            )
         };
-        if radius <= 0.0 {
-            return;
-        }
-        let top_half_span = card.imp().arc_span.get() / 2.0;
-        let bottom_half_span = card.imp().arc_bottom_span.get() / 2.0;
-        let items = card.imp().arc_items.borrow();
-        let has_top = items.iter().any(|(_, slot)| slot.placement.is_top_arc());
-        let has_bottom = items.iter().any(|(_, slot)| slot.placement.is_bar());
-        drop(items);
-        let color = Color::<f64>::from(area.color());
-        color.apply_rgba(cr);
-        cr.set_line_width(ARC_CHROME_BAND);
-        cr.set_line_cap(LineCap::Round);
-        // Cairo measures angles from +x: the bands center on -90°
-        // (top) and +90° (bottom), each `arc_span`/`arc_bottom_span` wide.
-        for (center, present, half_span) in [(-FRAC_PI_2, has_top, top_half_span), (FRAC_PI_2, has_bottom, bottom_half_span)] {
-            if present {
-                cr.arc(center_x, center_y, radius, center - half_span.as_f64(), center + half_span.as_f64());
-                let _ = cr.stroke();
+        let key: ArcBandKey = (
+            width,
+            height,
+            imp.shape.get(),
+            imp.hole_ratio.get().as_f64().to_bits(),
+            imp.arc_span.get().as_f64().to_bits(),
+            imp.arc_bottom_span.get().as_f64().to_bits(),
+            has_top,
+            has_bottom,
+            rgba_bits(&area.color()),
+        );
+        blit_cached(&cache, key, cr, width, height, move |cr| {
+            // The virtual circle's center and mid-band radius follow the
+            // shape: the disc's own center on `Circle`, the dome's bottom
+            // middle on `Semicircle` (the dome has no bottom arc).
+            let (center_x, center_y, radius) = match imp.shape.get() {
+                CardShape::Semicircle => (
+                    f64::from(width) / 2.0,
+                    f64::from(height),
+                    (f64::from(width) / 2.0).min(f64::from(height)) - ARC_CHROME_BAND / 2.0,
+                ),
+                // The ring's chrome line is the band's mid radius, not
+                // just inside the rim like on a disc.
+                CardShape::Annulus => {
+                    let outer = f64::from(width.min(height)) / 2.0;
+                    (f64::from(width) / 2.0, f64::from(height) / 2.0, outer * (1.0 + imp.hole_ratio.get().as_f64()) / 2.0)
+                }
+                _ => (f64::from(width) / 2.0, f64::from(height) / 2.0, f64::from(width.min(height)) / 2.0 - ARC_CHROME_BAND / 2.0),
+            };
+            if radius <= 0.0 {
+                return;
             }
-        }
+            let top_half_span = imp.arc_span.get() / 2.0;
+            let bottom_half_span = imp.arc_bottom_span.get() / 2.0;
+            let color = Color::<f64>::from(area.color());
+            color.apply_rgba(cr);
+            cr.set_line_width(ARC_CHROME_BAND);
+            cr.set_line_cap(LineCap::Round);
+            // Cairo measures angles from +x: the bands center on -90°
+            // (top) and +90° (bottom), each `arc_span`/`arc_bottom_span` wide.
+            for (center, present, half_span) in [(-FRAC_PI_2, has_top, top_half_span), (FRAC_PI_2, has_bottom, bottom_half_span)] {
+                if present {
+                    cr.arc(center_x, center_y, radius, center - half_span.as_f64(), center + half_span.as_f64());
+                    let _ = cr.stroke();
+                }
+            }
+        });
     });
     band
 }
+
+/// Cache key for the arc band's blit: everything the stroke reads -
+/// size, shape, hole ratio, both spans, which arcs are present and
+/// the resolved band color.
+type ArcBandKey = (i32, i32, CardShape, u64, u64, u64, bool, bool, [u32; 4]);
 
 /// `tan(22.5°) = sqrt(2) - 1` - a flat-top octagon's flat edge is
 /// `2 * a * tan(22.5°)` wide for inradius `a`; its diagonal edges
@@ -527,57 +600,66 @@ fn bar_band(card: &Card, top: bool) -> DrawingArea {
     band.add_css_class(CLASS_BAR_BAND);
     band.set_can_target(false);
     let card_weak = card.downgrade();
+    let cache: Rc<RefCell<Option<(BarBandKey, gtk4::cairo::ImageSurface)>>> = Rc::new(RefCell::new(None));
     band.set_draw_func(move |area, cr, width, height| {
         let Some(card) = card_weak.upgrade() else { return };
-        let size = Vec2::<()>::new(f64::from(width), f64::from(height));
-        let center_x = size.x / 2.0;
-        match card.imp().shape.get() {
-            CardShape::Hexagon => {
-                // The hexagon's flat edge is `R = w/2` wide; the slanted
-                // edges widen the bar by `BAND * w / (2h)` per side at
-                // the band's far edge (the slant gains `1/sqrt(3)` per
-                // unit height), so it ends exactly on the silhouette.
-                let edge_half = size.x / 4.0;
-                let far_half = edge_half + ARC_CHROME_BAND * size.x / (2.0 * size.y);
-                let (edge_y, far_y) = if top { (0.0, ARC_CHROME_BAND) } else { (size.y, size.y - ARC_CHROME_BAND) };
-                cr.move_to(center_x - edge_half, edge_y);
-                cr.line_to(center_x - far_half, far_y);
-                cr.line_to(center_x + far_half, far_y);
-                cr.line_to(center_x + edge_half, edge_y);
-                cr.close_path();
+        let imp = card.imp();
+        let key: BarBandKey = (width, height, imp.shape.get(), rgba_bits(&area.color()));
+        blit_cached(&cache, key, cr, width, height, move |cr| {
+            let size = Vec2::<()>::new(f64::from(width), f64::from(height));
+            let center_x = size.x / 2.0;
+            match imp.shape.get() {
+                CardShape::Hexagon => {
+                    // The hexagon's flat edge is `R = w/2` wide; the slanted
+                    // edges widen the bar by `BAND * w / (2h)` per side at
+                    // the band's far edge (the slant gains `1/sqrt(3)` per
+                    // unit height), so it ends exactly on the silhouette.
+                    let edge_half = size.x / 4.0;
+                    let far_half = edge_half + ARC_CHROME_BAND * size.x / (2.0 * size.y);
+                    let (edge_y, far_y) = if top { (0.0, ARC_CHROME_BAND) } else { (size.y, size.y - ARC_CHROME_BAND) };
+                    cr.move_to(center_x - edge_half, edge_y);
+                    cr.line_to(center_x - far_half, far_y);
+                    cr.line_to(center_x + far_half, far_y);
+                    cr.line_to(center_x + edge_half, edge_y);
+                    cr.close_path();
+                }
+                CardShape::Octagon => {
+                    // The octagon's flat edge is `2a * tan(22.5°)` wide
+                    // (`a = w/2`); the 45° diagonal edges widen the bar by
+                    // `BAND` per side at the band's far edge (the slant
+                    // gains 1:1 per unit height), so it ends exactly on
+                    // the silhouette.
+                    let edge_half = size.x / 2.0 * TAN_22_5;
+                    let far_half = edge_half + ARC_CHROME_BAND;
+                    let (edge_y, far_y) = if top { (0.0, ARC_CHROME_BAND) } else { (size.y, size.y - ARC_CHROME_BAND) };
+                    cr.move_to(center_x - edge_half, edge_y);
+                    cr.line_to(center_x - far_half, far_y);
+                    cr.line_to(center_x + far_half, far_y);
+                    cr.line_to(center_x + edge_half, edge_y);
+                    cr.close_path();
+                }
+                _ => {
+                    let radius = (size.x / 2.0).min(size.y);
+                    // The chord where the bar's top edge crosses the dome rim.
+                    let chord = (radius * radius - ARC_CHROME_BAND * ARC_CHROME_BAND).max(0.0).sqrt();
+                    cr.move_to(center_x - radius, size.y);
+                    cr.line_to(center_x - chord, size.y - ARC_CHROME_BAND);
+                    cr.line_to(center_x + chord, size.y - ARC_CHROME_BAND);
+                    cr.line_to(center_x + radius, size.y);
+                    cr.close_path();
+                }
             }
-            CardShape::Octagon => {
-                // The octagon's flat edge is `2a * tan(22.5°)` wide
-                // (`a = w/2`); the 45° diagonal edges widen the bar by
-                // `BAND` per side at the band's far edge (the slant
-                // gains 1:1 per unit height), so it ends exactly on
-                // the silhouette.
-                let edge_half = size.x / 2.0 * TAN_22_5;
-                let far_half = edge_half + ARC_CHROME_BAND;
-                let (edge_y, far_y) = if top { (0.0, ARC_CHROME_BAND) } else { (size.y, size.y - ARC_CHROME_BAND) };
-                cr.move_to(center_x - edge_half, edge_y);
-                cr.line_to(center_x - far_half, far_y);
-                cr.line_to(center_x + far_half, far_y);
-                cr.line_to(center_x + edge_half, edge_y);
-                cr.close_path();
-            }
-            _ => {
-                let radius = (size.x / 2.0).min(size.y);
-                // The chord where the bar's top edge crosses the dome rim.
-                let chord = (radius * radius - ARC_CHROME_BAND * ARC_CHROME_BAND).max(0.0).sqrt();
-                cr.move_to(center_x - radius, size.y);
-                cr.line_to(center_x - chord, size.y - ARC_CHROME_BAND);
-                cr.line_to(center_x + chord, size.y - ARC_CHROME_BAND);
-                cr.line_to(center_x + radius, size.y);
-                cr.close_path();
-            }
-        }
-        let color = Color::<f64>::from(area.color());
-        color.apply_rgba(cr);
-        let _ = cr.fill();
+            let color = Color::<f64>::from(area.color());
+            color.apply_rgba(cr);
+            let _ = cr.fill();
+        });
     });
     band
 }
+
+/// Cache key for the bar band's blit: everything the fill reads -
+/// size, shape and the resolved band color.
+type BarBandKey = (i32, i32, CardShape, [u32; 4]);
 
 /// The `≡` drag affordance shown in `DragHandle::Handle` mode.
 fn drag_handle_label() -> Label {
@@ -615,17 +697,21 @@ fn resize_grip() -> DrawingArea {
     grip.set_content_height(RESIZE_GRIP_SIZE);
     grip.set_cursor_from_name(Some("nwse-resize"));
     grip.set_tooltip_text(Some(&l10n().message("card-resize")));
-    grip.set_draw_func(|grip, cr, _, _| {
-        let color = Color::<f64>::from(grip.color());
-        let size = grip.allocated_size().to_f64();
-        color.apply_rgba(cr);
-        cr.set_line_width(1.5);
-        cr.set_line_cap(LineCap::Round);
-        for inset in [4.0, 8.0, 12.0] {
-            cr.move_to(size.x - inset, size.y - 2.0);
-            cr.line_to(size.x - 2.0, size.y - inset);
-            let _ = cr.stroke();
-        }
+    let cache: Rc<RefCell<Option<(GripKey, gtk4::cairo::ImageSurface)>>> = Rc::new(RefCell::new(None));
+    grip.set_draw_func(move |grip, cr, width, height| {
+        let key: GripKey = (width, height, rgba_bits(&grip.color()));
+        blit_cached(&cache, key, cr, width, height, |cr| {
+            let color = Color::<f64>::from(grip.color());
+            let size = grip.allocated_size().to_f64();
+            color.apply_rgba(cr);
+            cr.set_line_width(1.5);
+            cr.set_line_cap(LineCap::Round);
+            for inset in [4.0, 8.0, 12.0] {
+                cr.move_to(size.x - inset, size.y - 2.0);
+                cr.line_to(size.x - 2.0, size.y - inset);
+                let _ = cr.stroke();
+            }
+        });
     });
     grip
 }
@@ -646,32 +732,39 @@ fn rotate_grip() -> DrawingArea {
     grip.set_content_height(ROTATE_GRIP_SIZE);
     grip.set_cursor_from_name(Some("grab"));
     grip.set_tooltip_text(Some(&l10n().message("card-rotate")));
-    grip.set_draw_func(|grip, cr, _, _| {
-        let color = Color::<f64>::from(grip.color());
-        let size = grip.allocated_size().to_f64();
-        color.apply_rgba(cr);
-        cr.set_line_width(1.5);
-        cr.set_line_cap(LineCap::Round);
-        // A three-quarter clockwise arc with an arrowhead on its tip:
-        // the circular arrow suggests turning in either direction.
-        let radius = size.x.min(size.y) / 2.0 - 3.0;
-        let center_x = size.x / 2.0;
-        let center_y = size.y / 2.0;
-        let start = -FRAC_PI_2 + 0.7;
-        let end = start + 3.0 * FRAC_PI_2;
-        cr.arc(center_x, center_y, radius, start, end);
-        let _ = cr.stroke();
-        let tip_x = center_x + radius * end.cos();
-        let tip_y = center_y + radius * end.sin();
-        let tangent = end + FRAC_PI_2;
-        for spread in [-0.7, 0.7] {
-            cr.move_to(tip_x, tip_y);
-            cr.line_to(tip_x - 4.0 * (tangent + spread).cos(), tip_y - 4.0 * (tangent + spread).sin());
-        }
-        let _ = cr.stroke();
+    let cache: Rc<RefCell<Option<(GripKey, gtk4::cairo::ImageSurface)>>> = Rc::new(RefCell::new(None));
+    grip.set_draw_func(move |grip, cr, width, height| {
+        let key: GripKey = (width, height, rgba_bits(&grip.color()));
+        blit_cached(&cache, key, cr, width, height, |cr| {
+            let color = Color::<f64>::from(grip.color());
+            let size = grip.allocated_size().to_f64();
+            color.apply_rgba(cr);
+            cr.set_line_width(1.5);
+            cr.set_line_cap(LineCap::Round);
+            // A three-quarter clockwise arc with an arrowhead on its tip:
+            // the circular arrow suggests turning in either direction.
+            let radius = size.x.min(size.y) / 2.0 - 3.0;
+            let center_x = size.x / 2.0;
+            let center_y = size.y / 2.0;
+            let start = -FRAC_PI_2 + 0.7;
+            let end = start + 3.0 * FRAC_PI_2;
+            cr.arc(center_x, center_y, radius, start, end);
+            let _ = cr.stroke();
+            let tip_x = center_x + radius * end.cos();
+            let tip_y = center_y + radius * end.sin();
+            let tangent = end + FRAC_PI_2;
+            for spread in [-0.7, 0.7] {
+                cr.move_to(tip_x, tip_y);
+                cr.line_to(tip_x - 4.0 * (tangent + spread).cos(), tip_y - 4.0 * (tangent + spread).sin());
+            }
+            let _ = cr.stroke();
+        });
     });
     grip
 }
+
+/// Cache key for the grip blits: size and the resolved foreground color.
+type GripKey = (i32, i32, [u32; 4]);
 
 /// `Adwaita` renderer (feature `adwaita`): libadwaita chrome per P1.4 -
 /// `adw::HeaderBar` as the header strip (with `default-decoration`, the
