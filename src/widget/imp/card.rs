@@ -139,6 +139,10 @@ pub struct CardImpl {
     /// `CardShape::Annulus` - `CardConfig::hole_ratio` resolved with
     /// `DEFAULT_HOLE_RATIO`. Unused on every other shape.
     pub hole_ratio: Cell<Fraction>,
+    /// The rastered silhouette clip mask, keyed by (shape, hole
+    /// ratio, allocation) - rebuilt only when one of the three
+    /// changes, sampled by `push_mask` every frame otherwise.
+    pub silhouette_mask: RefCell<Option<(crate::widget::imp::shape_clip::MaskKey, gtk4::gdk::Texture)>>,
     /// Content allocation mode for `CardShape::Circle`
     /// (`CardConfig::content`).
     pub content: Cell<CardContent>,
@@ -218,6 +222,7 @@ impl Default for CardImpl {
             max_height: Cell::new(None),
             shape: Cell::new(CardShape::default()),
             hole_ratio: Cell::new(crate::widget::card_config::DEFAULT_HOLE_RATIO),
+            silhouette_mask: RefCell::new(None),
             content: Cell::new(CardContent::default()),
             content_interactive: Cell::new(true),
             arc_span: Cell::new(Degrees::QUARTER_TURN.to_radians()),
@@ -342,6 +347,24 @@ impl WidgetImpl for CardImpl {
     /// the path coincides with the CSS rounded background).
     fn snapshot(&self, snapshot: &Snapshot) {
         if let Some(path) = self.silhouette_path() {
+            let widget = self.obj();
+            let mask = crate::widget::imp::shape_clip::fill_mask_texture(
+                &self.silhouette_mask,
+                widget.upcast_ref(),
+                self.shape.get(),
+                self.hole_ratio.get().as_f64(),
+                &path,
+            );
+            if let Some(mask) = mask {
+                let size = widget.allocated_size().to_f64();
+                let bounds = gtk4::graphene::Rect::new(0.0, 0.0, size.x as f32, size.y as f32);
+                snapshot.push_mask(gtk4::gsk::MaskMode::Alpha);
+                snapshot.append_texture(&mask, &bounds);
+                snapshot.pop();
+                self.parent_snapshot(snapshot);
+                snapshot.pop();
+                return;
+            }
             snapshot.push_fill(&path, FillRule::Winding);
             self.parent_snapshot(snapshot);
             snapshot.pop();

@@ -4,6 +4,9 @@ use crate::domain::CardShape;
 use crate::widget::shape_clip::ShapeClip;
 use gtk4::BinLayout;
 use gtk4::glib;
+use gtk4::gsk::prelude::GskRendererExt;
+use gtk4::prelude::Cast;
+use gtk4::prelude::NativeExt;
 use gtk4::prelude::SnapshotExt;
 use gtk4::prelude::WidgetExt;
 use gtk4::subclass::prelude::ObjectImpl;
@@ -22,6 +25,45 @@ use smearor_commons_geometry::Semicircle;
 use smearor_commons_geometry::Vec2;
 use smearor_commons_geometry::WidgetSizeExt;
 use std::cell::Cell;
+use std::cell::RefCell;
+
+/// Cache key of a silhouette mask texture: the rastered fill is
+/// per (shape, hole ratio, allocation) - everything else a moving
+/// card does (position, rotation, zoom) leaves it untouched.
+pub(crate) type MaskKey = (CardShape, f64, i32, i32);
+
+/// Rasterizes `path` into an alpha-mask texture cached per `MaskKey`:
+/// the fill is rendered offscreen once, so `push_mask` +
+/// `append_texture` can sample it every frame instead of paying a
+/// per-frame cairo rasterization of the same unchanging silhouette.
+/// `None` on degenerate allocations or missing renderer - callers
+/// fall back to `push_fill` then.
+pub(crate) fn fill_mask_texture(
+    cache: &RefCell<Option<(MaskKey, gtk4::gdk::Texture)>>,
+    widget: &gtk4::Widget,
+    shape: CardShape,
+    ratio: f64,
+    path: &gtk4::gsk::Path,
+) -> Option<gtk4::gdk::Texture> {
+    let size = widget.allocated_size().to_f64();
+    let (width, height) = (size.x as i32, size.y as i32);
+    if width <= 0 || height <= 0 {
+        return None;
+    }
+    let key = (shape, ratio, width, height);
+    if let Some((cached, texture)) = cache.borrow().as_ref()
+        && *cached == key
+    {
+        return Some(texture.clone());
+    }
+    let snapshot = gtk4::Snapshot::new();
+    snapshot.append_fill(path, gtk4::gsk::FillRule::Winding, &gtk4::gdk::RGBA::WHITE);
+    let node = snapshot.to_node()?;
+    let texture = widget.native()?.renderer()?.render_texture(&node, None);
+    tracing::debug!(?key, "silhouette mask rastered");
+    *cache.borrow_mut() = Some((key, texture.clone()));
+    Some(texture)
+}
 
 /// Implementation of [`ShapeClip`].
 pub struct ShapeClipImpl {
@@ -31,6 +73,9 @@ pub struct ShapeClipImpl {
     /// `CardShape::Annulus` - the clip cuts a band, not a disc.
     /// Unused on every other shape.
     pub inner_ratio: Cell<Fraction>,
+    /// The rastered clip mask, keyed by (shape, ratio, allocation) -
+    /// rebuilt only when one of the three changes.
+    pub mask_cache: RefCell<Option<(MaskKey, gtk4::gdk::Texture)>>,
 }
 
 impl Default for ShapeClipImpl {
@@ -38,6 +83,7 @@ impl Default for ShapeClipImpl {
         Self {
             shape: Cell::new(CardShape::default()),
             inner_ratio: Cell::new(Fraction::HALF),
+            mask_cache: RefCell::new(None),
         }
     }
 }
@@ -109,10 +155,26 @@ impl ShapeClipImpl {
 impl WidgetImpl for ShapeClipImpl {
     // Silhouette clip: everything the child paints outside the
     // inscribed shape is cut away. The default snapshot chain is
-    // replaced so the child renders between `push_fill`/`pop`.
+    // replaced so the child renders masked by the cached silhouette
+    // texture - `push_fill` remains the fallback while the mask
+    // texture cannot be rastered.
     fn snapshot(&self, snapshot: &gtk4::Snapshot) {
         let widget = self.obj();
-        snapshot.push_fill(&self.clip_path(), gtk4::gsk::FillRule::Winding);
+        let path = self.clip_path();
+        let mask = fill_mask_texture(&self.mask_cache, widget.upcast_ref(), self.shape.get(), self.inner_ratio.get().as_f64(), &path);
+        if let Some(mask) = mask {
+            let size = widget.allocated_size().to_f64();
+            let bounds = gtk4::graphene::Rect::new(0.0, 0.0, size.x as f32, size.y as f32);
+            snapshot.push_mask(gtk4::gsk::MaskMode::Alpha);
+            snapshot.append_texture(&mask, &bounds);
+            snapshot.pop();
+            if let Some(child) = widget.first_child() {
+                widget.snapshot_child(&child, snapshot);
+            }
+            snapshot.pop();
+            return;
+        }
+        snapshot.push_fill(&path, gtk4::gsk::FillRule::Winding);
         if let Some(child) = widget.first_child() {
             widget.snapshot_child(&child, snapshot);
         }
