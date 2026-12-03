@@ -238,6 +238,7 @@ pub fn spawn_photo_card(scene: &Scene, entry: Prefetched, spawn_started: Instant
     let (width, height) = scaled_extent(shape, entry.natural.0 * fit, entry.natural.1 * fit, size);
     let placeholder = gtk4::Picture::new();
     placeholder.set_size_request(width.floor() as i32, height.floor() as i32);
+    placeholder.set_can_shrink(true);
     let Some(id) = finish_spawn(scene, shape, &placeholder.upcast::<gtk4::Widget>(), width, height, Some(entry.path), spawn_started) else {
         return;
     };

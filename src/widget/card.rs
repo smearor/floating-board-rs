@@ -771,6 +771,10 @@ impl Card {
         let texture = gtk4::gdk::MemoryTexture::new(width, height, gtk4::gdk::MemoryFormat::B8g8r8a8Premultiplied, &bytes, stride);
         let picture = gtk4::Picture::for_paintable(&texture);
         picture.set_size_request(width, height);
+        // The holder may measure a pixel under the request when the
+        // shape's inscribed content extent truncates differently -
+        // the raster can absorb that without a warning.
+        picture.set_can_shrink(true);
         if let Some(holder) = imp.content_holder.get() {
             // A standing fade on the outgoing content carries over -
             // the masked upload continues at the same opacity.
