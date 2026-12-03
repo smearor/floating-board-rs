@@ -113,7 +113,7 @@ async fn decode_prefetched(path: &Path, edge: f64) -> Option<Prefetched> {
         let factor = (edge / natural.0.min(natural.1)).min(1.0);
         let (width, height) = ((natural.0 * factor).ceil() as u32, (natural.1 * factor).ceil() as u32);
         let scaled = if factor < 1.0 {
-            tracing::debug_span!("cover_resize").in_scope(|| image.resize_exact(width, height, image::imageops::FilterType::Lanczos3))
+            tracing::debug_span!("cover_resize").in_scope(|| image.resize_exact(width, height, image::imageops::FilterType::Triangle))
         } else {
             image
         };

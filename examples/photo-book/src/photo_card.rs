@@ -13,12 +13,14 @@ use floating_board::CardShape;
 use floating_board::DragHandle;
 use floating_board::SatelliteConfig;
 use floating_board::ScaleFactor;
+use glib::MainContext;
 use gtk4::Button;
 use gtk4::DrawingArea;
 use gtk4::Image;
 use gtk4::Label;
 use gtk4::Overlay;
 use gtk4::ToggleButton;
+use gtk4::cairo::{Format, ImageSurface};
 use gtk4::glib::closure_local;
 use gtk4::prelude::*;
 use smearor_commons_color::Color;
@@ -249,19 +251,15 @@ pub fn spawn_photo_card(scene: &Scene, entry: Prefetched, spawn_started: Instant
     // alpha once, so the card's snapshot composites a single texture.
     let (pixels, pixels_width, pixels_height) = (entry.pixels, entry.width, entry.height);
     let scene = scene.clone();
-    gtk4::glib::MainContext::default().spawn_local(async move {
+    MainContext::default().spawn_local(async move {
         // `ImageSurface` is `!Send` - the blocking task returns the
         // baked pixels and the surface wraps them back on the main
         // context.
-        let baked = gtk4::gio::spawn_blocking(move || {
-            bake_content_surface(&pixels, pixels_width, pixels_height, frame, shape, width, height)
-        })
-        .await
-        .ok()
-        .flatten();
-        let surface = baked.and_then(|(pixels, width, height)| {
-            gtk4::cairo::ImageSurface::create_for_data(pixels, gtk4::cairo::Format::ARgb32, width, height, width * 4).ok()
-        });
+        let baked = gtk4::gio::spawn_blocking(move || bake_content_surface(&pixels, pixels_width, pixels_height, frame, shape, width, height))
+            .await
+            .ok()
+            .flatten();
+        let surface = baked.and_then(|(pixels, width, height)| ImageSurface::create_for_data(pixels, Format::ARgb32, width, height, width * 4).ok());
         if let (Some(surface), Ok(card)) = (surface, scene.board.card(&id)) {
             card.set_masked_content(surface);
             if let Some(photo) = scene.photos.borrow_mut().get_mut(&id)
@@ -278,7 +276,15 @@ pub fn spawn_photo_card(scene: &Scene, entry: Prefetched, spawn_started: Instant
 /// same drawing the `frame_area` produced per frame, baked once per
 /// spawn. `Card::set_masked_content` cuts the silhouette alpha when
 /// mounting it.
-fn bake_content_surface(pixels: &[u8], pixels_width: u32, pixels_height: u32, frame: FrameStyle, shape: CardShape, width: f64, height: f64) -> Option<(Vec<u8>, i32, i32)> {
+fn bake_content_surface(
+    pixels: &[u8],
+    pixels_width: u32,
+    pixels_height: u32,
+    frame: FrameStyle,
+    shape: CardShape,
+    width: f64,
+    height: f64,
+) -> Option<(Vec<u8>, i32, i32)> {
     // `floor` matches the holder's allocation - a `ceil`ed surface
     // would make the mounted picture report a minimum one pixel over
     // the extent it is allocated at.
@@ -286,7 +292,7 @@ fn bake_content_surface(pixels: &[u8], pixels_width: u32, pixels_height: u32, fr
     if width <= 0 || height <= 0 {
         return None;
     }
-    let mut surface = gtk4::cairo::ImageSurface::create(gtk4::cairo::Format::ARgb32, width, height).ok()?;
+    let mut surface = ImageSurface::create(Format::ARgb32, width, height).ok()?;
     let context = gtk4::cairo::Context::new(&surface).ok()?;
     // `RGBA8` straight alpha into cairo `ARgb32` - premultiplied BGRA
     // in memory order.
@@ -294,7 +300,7 @@ fn bake_content_surface(pixels: &[u8], pixels_width: u32, pixels_height: u32, fr
     if pixels.len() < stride * pixels_height as usize {
         return None;
     }
-    let photo = gtk4::cairo::ImageSurface::create_for_data(rgba8_to_argb32(pixels), gtk4::cairo::Format::ARgb32, pixels_width as i32, pixels_height as i32, stride as i32).ok()?;
+    let photo = ImageSurface::create_for_data(rgba8_to_argb32(pixels), Format::ARgb32, pixels_width as i32, pixels_height as i32, stride as i32).ok()?;
     // Cover-fit the photo over the surface, centered on the overlap.
     let cover = (f64::from(width) / f64::from(pixels_width)).max(f64::from(height) / f64::from(pixels_height));
     context.save().ok()?;
