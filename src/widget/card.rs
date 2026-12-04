@@ -864,14 +864,7 @@ impl Card {
     /// fall back to the header strip in the other - an unfolded
     /// `WholeCardFolded` card keeps its interactive content usable.
     pub(crate) fn drag_source(&self, drag_handle: DragHandle) -> Widget {
-        let folded = self.imp().folded.get();
-        let whole_card = match drag_handle {
-            DragHandle::WholeCard => true,
-            DragHandle::WholeCardFolded => folded,
-            DragHandle::WholeCardUnfolded => !folded,
-            DragHandle::Header | DragHandle::Handle => false,
-        };
-        if whole_card {
+        if drag_handle.drags_whole_card(self.imp().folded.get()) {
             return self.clone().upcast();
         }
         match drag_handle {

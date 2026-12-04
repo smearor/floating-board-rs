@@ -17,6 +17,21 @@ pub enum DragHandle {
     Handle,
 }
 
+impl DragHandle {
+    /// Whether the whole card surface is the drag affordance in the
+    /// `folded` state: `WholeCardFolded`/`WholeCardUnfolded` drag the
+    /// whole card in their named state and fall back to the header
+    /// strip in the other, `Header`/`Handle` never drag the surface.
+    pub fn drags_whole_card(&self, folded: bool) -> bool {
+        match self {
+            DragHandle::WholeCard => true,
+            DragHandle::WholeCardFolded => folded,
+            DragHandle::WholeCardUnfolded => !folded,
+            DragHandle::Header | DragHandle::Handle => false,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -24,5 +39,16 @@ mod tests {
     #[test]
     fn drag_handle_default_is_header() {
         assert_eq!(DragHandle::default(), DragHandle::Header);
+    }
+
+    #[test]
+    fn drags_whole_card_respects_fold_state() {
+        for folded in [false, true] {
+            assert!(DragHandle::WholeCard.drags_whole_card(folded));
+            assert_eq!(DragHandle::WholeCardFolded.drags_whole_card(folded), folded);
+            assert_eq!(DragHandle::WholeCardUnfolded.drags_whole_card(folded), !folded);
+            assert!(!DragHandle::Header.drags_whole_card(folded));
+            assert!(!DragHandle::Handle.drags_whole_card(folded));
+        }
     }
 }
