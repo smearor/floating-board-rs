@@ -1,9 +1,9 @@
 (function() {
-    const implementors = Object.fromEntries([["floating_board",[["impl <a class=\"trait\" href=\"https://doc.rust-lang.org/1.100.1/core/ops/arith/trait.Div.html\" title=\"trait core::ops::arith::Div\">Div</a> for <a class=\"struct\" href=\"floating_board/domain/struct.ScaleFactor.html\" title=\"struct floating_board::domain::ScaleFactor\">ScaleFactor</a>",0]]]]);
+    const implementors = Object.fromEntries([["floating_board_model",[["impl <a class=\"trait\" href=\"https://doc.rust-lang.org/1.100.1/core/ops/arith/trait.Div.html\" title=\"trait core::ops::arith::Div\">Div</a> for <a class=\"struct\" href=\"floating_board_model/struct.ScaleFactor.html\" title=\"struct floating_board_model::ScaleFactor\">ScaleFactor</a>",0]]]]);
     if (window.register_implementors) {
         window.register_implementors(implementors);
     } else {
         window.pending_implementors = implementors;
     }
 })()
-//{"start":59,"fragment_lengths":[317]}
+//{"start":59,"fragment_lengths":[320]}
