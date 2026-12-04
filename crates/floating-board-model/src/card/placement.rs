@@ -14,28 +14,29 @@ use smearor_commons_layout::Seat;
 /// scale = 1.0
 /// folded = false
 /// ```
-#[derive(Debug, Clone)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "async-graphql", derive(async_graphql::SimpleObject, async_graphql::InputObject))]
+#[cfg_attr(feature = "async-graphql", graphql(input_name = "CardPlacementInput"))]
 pub struct CardPlacement {
     /// Stable card identifier.
     pub id: CardId,
     /// Geometric state of the card.
-    #[cfg_attr(feature = "serde", serde(flatten))]
+    #[serde(flatten)]
     pub geometry: CardGeometry,
     /// Whether the card is folded to its header strip. Defaults to
     /// unfolded when reading layouts written before the field existed.
-    #[cfg_attr(feature = "serde", serde(default))]
+    #[serde(default)]
     pub folded: bool,
     /// Seat the card was assigned to when the snapshot was taken.
     /// Defaults to unassigned when reading layouts written before the
     /// field existed.
-    #[cfg_attr(feature = "serde", serde(default))]
+    #[serde(default)]
     pub seat: Option<Seat>,
     /// Whether the card is pinned to the screen (`CardConfig::sticky`).
     /// Sticky geometry is stored in widget pixels, not workspace
     /// coordinates. Defaults to `false` when reading layouts written
     /// before the field existed.
-    #[cfg_attr(feature = "serde", serde(default))]
+    #[serde(default)]
     pub sticky: bool,
 }
 
@@ -62,7 +63,7 @@ impl CardPlacement {
     }
 }
 
-#[cfg(all(test, feature = "serde"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::CardPosition;

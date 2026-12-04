@@ -13,8 +13,8 @@ pub const ANCHOR_MARGIN: Pixels = Pixels::new(24.0);
 /// Anchors are resolved against the board bounds once the card's natural size
 /// is known (first allocation). [`CardAnchor::Explicit`] bypasses resolution
 /// and uses the given center position directly.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize), serde(rename_all = "kebab-case"))]
+#[derive(Debug, Clone, Copy, PartialEq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum CardAnchor {
     /// Top edge, horizontally flush left.
     TopLeft,
@@ -76,6 +76,9 @@ impl CardAnchor {
         CardPosition::from(bounds.min + inset + span.component_mul(&weights))
     }
 }
+
+#[cfg(feature = "async-graphql")]
+async_graphql::scalar!(CardAnchor);
 
 #[cfg(test)]
 mod tests {

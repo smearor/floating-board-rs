@@ -17,8 +17,9 @@ use smearor_commons_geometry::Vec2;
 /// covers the cut corners.
 ///
 /// [`CardShape::Circle`]: crate::CardShape
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize), serde(rename_all = "kebab-case"))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
+#[cfg_attr(feature = "async-graphql", derive(async_graphql::Enum))]
 pub enum CardContent {
     /// The content is allocated the square inscribed in the inner
     /// shape (`side = (d - 2·ring) / √2` on a `Circle`; the

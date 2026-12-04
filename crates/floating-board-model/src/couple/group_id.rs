@@ -3,8 +3,8 @@ use std::fmt::Formatter;
 
 /// Stable identifier of a [`CardGroup`](crate::CardGroup), created by
 /// the first `couple` between two cards.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize), serde(transparent))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(transparent)]
 pub struct CardGroupId(pub u64);
 
 impl CardGroupId {
@@ -24,3 +24,6 @@ impl Display for CardGroupId {
         write!(formatter, "group-{}", self.0)
     }
 }
+
+#[cfg(feature = "async-graphql")]
+async_graphql::scalar!(CardGroupId);

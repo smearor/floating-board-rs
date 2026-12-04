@@ -2,8 +2,8 @@ use crate::RadialConfig;
 use smearor_commons_layout::SideSet;
 
 /// Arrangement of a card's satellites.
-#[derive(Debug, Clone, Copy, PartialEq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize), serde(rename_all = "kebab-case"))]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum SatelliteLayout {
     /// Satellites docked as a strip along one to four card edges
     /// (bottom, left, top, right), relative to the card's local frame.
@@ -23,12 +23,14 @@ impl Default for SatelliteLayout {
     }
 }
 
+#[cfg(feature = "async-graphql")]
+async_graphql::scalar!(SatelliteLayout);
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use smearor_commons_layout::TableSide;
 
-    #[cfg(feature = "serde")]
     #[test]
     fn serde_round_trip() {
         let layout = SatelliteLayout::Sidebar {

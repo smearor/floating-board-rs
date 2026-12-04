@@ -1,6 +1,7 @@
 /// How satellites distribute along a radial layout's span.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize), serde(rename_all = "kebab-case"))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
+#[cfg_attr(feature = "async-graphql", derive(async_graphql::Enum))]
 pub enum SatelliteDistribution {
     /// Evenly spaced across the whole span (default).
     #[default]

@@ -19,8 +19,8 @@ use smearor_commons_color::Palette;
 /// palette.insert(CardColor::Background, Color::<f64>::new(0.2, 0.3, 0.4));
 /// palette.insert(CardColor::Foreground, Color::<f64>::new(0.9, 0.9, 0.9));
 /// ```
-#[derive(Debug, Clone, Default, PartialEq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize), serde(transparent))]
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(transparent)]
 pub struct CardPalette(Palette<CardColor, f64>);
 
 impl CardPalette {
@@ -68,6 +68,9 @@ impl From<CardPalette> for Palette<CardColor, f64> {
         palette.0
     }
 }
+
+#[cfg(feature = "async-graphql")]
+async_graphql::scalar!(CardPalette);
 
 #[cfg(test)]
 mod tests {

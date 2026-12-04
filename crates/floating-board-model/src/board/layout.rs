@@ -18,32 +18,33 @@ use smearor_commons_layout::WorkspaceSize;
 /// files (`serde(default)`): `FollowWidget` plus the default view,
 /// which is exactly the pre-workspace behavior, plus view-anchored
 /// seats.
-#[derive(Debug, Clone)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "async-graphql", derive(async_graphql::SimpleObject, async_graphql::InputObject))]
+#[cfg_attr(feature = "async-graphql", graphql(input_name = "BoardLayoutInput"))]
 pub struct BoardLayout {
     /// Layout format version; currently `1`.
     pub version: u8,
     /// Extent mode of the virtual workspace (`FollowWidget` default).
-    #[cfg_attr(feature = "serde", serde(default))]
+    #[serde(default)]
     pub workspace: WorkspaceSize<Pixels>,
     /// The configured camera; `None` resolves to the default view
     /// covering the workspace extent.
-    #[cfg_attr(feature = "serde", serde(default))]
+    #[serde(default)]
     pub view: Option<View<Pixels>>,
     /// Where pass-to-seat operations anchor seat edges (`View`
     /// default - the screen edge where the users sit).
-    #[cfg_attr(feature = "serde", serde(default))]
+    #[serde(default)]
     pub seat_anchor: SeatAnchor,
     /// Per-card placements in stable (id-sorted) order.
     pub cards: Vec<CardPlacement>,
     /// Couple links between cards, in stable (id-sorted) order.
     /// Restored after the placements - a link whose slots are already
     /// occupied fails soft (logged, skipped), never a panic.
-    #[cfg_attr(feature = "serde", serde(default))]
+    #[serde(default)]
     pub links: Vec<Link>,
     /// Couple groups, carried so `locked`/`master` survive a restore;
     /// membership is implied by the links and recomputed.
-    #[cfg_attr(feature = "serde", serde(default))]
+    #[serde(default)]
     pub groups: Vec<CardGroup>,
 }
 
@@ -94,7 +95,7 @@ impl Default for BoardLayout {
     }
 }
 
-#[cfg(all(test, feature = "serde"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::CardGeometry;

@@ -85,3 +85,97 @@ pub use satellite::SatellitePlacement;
 pub use satellite::SatelliteRotationMode;
 pub use satellite::collapsed_seed;
 pub use satellite::resolve;
+
+#[cfg(all(test, feature = "async-graphql"))]
+mod graphql_schema_tests {
+    use crate::BoardLayout;
+    use async_graphql::EmptyMutation;
+    use async_graphql::EmptySubscription;
+    use async_graphql::Schema;
+
+    struct Query;
+
+    #[async_graphql::Object]
+    impl Query {
+        /// The board layout is the deepest aggregate - its SDL
+        /// registration drags every member type along.
+        async fn layout(&self) -> BoardLayout {
+            BoardLayout::default()
+        }
+
+        /// The card-config-side vocabulary the layout does not
+        /// reach - anchors, slot sets, satellites, tuning.
+        async fn anchor(&self) -> crate::CardAnchor {
+            crate::CardAnchor::Center
+        }
+
+        /// Slot configuration vocabulary.
+        async fn slots(&self) -> crate::SlotSet {
+            crate::SlotSet::None
+        }
+
+        /// Satellite item vocabulary (`SimpleObject` output side).
+        async fn satellite(&self) -> crate::SatelliteItem {
+            crate::SatelliteItem::new(crate::SatelliteId::new("pie"), smearor_commons_geometry::Vec2::new(24.0, 24.0))
+        }
+
+        /// `SlotConfig` is orphaned behind the opaque `SlotSet`
+        /// scalar - resolving it pulls `SlotPlacement`/`SlotPolarity`
+        /// into the schema.
+        async fn slot_config(&self) -> crate::SlotConfig {
+            crate::SlotConfig::new(crate::SlotPlacement::Edge(0))
+        }
+
+        /// `RadialConfig` hides behind the opaque `SatelliteLayout`
+        /// scalar - resolve it directly.
+        async fn radial(&self) -> crate::RadialConfig {
+            crate::RadialConfig::default()
+        }
+
+        /// Opaque scalars register only when referenced - pull the
+        /// satellite layout vocabulary in.
+        async fn layout_mode(&self) -> crate::SatelliteLayout {
+            crate::SatelliteLayout::default()
+        }
+
+        /// Opaque scalar reference for `SatelliteKind`.
+        async fn kind(&self) -> crate::SatelliteKind {
+            crate::SatelliteKind::Custom
+        }
+    }
+
+    /// Every graphql-facing model type registers in the SDL - a
+    /// scalar-less field would have failed schema build already, so
+    /// name assertions suffice for the surface sweep.
+    #[test]
+    fn model_types_in_schema_sdl() {
+        let schema = Schema::build(Query, EmptyMutation, EmptySubscription).finish();
+        let sdl = schema.sdl();
+        for name in [
+            "BoardLayout",
+            "CardPlacement",
+            "CardGeometry",
+            "CardGroup",
+            "Link",
+            "SlotRef",
+            "CardId",
+            "CardAnchor",
+            "CardPosition",
+            "SeatAnchor",
+            "WorkspaceSize",
+            "View",
+            "LinkKind",
+            "SlotPlacement",
+            "SlotSet",
+            "SatelliteItem",
+            "SatelliteLayout",
+            "SatelliteKind",
+            "SlotConfig",
+            "SlotPolarity",
+            "RadialConfig",
+            "PixelPoint",
+        ] {
+            assert!(sdl.contains(name), "missing {name} in schema SDL");
+        }
+    }
+}

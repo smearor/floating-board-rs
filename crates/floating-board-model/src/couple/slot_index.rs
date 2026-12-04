@@ -6,8 +6,8 @@ use std::fmt::Formatter;
 ///
 /// The newtype keeps slot addresses distinct from plain counters at the
 /// type level - matching `CardId`/`LinkId`/`CardGroupId`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize), serde(transparent))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(transparent)]
 pub struct SlotIndex(pub usize);
 
 impl SlotIndex {
@@ -33,3 +33,6 @@ impl Display for SlotIndex {
         write!(formatter, "{}", self.0)
     }
 }
+
+#[cfg(feature = "async-graphql")]
+async_graphql::scalar!(SlotIndex);

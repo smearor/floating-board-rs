@@ -3,8 +3,8 @@ use std::fmt::Formatter;
 
 /// Stable identifier of a [`Link`](crate::Link), handed out by
 /// `FloatingBoard::couple` and taken by `decouple`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize), serde(transparent))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(transparent)]
 pub struct LinkId(pub u64);
 
 impl LinkId {
@@ -24,3 +24,6 @@ impl Display for LinkId {
         write!(formatter, "link-{}", self.0)
     }
 }
+
+#[cfg(feature = "async-graphql")]
+async_graphql::scalar!(LinkId);

@@ -11,13 +11,14 @@ use smearor_commons_geometry::Vec2;
 ///
 /// This is the unit of persistence: a `CardGeometry` per card ends up in
 /// [`crate::BoardLayout`] snapshots.
-#[derive(Debug, Clone, Copy, PartialEq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "async-graphql", derive(async_graphql::SimpleObject, async_graphql::InputObject))]
+#[cfg_attr(feature = "async-graphql", graphql(input_name = "CardGeometryInput"))]
 pub struct CardGeometry {
     /// Center point of the card in workspace coordinates.
     pub position: CardPosition,
     /// Rotation of the card; serialized as degrees (`rotation = 180.0`).
-    #[cfg_attr(feature = "serde", serde(with = "rotation_degrees"))]
+    #[serde(with = "rotation_degrees")]
     pub rotation: Rotation,
     /// Scale factor of the card (`1.0` = natural size).
     pub scale: ScaleFactor,
@@ -71,7 +72,6 @@ impl Interpolate for CardGeometry {
     }
 }
 
-#[cfg(feature = "serde")]
 mod rotation_degrees {
     use serde::Deserialize;
     use serde::Deserializer;
@@ -177,7 +177,6 @@ mod tests {
         assert_eq!(geometry.scale.value(), 1.0);
     }
 
-    #[cfg(feature = "serde")]
     #[test]
     fn geometry_serializes_rotation_as_degrees() {
         let geometry = CardGeometry {

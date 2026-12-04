@@ -12,8 +12,7 @@ use std::time::Duration;
 /// momentum) and how they feel (materials, pointer sampling, step
 /// budget). Applied live - changing materials or flags updates
 /// existing bodies and rebuilds the wall ring on the next sim tick.
-#[derive(Debug, Clone, Copy, PartialEq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SimConfig {
     /// Master switch: when off, all bodies are torn down and card
     /// poses are purely consumer-driven.
@@ -50,7 +49,7 @@ pub struct SimConfig {
     /// frame; a nonzero value caps the step rate, which quantizes
     /// pose write-backs - and with them the repaint frequency - to
     /// that ceiling.
-    #[cfg_attr(feature = "serde", serde(default))]
+    #[serde(default)]
     pub min_frame_dt: Duration,
 }
 
@@ -74,3 +73,6 @@ impl Default for SimConfig {
         }
     }
 }
+
+#[cfg(feature = "async-graphql")]
+async_graphql::scalar!(SimConfig);

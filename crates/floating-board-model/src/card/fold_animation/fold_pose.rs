@@ -7,6 +7,7 @@ use smearor_commons_geometry::Vec2;
 /// The animated state of a folding card at one progress point - each
 /// field maps to one animatable axis.
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "async-graphql", derive(async_graphql::SimpleObject))]
 pub struct FoldPose {
     /// Card footprint in px, applied via the morph's layout pin
     /// (`CardImpl::morph_measure`).

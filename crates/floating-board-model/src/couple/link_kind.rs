@@ -9,7 +9,8 @@
 /// `Stack` remains a planned kind.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 #[non_exhaustive]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize), serde(rename_all = "kebab-case"))]
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum LinkKind {
     /// Slot positions coincide and normals stand antiparallel - the cards
     /// hold a fixed relative pose.
@@ -57,3 +58,6 @@ impl LinkKind {
         ))
     }
 }
+
+#[cfg(feature = "async-graphql")]
+async_graphql::scalar!(LinkKind);

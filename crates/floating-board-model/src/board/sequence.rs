@@ -6,8 +6,7 @@ use std::fmt::Formatter;
 ///
 /// Newtype over `u64` so an insertion rank can no longer be confused with
 /// any other count.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default, serde::Serialize, serde::Deserialize)]
 pub struct SequenceNumber(pub u64);
 
 impl SequenceNumber {
@@ -44,6 +43,9 @@ impl From<SequenceNumber> for u64 {
         value.0
     }
 }
+
+#[cfg(feature = "async-graphql")]
+async_graphql::scalar!(SequenceNumber);
 
 #[cfg(test)]
 mod tests {

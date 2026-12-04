@@ -1,6 +1,7 @@
 /// Where a [`crate::ChromeElement`] is mounted on a card.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize), serde(rename_all = "kebab-case"))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
+#[cfg_attr(feature = "async-graphql", derive(async_graphql::Enum))]
 pub enum ChromePlacement {
     /// Inside the card chrome at the renderer's default position -
     /// header strip or content overlay, whichever the element's mount
@@ -69,7 +70,6 @@ mod tests {
         assert_eq!(ChromePlacement::default(), ChromePlacement::Inline);
     }
 
-    #[cfg(feature = "serde")]
     #[test]
     fn inline_ends_serialize_kebab_case() {
         let start = serde_json::to_string(&ChromePlacement::InlineStart).unwrap_or_default();

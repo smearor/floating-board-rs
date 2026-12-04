@@ -10,8 +10,9 @@ use crate::CardId;
 /// and merge through further links and can split on `decouple`. The
 /// `master` card is the group's identity anchor - the fixed side of the
 /// first link (or the surviving group's master after a merge).
-#[derive(Debug, Clone, PartialEq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "async-graphql", derive(async_graphql::SimpleObject, async_graphql::InputObject))]
+#[cfg_attr(feature = "async-graphql", graphql(input_name = "CardGroupInput"))]
 pub struct CardGroup {
     /// Stable group identifier.
     pub id: CardGroupId,
@@ -22,7 +23,7 @@ pub struct CardGroup {
     /// A locked group can never tear: no pull, however hard, releases
     /// any of its links. Merges propagate the flag (either side keeps
     /// it), splits inherit it to every resulting component.
-    #[cfg_attr(feature = "serde", serde(default))]
+    #[serde(default)]
     pub locked: bool,
 }
 

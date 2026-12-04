@@ -2,8 +2,7 @@
 /// tessellation detail count, not a semantic quantity. The newtype
 /// keeps loop bounds and angular steps honest: a `SegmentCount`
 /// cannot be mistaken for a pixel distance or a vertex index.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
 pub struct SegmentCount(pub usize);
 
 impl SegmentCount {
@@ -24,3 +23,6 @@ impl From<SegmentCount> for f64 {
         count.0 as f64
     }
 }
+
+#[cfg(feature = "async-graphql")]
+async_graphql::scalar!(SegmentCount);

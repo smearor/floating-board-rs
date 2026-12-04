@@ -3,8 +3,9 @@
 ///
 /// Same configurability pattern as `BoundsMode` (`Loose`/`Contained`):
 /// strictness is opt-in per card.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize), serde(rename_all = "kebab-case"))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
+#[cfg_attr(feature = "async-graphql", derive(async_graphql::Enum))]
 pub enum SatelliteCollisionMode {
     /// Place blindly; the topmost element wins the pick (default).
     /// Consistent with cards freely overlapping each other.

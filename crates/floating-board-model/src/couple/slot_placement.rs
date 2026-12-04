@@ -4,8 +4,8 @@ use smearor_commons_geometry::Vec2;
 
 /// Where a [`SlotConfig`](crate::SlotConfig) anchors on its card's
 /// silhouette, in the card's unscaled local frame (origin = card center).
-#[derive(Debug, Clone, Copy, PartialEq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize), serde(rename_all = "kebab-case"))]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum SlotPlacement {
     /// Midpoint of the shape's `n`-th edge. `Rectangle` counts 4 edges
     /// clockwise starting at the top, `Hexagon` 6, `Octagon` 8 and
@@ -25,3 +25,6 @@ pub enum SlotPlacement {
         normal: RotationRad,
     },
 }
+
+#[cfg(feature = "async-graphql")]
+async_graphql::scalar!(SlotPlacement);

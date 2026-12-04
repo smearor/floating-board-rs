@@ -5,8 +5,9 @@
 /// itself is oriented on screen. For the `Sidebar` layout positions are
 /// always card-local - the mode only decides widget orientation there;
 /// `CounterRotate`'s orbit semantics are radial-layout matter.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize), serde(rename_all = "kebab-case"))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
+#[cfg_attr(feature = "async-graphql", derive(async_graphql::Enum))]
 pub enum SatelliteRotationMode {
     /// Co-rotate (default): positions and widget rotation rigidly follow
     /// the card - the whole arrangement turns with the card.
@@ -31,7 +32,6 @@ mod tests {
         assert_eq!(SatelliteRotationMode::default(), SatelliteRotationMode::CoRotate);
     }
 
-    #[cfg(feature = "serde")]
     #[test]
     fn serializes_kebab_case() {
         assert_eq!(serde_json::to_string(&SatelliteRotationMode::KeepCardAngle).unwrap(), "\"keep-card-angle\"");

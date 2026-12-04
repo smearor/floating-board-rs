@@ -1,8 +1,8 @@
 use crate::ChromeElement;
 
 /// What a satellite renders.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize), serde(rename_all = "kebab-case"))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum SatelliteKind {
     /// A modularized chrome element rendered by the board, e.g.
     /// `Minimize` or `Close` - the widget comes from the chrome
@@ -14,11 +14,13 @@ pub enum SatelliteKind {
     Custom,
 }
 
+#[cfg(feature = "async-graphql")]
+async_graphql::scalar!(SatelliteKind);
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[cfg(feature = "serde")]
     #[test]
     fn serde_round_trip() {
         let kind = SatelliteKind::Chrome(ChromeElement::Minimize);

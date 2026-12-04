@@ -7,8 +7,8 @@ use std::fmt::Formatter;
 /// Consumers assign meaningful keys (e.g. `"controls"`, `"params"`) which stay
 /// stable inside persisted layouts (`gui-cards.toml`). Auto-generated ids use
 /// the `card-N` scheme.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize), serde(transparent))]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(transparent)]
 pub struct CardId(String);
 
 impl CardId {
@@ -53,6 +53,9 @@ impl Borrow<str> for CardId {
     }
 }
 
+#[cfg(feature = "async-graphql")]
+async_graphql::scalar!(CardId);
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -72,7 +75,6 @@ mod tests {
         assert_eq!(a, CardId::from("a"));
     }
 
-    #[cfg(feature = "serde")]
     #[test]
     fn card_id_serializes_as_plain_string() {
         let id = CardId::new("controls");

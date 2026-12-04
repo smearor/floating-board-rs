@@ -3,8 +3,8 @@ use smearor_commons_geometry::Fraction;
 /// Where in the fold choreography an animated fold
 /// (`CardConfig::fold_animation`) plays relative to the satellite
 /// set's close transitions.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize), serde(rename_all = "kebab-case"))]
+#[derive(Debug, Clone, Copy, PartialEq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum CardFoldTiming {
     /// Satellites sink into the card first; the fold morph plays once
     /// the last close transition lands. Reads as a causal sequence:
@@ -17,6 +17,9 @@ pub enum CardFoldTiming {
     /// approaching `1.0` converge on `Sequential` behavior.
     Overlap(Fraction),
 }
+
+#[cfg(feature = "async-graphql")]
+async_graphql::scalar!(CardFoldTiming);
 
 #[cfg(test)]
 mod tests {

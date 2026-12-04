@@ -8,8 +8,9 @@ use crate::SlotRef;
 /// Undirected - `a` is the side that moved into the snap (or was passed
 /// first), `b` the side that stayed put. A slot takes part in at most one
 /// link.
-#[derive(Debug, Clone, PartialEq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "async-graphql", derive(async_graphql::SimpleObject, async_graphql::InputObject))]
+#[cfg_attr(feature = "async-graphql", graphql(input_name = "LinkInput"))]
 pub struct Link {
     /// Stable link identifier.
     pub id: LinkId,

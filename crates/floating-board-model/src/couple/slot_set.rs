@@ -10,8 +10,8 @@ use crate::SlotConfig;
 /// ([`CardShape::default_slots`]). `Custom` defines the slots
 /// explicitly, down to per-slot [`SlotConfig`]s with placement and
 /// polarity.
-#[derive(Debug, Clone, Default, PartialEq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize), serde(rename_all = "kebab-case"))]
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum SlotSet {
     /// No couple slots - the default. `Custom(vec![])` resolves to
     /// the same empty set.
@@ -41,6 +41,9 @@ impl SlotSet {
         }
     }
 }
+
+#[cfg(feature = "async-graphql")]
+async_graphql::scalar!(SlotSet);
 
 #[cfg(test)]
 mod tests {

@@ -12,8 +12,9 @@
 /// A configured non-default `CardPalette` overrides the Adwaita theme
 /// colors through scoped CSS - the palette wins over the theme, the
 /// widget structure stays.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize), serde(rename_all = "kebab-case"))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
+#[cfg_attr(feature = "async-graphql", derive(async_graphql::Enum))]
 pub enum ChromeStyle {
     /// The stock floating-board chrome (GTK4 widgets + scoped CSS).
     #[default]

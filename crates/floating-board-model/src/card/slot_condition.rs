@@ -9,17 +9,16 @@ use crate::GroupContext;
 /// the context changes - a `Close` conditioned on `in_group` simply
 /// disappears when the card decouples instead of needing a chrome
 /// rebuild.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct SlotCondition {
     /// Required `in_group` flag; `None` = don't care.
-    #[cfg_attr(feature = "serde", serde(default))]
+    #[serde(default)]
     pub in_group: Option<bool>,
     /// Required `group_master` flag; `None` = don't care.
-    #[cfg_attr(feature = "serde", serde(default))]
+    #[serde(default)]
     pub group_master: Option<bool>,
     /// Required `group_locked` flag; `None` = don't care.
-    #[cfg_attr(feature = "serde", serde(default))]
+    #[serde(default)]
     pub group_locked: Option<bool>,
 }
 
@@ -55,6 +54,9 @@ impl SlotCondition {
             && self.group_locked.is_none_or(|value| value == ctx.group_locked)
     }
 }
+
+#[cfg(feature = "async-graphql")]
+async_graphql::scalar!(SlotCondition);
 
 #[cfg(test)]
 mod tests {

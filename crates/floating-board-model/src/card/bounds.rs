@@ -1,8 +1,9 @@
 /// How strictly a card's footprint is kept inside the board bounds.
 ///
 /// Configured per card via `CardConfig::bounds_mode`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize), serde(rename_all = "kebab-case"))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
+#[cfg_attr(feature = "async-graphql", derive(async_graphql::Enum))]
 pub enum BoundsMode {
     /// Only `CardConfig::min_visible` pixels must stay inside the board -
     /// cards may partially leave the visible area.

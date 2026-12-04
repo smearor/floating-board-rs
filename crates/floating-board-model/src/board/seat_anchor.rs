@@ -5,8 +5,9 @@
 /// placement of `rotate_to_next_user`/`rotate_to_next_occupied_seat`
 /// and the `Seat::nearest` derivation for unassigned cards - generic
 /// `LayoutStrategy` runs keep operating in workspace coordinates.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize), serde(rename_all = "kebab-case"))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
+#[cfg_attr(feature = "async-graphql", derive(async_graphql::Enum))]
 pub enum SeatAnchor {
     /// Seats sit at the screen edge - where the users physically
     /// sit. The whole placement (edge position, fan-out lane, margin,

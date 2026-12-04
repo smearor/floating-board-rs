@@ -1,8 +1,9 @@
 /// Inclusive `[min, max]` limits for a card's scale factor.
 ///
 /// Used by `CardConfig::scale_limits`; defaults to `0.5 - 2.0`.
-#[derive(Debug, Clone, Copy, PartialEq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "async-graphql", derive(async_graphql::SimpleObject, async_graphql::InputObject))]
+#[cfg_attr(feature = "async-graphql", graphql(input_name = "ScaleBoundsInput"))]
 pub struct ScaleBounds {
     /// Smallest allowed scale factor.
     pub min: f64,

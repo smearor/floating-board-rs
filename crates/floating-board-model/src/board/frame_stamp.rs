@@ -4,8 +4,7 @@ use std::time::Duration;
 /// `gdk::FrameClock::frame_time` reports. The newtype keeps the
 /// wrapped `i64` honest at the type level: sim code derives `dt`
 /// from the delta of two stamps and treats `0` as "no tick yet".
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
 pub struct FrameStamp(pub i64);
 
 impl FrameStamp {
@@ -29,3 +28,6 @@ impl FrameStamp {
         Duration::from_micros(u64::try_from(delta).unwrap_or(0))
     }
 }
+
+#[cfg(feature = "async-graphql")]
+async_graphql::scalar!(FrameStamp);

@@ -9,8 +9,8 @@ use std::ops::Div;
 /// The factor is always strictly positive; clamping against per-card limits
 /// happens via [`ScaleBounds`]. Wraps the technical
 /// [`GeometryScaleFactor`] primitive with card-domain validation.
-#[derive(Debug, Clone, Copy, PartialEq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize), serde(transparent))]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(transparent)]
 pub struct ScaleFactor(GeometryScaleFactor);
 
 /// Smallest positive scale to avoid degenerate zero-sized cards.
@@ -88,6 +88,9 @@ impl From<ScaleFactor> for GeometryScaleFactor {
         value.0
     }
 }
+
+#[cfg(feature = "async-graphql")]
+async_graphql::scalar!(ScaleFactor);
 
 #[cfg(test)]
 mod tests {

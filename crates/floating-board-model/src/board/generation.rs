@@ -9,7 +9,7 @@ use std::fmt::Formatter;
 ///
 /// Newtype over `u64` so an animation generation can no longer be
 /// confused with any other count (e.g. the insertion `SequenceNumber`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default, serde::Serialize, serde::Deserialize)]
 pub struct GenerationCounter(pub u64);
 
 impl GenerationCounter {
@@ -46,6 +46,9 @@ impl From<GenerationCounter> for u64 {
         value.0
     }
 }
+
+#[cfg(feature = "async-graphql")]
+async_graphql::scalar!(GenerationCounter);
 
 #[cfg(test)]
 mod tests {

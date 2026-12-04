@@ -14,7 +14,8 @@ use smearor_commons_geometry::Vec2;
 ///
 /// [`CardShape`]: crate::CardShape
 /// [`CardShape::outline`]: crate::CardShape::outline
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum CardOutline {
     /// The disc inscribed in the bounding square.
     Circle(Circle<()>),
@@ -47,3 +48,6 @@ impl CardOutline {
             }
     }
 }
+
+#[cfg(feature = "async-graphql")]
+async_graphql::scalar!(CardOutline);

@@ -12,7 +12,7 @@ readme = "README.md"
 
 [features]
 default = ["serde"]
-serde = ["floating-board-model/serde", "dep:serde"]
+serde = ["dep:serde"]
 async-graphql = ["floating-board-model/async-graphql"]
 adwaita = ["dep:libadwaita", "floating-board-model/adwaita"]
 fx = ["dep:smearor-commons-fx"]

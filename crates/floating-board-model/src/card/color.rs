@@ -8,8 +8,9 @@ use smearor_commons_color::PaletteDefinition;
 /// instead of `smearor_commons_color::palette_definition!` because the
 /// macro derives `serde` unconditionally while this crate gates serde
 /// behind a feature.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize), serde(rename_all = "kebab-case"))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
+#[cfg_attr(feature = "async-graphql", derive(async_graphql::Enum))]
 pub enum CardColor {
     /// Card background (`background-color` of `.floating-card`).
     Background,

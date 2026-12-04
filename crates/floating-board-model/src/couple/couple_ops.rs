@@ -9,8 +9,7 @@ use smearor_commons_geometry::Pixels;
 /// The defaults follow "group = entity": operations that move a cluster as a
 /// whole (drag, rotate, pass, seat, raise) default to `Group`, operations
 /// that are intrinsically per-card (scale, fold) default to `Member`.
-#[derive(Debug, Clone, Copy, PartialEq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct CoupleOps {
     /// `Group`: dragging a member moves the whole group (with tear-off);
     /// `Member`: only the dragged card moves.

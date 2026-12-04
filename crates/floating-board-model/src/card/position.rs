@@ -8,11 +8,10 @@ use smearor_commons_geometry::Vec2;
 /// under rotation and scaling: rotating or scaling a card never moves its
 /// center anchor. Wraps [`Vec2<Pixels>`] with card-domain semantics; serde
 /// keeps the flat `[x, y]` pair shape.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[derive(Debug, Clone, Copy, PartialEq, Default, serde::Serialize, serde::Deserialize)]
 pub struct CardPosition(
     /// Center point in workspace coordinates.
-    #[cfg_attr(feature = "serde", serde(with = "smearor_commons_geometry::serde_pair"))]
+    #[serde(with = "smearor_commons_geometry::serde_pair")]
     pub Vec2<Pixels>,
 );
 
@@ -62,6 +61,9 @@ impl From<CardPosition> for Vec2<Pixels> {
     }
 }
 
+#[cfg(feature = "async-graphql")]
+async_graphql::scalar!(CardPosition);
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -79,7 +81,6 @@ mod tests {
         assert_eq!(position, CardPosition::from(Vec2::new(15.0, 15.0)));
     }
 
-    #[cfg(feature = "serde")]
     #[test]
     fn position_serializes_as_pair() {
         let json = serde_json::to_string(&CardPosition::from(Vec2::new(480.0, 660.0))).unwrap();

@@ -4,8 +4,8 @@ use smearor_commons_geometry::Pixels;
 ///
 /// Boundary clamping pushes a card back until at least this much of its
 /// footprint remains visible; defaults to `40.0` px.
-#[derive(Debug, Clone, Copy, PartialEq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize), serde(transparent))]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(transparent)]
 pub struct MinVisible(pub(crate) Pixels);
 
 impl MinVisible {
@@ -42,6 +42,9 @@ impl From<MinVisible> for f64 {
         value.0.into()
     }
 }
+
+#[cfg(feature = "async-graphql")]
+async_graphql::scalar!(MinVisible);
 
 #[cfg(test)]
 mod tests {

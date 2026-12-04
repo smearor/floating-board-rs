@@ -7,8 +7,8 @@ use std::fmt::Formatter;
 /// Consumers assign meaningful keys (e.g. `"fold"`, `"palette"`) which
 /// stay stable inside persisted layouts and key the resolver's
 /// [`crate::SatellitePlacement`] results back to the satellite.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize), serde(transparent))]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(transparent)]
 pub struct SatelliteId(String);
 
 impl SatelliteId {
@@ -53,6 +53,9 @@ impl Borrow<str> for SatelliteId {
     }
 }
 
+#[cfg(feature = "async-graphql")]
+async_graphql::scalar!(SatelliteId);
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -64,7 +67,6 @@ mod tests {
         assert_eq!(id.to_string(), "fold");
     }
 
-    #[cfg(feature = "serde")]
     #[test]
     fn satellite_id_serializes_as_plain_string() {
         let id = SatelliteId::new("fold");

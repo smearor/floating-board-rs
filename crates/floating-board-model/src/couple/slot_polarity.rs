@@ -4,8 +4,9 @@
 /// `Neutral` slots accept every polarity; `Positive` accepts `Negative` and
 /// `Neutral`; `Negative` accepts `Positive` and `Neutral`. Two equally
 /// polarized slots reject each other - the puzzle-connector semantics.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize), serde(rename_all = "kebab-case"))]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
+#[cfg_attr(feature = "async-graphql", derive(async_graphql::Enum))]
 pub enum SlotPolarity {
     /// Accepts every polarity - the default.
     #[default]

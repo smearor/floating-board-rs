@@ -4,8 +4,9 @@
 /// The element says *what* renders, not *where*: [`crate::ChromePlacement`]
 /// decides whether an element docks inline into the card or is mounted
 /// as a satellite next to it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize), serde(rename_all = "kebab-case"))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
+#[cfg_attr(feature = "async-graphql", derive(async_graphql::Enum))]
 pub enum ChromeElement {
     /// The drag affordance shown as a grip icon inside the header
     /// (`CardConfig::drag_handle == DragHandle::Handle`).

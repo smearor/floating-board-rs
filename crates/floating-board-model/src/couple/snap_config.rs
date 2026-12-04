@@ -1,8 +1,9 @@
 use smearor_commons_geometry::Pixels;
 
 /// Magnetic snap-on-drag behavior for [`CoupleOps::snap`].
-#[derive(Debug, Clone, Copy, PartialEq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "async-graphql", derive(async_graphql::SimpleObject, async_graphql::InputObject))]
+#[cfg_attr(feature = "async-graphql", graphql(input_name = "SnapConfigInput"))]
 pub struct SnapConfig {
     /// Workspace distance between two free slots within which the magnet
     /// grabs during a drag.

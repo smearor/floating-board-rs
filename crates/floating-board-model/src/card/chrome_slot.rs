@@ -7,8 +7,9 @@ use crate::SlotCondition;
 ///
 /// `CardConfig::chrome` holds the ordered slot list; `None` derives it
 /// from the legacy boolean flags (see `CardConfig::chrome`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "async-graphql", derive(async_graphql::SimpleObject, async_graphql::InputObject))]
+#[cfg_attr(feature = "async-graphql", graphql(input_name = "ChromeSlotInput"))]
 pub struct ChromeSlot {
     /// The chrome element occupying this slot.
     pub element: ChromeElement,
@@ -18,7 +19,7 @@ pub struct ChromeSlot {
     /// toggles `visible` as the card's group state changes - a
     /// decouple affordance conditioned on `in_group` hides itself
     /// when the card stands alone. `None` = always shown.
-    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "Option::is_none"))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub condition: Option<SlotCondition>,
 }
 

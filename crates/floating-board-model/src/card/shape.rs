@@ -28,8 +28,8 @@ use smearor_commons_geometry::Vec2;
 /// background is drawn and which points are pickable. On non-rectangular
 /// shapes there is no header strip and no corner grips; chrome elements
 /// mount as satellites instead.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize), serde(rename_all = "kebab-case"))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
 #[cfg_attr(feature = "async-graphql", derive(async_graphql::Enum))]
 #[cfg_attr(feature = "async-graphql", graphql(rename_items = "snake_case"))]
 pub enum CardShape {

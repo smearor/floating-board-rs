@@ -10,13 +10,11 @@ homepage.workspace = true
 description = "Pure, GTK-free domain core of floating-board: card identity, shapes/geometry, board layout and bounds math, group links and satellite layout - serializable value/method code usable by headless consumers."
 
 [features]
-default = ["serde"]
-serde = ["dep:serde"]
-async-graphql = ["dep:async-graphql"]
+async-graphql = ["dep:async-graphql", "smearor-commons-geometry/async-graphql", "smearor-commons-layout/async-graphql"]
 adwaita = []
 
 [dependencies]
-serde = { version = "1.0", features = ["derive"], optional = true }
+serde = { version = "1.0", features = ["derive"] }
 async-graphql = { version = "7", optional = true }
 smearor-commons-animation = { git = "https://github.com/smearor/smearor-commons.git" }
 smearor-commons-color = { git = "https://github.com/smearor/smearor-commons.git" }

@@ -9,6 +9,7 @@ use smearor_commons_geometry::Vec2;
 /// The widget layer builds items from the satellite configs with the
 /// widget's natural size - keeping the resolver GTK-free.
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "async-graphql", derive(async_graphql::SimpleObject))]
 pub struct SatelliteItem {
     /// Stable id of the satellite this item places.
     pub id: SatelliteId,

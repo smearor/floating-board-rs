@@ -14,6 +14,8 @@ use smearor_commons_geometry::Pixels;
 /// [`CardContent::dome_radius_for`]: crate::CardContent::dome_radius_for
 /// [`CardContent::dome_content_for`]: crate::CardContent::dome_content_for
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "async-graphql", derive(async_graphql::SimpleObject, async_graphql::InputObject))]
+#[cfg_attr(feature = "async-graphql", graphql(input_name = "DomeInsetsInput"))]
 pub struct DomeInsets {
     /// The band width inside the dome's curved edge (px).
     pub ring: Distance<Pixels>,
