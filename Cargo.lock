@@ -798,9 +798,9 @@ dependencies = [
 name = "floating-board"
 version = "0.1.0"
 dependencies = [
- "async-graphql",
  "clap",
  "floating-board",
+ "floating-board-model",
  "fluent-bundle",
  "gdk-pixbuf",
  "glib",
@@ -827,6 +827,22 @@ dependencies = [
  "tracing-chrome",
  "tracing-subscriber",
  "unic-langid",
+]
+
+[[package]]
+name = "floating-board-model"
+version = "0.1.0"
+dependencies = [
+ "async-graphql",
+ "serde",
+ "serde_json",
+ "smearor-commons-animation",
+ "smearor-commons-color",
+ "smearor-commons-geometry",
+ "smearor-commons-layout",
+ "smearor-commons-physics",
+ "thiserror",
+ "toml",
 ]
 
 [[package]]

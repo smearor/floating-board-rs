@@ -1,0 +1,30 @@
+[package]
+name = "floating-board-model"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "Pure, GTK-free domain core of floating-board: card identity, shapes/geometry, board layout and bounds math, group links and satellite layout - serializable value/method code usable by headless consumers."
+
+[features]
+default = ["serde"]
+serde = ["dep:serde"]
+async-graphql = ["dep:async-graphql"]
+adwaita = []
+
+[dependencies]
+serde = { version = "1.0", features = ["derive"], optional = true }
+async-graphql = { version = "7", optional = true }
+smearor-commons-animation = { git = "https://github.com/smearor/smearor-commons.git" }
+smearor-commons-color = { git = "https://github.com/smearor/smearor-commons.git" }
+smearor-commons-geometry = { git = "https://github.com/smearor/smearor-commons.git" }
+smearor-commons-layout = { git = "https://github.com/smearor/smearor-commons.git" }
+smearor-commons-physics = { git = "https://github.com/smearor/smearor-commons.git" }
+thiserror = "2"
+
+[dev-dependencies]
+serde_json = "1.0"
+toml = "1.2"
