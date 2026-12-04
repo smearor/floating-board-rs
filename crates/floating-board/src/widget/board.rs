@@ -734,6 +734,17 @@ impl FloatingBoard {
         if let Some(body_id) = entry.body_id.get() {
             self.imp().sim.borrow_mut().remove(body_id);
         }
+        // A snap drag or pull-in referencing the removed card can never
+        // finish - drop it so the slot overlay does not linger stale.
+        let references_removed = self
+            .imp()
+            .snap_drag
+            .borrow()
+            .as_ref()
+            .is_some_and(|drag| drag.dragged == *id || drag.peers.contains(id) || drag.candidate.as_ref().is_some_and(|candidate| candidate.card_b == *id));
+        if references_removed {
+            self.clear_snap_drag();
+        }
         if let Some(layer) = self.card_layer() {
             for satellite in entry.satellites.borrow().iter() {
                 layer.remove(&satellite.scaling);
@@ -1383,6 +1394,7 @@ impl FloatingBoard {
                     excess > radius
                 });
                 if stretched {
+                    debug!(card = %id, radius, links = links.len(), "snap drag link stretched past tear radius");
                     if let Some(drag) = self.imp().snap_drag.borrow_mut().as_mut() {
                         drag.torn = true;
                     }
@@ -1652,6 +1664,17 @@ impl FloatingBoard {
                 area.queue_draw();
             }
         }
+    }
+
+    /// Takes the snap drag state and resyncs the slot overlay. Every
+    /// clear path must go through here: a `take()` alone leaves the
+    /// `DrawingArea` showing its last rendered frame - neither
+    /// `set_visible(false)` nor a repaint happens without the
+    /// re-queue.
+    fn clear_snap_drag(&self) -> Option<SnapDrag> {
+        let drag = self.imp().snap_drag.borrow_mut().take();
+        self.queue_slot_overlay();
+        drag
     }
 
     /// Closes the residual anchor gaps of every link in the card's
@@ -3582,6 +3605,7 @@ impl FloatingBoard {
             let cards = self.imp().cards.borrow();
             cards.get(id).is_some_and(|entry| self.sim_pull_in(entry))
         };
+        debug!(card = %id, pull_in, "drag end");
         let snap = match pull_in {
             true => {
                 let kept = self.imp().snap_drag.borrow().clone();
@@ -3590,7 +3614,7 @@ impl FloatingBoard {
                 }
                 kept
             }
-            false => self.imp().snap_drag.borrow_mut().take(),
+            false => self.clear_snap_drag(),
         };
         if let Some(drag) = &snap {
             let cards = self.imp().cards.borrow();
@@ -5125,20 +5149,20 @@ impl FloatingBoard {
             && released.elapsed() > SNAP_PULL_TIMEOUT
         {
             debug!(card = %drag.dragged, "pull-in timed out unseated");
-            self.imp().snap_drag.borrow_mut().take();
+            self.clear_snap_drag();
             return None;
         }
         let entry = cards.get(&drag.dragged)?;
         let Some(candidate) = self.snap_candidate(&drag.dragged, entry, &entry.position.get()) else {
             if drag.released.is_some() {
-                self.imp().snap_drag.borrow_mut().take();
+                self.clear_snap_drag();
             }
             return None;
         };
         let field = entry.config.couple_ops.snap.radius.as_f64() * SNAP_FIELD_RATIO;
         if candidate.distance > field {
             if drag.released.is_some() {
-                self.imp().snap_drag.borrow_mut().take();
+                self.clear_snap_drag();
             }
             return None;
         }
@@ -5172,6 +5196,15 @@ impl FloatingBoard {
             }
         };
         let anchors = [world_anchor(entry, offset_a), world_anchor(target, offset_b)];
+        let kind = self.slot_link_kind(&drag.dragged, candidate.slot_a, &candidate.card_b, candidate.slot_b);
+        // `Elastic` docks at `rest_gap` - the servo eases toward that
+        // band, never toward coincidence: a pull landing below the
+        // band stalls otherwise (no force pushes back out and the
+        // dead zone stops the pull), leaving the seat unreachable.
+        let target_gap = match kind {
+            LinkKind::Elastic(..) => kind.rest_gap().as_f64(),
+            _ => 0.0,
+        };
         // Each side is pulled toward the *other's* anchor, its share
         // divided by the component's member count - a link constraint
         // inside the group carries the pull to every member, and
@@ -5193,11 +5226,18 @@ impl FloatingBoard {
                     continue;
                 };
                 let gap = other_anchor - my_anchor;
+                let gap_magnitude = gap.magnitude().as_f64();
+                let remaining = gap_magnitude - target_gap;
                 let lever = my_anchor - body.position;
                 let point_velocity = body.velocity + lever.perpendicular() * body.angular_velocity.as_f64();
                 // Linear servo: desired speed proportional to the
-                // gap, capped, easing to zero at coincidence.
-                let mut desired = gap * SNAP_ATTRACTION_FREQ;
+                // remaining gap, capped, easing to zero at the target
+                // band - negative `remaining` pushes apart, so an
+                // over-pulled `Elastic` pair spreads to `rest_gap`.
+                let mut desired = match gap_magnitude > f64::EPSILON {
+                    true => gap * (remaining / gap_magnitude * SNAP_ATTRACTION_FREQ),
+                    false => Vec2::ZERO,
+                };
                 if desired.magnitude().as_f64() > SNAP_ATTRACTION_MAX_SPEED {
                     desired = desired * (SNAP_ATTRACTION_MAX_SPEED / desired.magnitude().as_f64());
                 }
@@ -5210,7 +5250,7 @@ impl FloatingBoard {
                 // Same anti-runaway cap as `sim_link_constraints`:
                 // the impulse stays inside the servo's own speed
                 // authority even when `point_velocity` spikes.
-                (gap.magnitude().as_f64() > SNAP_ATTRACTION_DEAD_ZONE).then(|| {
+                (remaining.abs() > SNAP_ATTRACTION_DEAD_ZONE).then(|| {
                     let impulse = (desired - point_velocity) * (mass.as_f64() / share) * SNAP_SERVO_GAIN;
                     let cap = (mass.as_f64() / share) * SNAP_ATTRACTION_MAX_SPEED * SNAP_SERVO_GAIN;
                     let magnitude = impulse.magnitude().as_f64();
@@ -5231,17 +5271,24 @@ impl FloatingBoard {
         // Seat: the anchors the servo just pulled together satisfy the
         // kind's constraint - the same coincidence test `couple` makes.
         // The gesture-side `drag.candidate` gates the commit so a
-        // rejected pair is not retried every tick.
-        let kind = self.slot_link_kind(&drag.dragged, candidate.slot_a, &candidate.card_b, candidate.slot_b);
+        // rejected pair is not retried every tick. `released` gates it
+        // additionally: while the pointer still owns the drag the seat
+        // is a preview only - a mid-drag commit would couple cards the
+        // user may still pull away, and the deferred pull-in is what
+        // carries the physical seat past `drag_end`.
         let distance = (anchors[1] - anchors[0]).magnitude().as_f64();
-        let coincident = distance <= COUPLE_COINCIDENCE.as_f64();
+        // The seat threshold is the servo's dead-zone edge, not
+        // `COUPLE_COINCIDENCE`: impulses stop at the dead zone, so a
+        // tighter seat could stall in between and time out unlinked.
+        // `apply_link_transform` resolves the residual gap exactly.
+        let coincident = distance <= SNAP_ATTRACTION_DEAD_ZONE;
         let antiparallel = signed_arc(normal_b + RotationRad::HALF_TURN - normal_a).as_f64().abs() <= COUPLE_ALIGNMENT.as_f64();
         let seated = match kind {
-            LinkKind::Elastic(..) => (distance - kind.rest_gap().as_f64()).abs() <= COUPLE_COINCIDENCE.as_f64(),
+            LinkKind::Elastic(..) => (distance - kind.rest_gap().as_f64()).abs() <= SNAP_ATTRACTION_DEAD_ZONE,
             LinkKind::Hinge => coincident,
             _ => coincident && antiparallel,
         };
-        match seated && drag.candidate.is_some() {
+        match seated && drag.candidate.is_some() && drag.released.is_some() {
             true => Some((drag.dragged.clone(), candidate)),
             false => None,
         }
@@ -5255,8 +5302,9 @@ impl FloatingBoard {
     /// card falls back to the pointer, released the pull-in gives up.
     fn snap_commit_pull_in(&self, card_a: &CardId, candidate: &SnapCandidate) {
         let kind = self.slot_link_kind(card_a, candidate.slot_a, &candidate.card_b, candidate.slot_b);
-        if let Err(error) = self.couple_kind(card_a, candidate.slot_a, &candidate.card_b, candidate.slot_b, kind) {
-            debug!(card = %card_a, %error, "pull-in commit rejected");
+        match self.couple_kind(card_a, candidate.slot_a, &candidate.card_b, candidate.slot_b, kind) {
+            Ok(link) => debug!(card = %card_a, link = ?link, "pull-in committed"),
+            Err(error) => debug!(card = %card_a, %error, "pull-in commit rejected"),
         }
         let released = {
             let mut guard = self.imp().snap_drag.borrow_mut();
@@ -5276,7 +5324,7 @@ impl FloatingBoard {
             }
         };
         if released {
-            self.imp().snap_drag.borrow_mut().take();
+            self.clear_snap_drag();
         }
     }
 
@@ -5346,10 +5394,12 @@ impl FloatingBoard {
                 },
                 _ => continue,
             };
-            desired.insert(
-                link.id,
-                Joint::new(body_a, offset_a * entry_a.scale.get().value(), body_b, offset_b * entry_b.scale.get().value(), kind),
-            );
+            // `collide_connected` stays on: the joint binds rim anchors,
+            // not the card surfaces - contact keeps coupled cards from
+            // overlapping, and at `rest_gap` the spring agrees with it.
+            let mut joint = Joint::new(body_a, offset_a * entry_a.scale.get().value(), body_b, offset_b * entry_b.scale.get().value(), kind);
+            joint.collide_connected = true;
+            desired.insert(link.id, joint);
         }
         let mut joints = self.imp().sim_joints.borrow_mut();
         // Stale: link gone, kind back to `Rigid`, member-dragged or an
@@ -5376,6 +5426,7 @@ impl FloatingBoard {
                                 true => {
                                     joint.anchor_a = spec.anchor_a;
                                     joint.anchor_b = spec.anchor_b;
+                                    joint.collide_connected = spec.collide_connected;
                                 }
                                 false => reinsert = true,
                             }
