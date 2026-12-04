@@ -252,6 +252,31 @@ impl CardShape {
             Self::Rectangle => Size::new(natural.x, -1),
         }
     }
+
+    /// The card's bounding box inside `fit` for the shape's native
+    /// aspect: the square of `fit`'s smaller edge for the
+    /// circle-ish silhouettes, `2r × r` for the `Semicircle` dome,
+    /// `2R × sqrt(3)R` for the flat-top `Hexagon`. `Rectangle` keeps
+    /// `fit` - it defers to the content's aspect. Any other box
+    /// would leave dead card surface beside the centered shape
+    /// region - the silhouette cannot span a non-native aspect.
+    pub fn fit_extent(&self, fit: Vec2<Pixels>) -> Vec2<Pixels> {
+        match self {
+            Self::Rectangle => fit,
+            Self::Circle | Self::Annulus | Self::Octagon => {
+                let side = fit.x.min(fit.y);
+                Vec2::new(side, side)
+            }
+            Self::Semicircle => {
+                let width = fit.x.min(fit.y * 2.0);
+                Vec2::new(width, width / 2.0)
+            }
+            Self::Hexagon => {
+                let width = fit.x.min(fit.y / SQRT_3_OVER_2);
+                Vec2::new(width, width * SQRT_3_OVER_2)
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -308,6 +333,20 @@ mod tests {
         assert_eq!(CardShape::Rectangle.collapsed_extent(natural), Size::new(200, -1));
         // Hexagon: 2R x sqrt(3)R pin on the larger axis.
         assert_eq!(CardShape::Hexagon.collapsed_extent(natural), Size::new(200, 174));
+    }
+
+    #[test]
+    fn fit_extent_keeps_the_native_silhouette_aspect() {
+        let fit = Vec2::<Pixels>::new(200.0, 120.0);
+        // Circle: the square on the smaller edge; dome: 2r x r
+        // capped by the fit; rectangle: the content's aspect.
+        assert_eq!(CardShape::Circle.fit_extent(fit), Vec2::<Pixels>::new(120.0, 120.0));
+        assert_eq!(CardShape::Semicircle.fit_extent(fit), Vec2::<Pixels>::new(200.0, 100.0));
+        assert_eq!(CardShape::Rectangle.fit_extent(fit), fit);
+        // Hexagon: 2R x sqrt(3)R - the height binds at 120.
+        let hex = CardShape::Hexagon.fit_extent(fit);
+        assert!((hex.y - 120.0).abs() < 1e-9);
+        assert!((hex.x - 120.0 / SQRT_3_OVER_2).abs() < 1e-9);
     }
 
     #[test]
