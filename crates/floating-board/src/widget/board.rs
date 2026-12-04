@@ -1637,10 +1637,20 @@ impl FloatingBoard {
         }
     }
 
-    /// Redraws the snap overlay (slot markers + ghost pose).
+    /// Redraws the snap overlay (slot markers + ghost pose). Also
+    /// keeps its visibility in sync with whether it has content at
+    /// all - every state change that could show or hide the markers
+    /// funnels through here, and a visible but idle `DrawingArea`
+    /// would cost a board-sized cairo node rasterization per frame.
     pub(crate) fn queue_slot_overlay(&self) {
         if let Some(area) = self.imp().slot_overlay.get() {
-            area.queue_draw();
+            // `group_overlay` only styles hulls drawn during an active snap
+            // drag - by itself it produces no overlay content.
+            let visible = self.imp().snap_drag.borrow().is_some() || self.imp().debug_colliders.get();
+            area.set_visible(visible);
+            if visible {
+                area.queue_draw();
+            }
         }
     }
 

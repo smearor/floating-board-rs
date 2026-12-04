@@ -220,10 +220,15 @@ impl ObjectImpl for FloatingBoardImpl {
 
         // Snap overlay: transparent layer drawing free-slot markers and
         // the ghost pose during a magnetic snap drag. Never a pick
-        // target - it must not steal input from the cards below.
+        // target - it must not steal input from the cards below. Starts
+        // hidden: `queue_slot_overlay` only unhides it while a snap
+        // drag or a debug/group overlay actually has content to draw -
+        // a permanently visible empty `DrawingArea` would still record
+        // and rasterize a board-sized cairo node every frame.
         let slot_overlay = gtk4::DrawingArea::new();
         slot_overlay.add_css_class(CLASS_SLOT_OVERLAY);
         slot_overlay.set_can_target(false);
+        slot_overlay.set_visible(false);
         slot_overlay.set_hexpand(true);
         slot_overlay.set_vexpand(true);
         {
