@@ -30,6 +30,7 @@ use smearor_commons_geometry::Vec2;
 /// mount as satellites instead.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize), serde(rename_all = "kebab-case"))]
+#[cfg_attr(feature = "async-graphql", derive(async_graphql::Enum))]
 pub enum CardShape {
     /// The classic rectangular card: header strip plus rectangular content.
     #[default]
