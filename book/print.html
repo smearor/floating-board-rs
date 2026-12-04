@@ -37,7 +37,7 @@
             const path_to_root = "";
             const default_light_theme = "coal";
             const default_dark_theme = "coal";
-            window.path_to_searchindex_js = "searchindex-bc5830d6.js";
+            window.path_to_searchindex_js = "searchindex-f580a42d.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-e98b4b20.js"></script>
@@ -572,20 +572,27 @@ sticky = false
 seat = { side = "bottom" }
 </code></pre>
 <h2 id="signals"><a class="header" href="#signals">Signals</a></h2>
-<p>Connect with <code>connect_closure</code> or the generated <code>connect_*</code> helpers:</p>
+<p>Every signal has a typed <code>connect_*</code> helper — <code>connect_closure</code> with
+a stringly-typed name works too, but the helpers keep the name in one
+place:</p>
 <pre><code class="language-rust ignore">// Aggregate channel — debounce your persistence here.
-board.connect_closure("geometry-changed", false,
-    gtk4::glib::closure_local!(move |board: FloatingBoard| {
-        save(board.layout_snapshot());
-    }),
-);
+board.connect_geometry_changed(|board: &amp;FloatingBoard| {
+    save(board.layout_snapshot());
+});
 
-// Per-card lifecycle.
-card.connect_closure("card-moved", false,
-    gtk4::glib::closure_local!(|card: floating_board::Card| {
-        println!("{} moved", card.id());
-    }),
-);</code></pre>
+// Board-side card lifecycle — every Card-carrying signal passes the
+// affected card.
+board.connect_card_removed(|_, card| {
+    println!("{} left the board", card.id());
+});
+
+// Per-card signals — the closure receives the card itself.
+card.connect_card_moved(|card| {
+    println!("{} moved", card.id());
+});</code></pre>
+<p>The helper name is the signal name (<code>"card-moved"</code> →
+<code>connect_card_moved</code>, <code>"geometry-changed"</code> → <code>connect_geometry_changed</code>);
+all return a <code>glib::SignalHandlerId</code> for later disconnection.</p>
 <div class="table-wrapper">
 <table>
 <thead>
@@ -607,6 +614,7 @@ card.connect_closure("card-moved", false,
 <tr><td><code>geometry-changed</code></td><td><code>FloatingBoard</code></td><td>aggregate: any geometry mutation</td></tr>
 <tr><td><code>group-formed</code></td><td><code>FloatingBoard</code></td><td><code>couple</code> created a group (carries the master’s <code>Card</code>)</td></tr>
 <tr><td><code>group-merged</code></td><td><code>FloatingBoard</code></td><td><code>couple</code> merged two groups (carries the surviving master’s <code>Card</code>)</td></tr>
+<tr><td><code>group-lock-changed</code></td><td><code>FloatingBoard</code></td><td><code>set_group_locked</code> toggled a group’s lock — once per member (carries the <code>Card</code>)</td></tr>
 <tr><td><code>group-split</code></td><td><code>FloatingBoard</code></td><td><code>decouple</code>/<code>remove_card</code> partitioned a group — once per resulting component (carries its master’s <code>Card</code>)</td></tr>
 </tbody>
 </table>
@@ -1785,21 +1793,17 @@ queries whatever it needs (<code>contacts()</code> data is not part of the
 signal). Emission happens after the sim borrows drop, so a handler may
 safely re-enter board APIs — <code>layout_snapshot</code>, <code>set_position</code>, even
 <code>add_card</code>.</p>
-<pre><code class="language-rust ignore">card.connect_closure("card-bumped", false,
-    gtk4::glib::closure_local!(|card: floating_board::Card| {
-        card.add_css_class("floating-card-bumped");
-        gtk4::glib::timeout_add_local_once(
-            std::time::Duration::from_millis(150),
-            move || card.remove_css_class("floating-card-bumped"),
-        );
-    }),
-);
+<pre><code class="language-rust ignore">card.connect_card_bumped(|card| {
+    card.add_css_class("floating-card-bumped");
+    gtk4::glib::timeout_add_local_once(
+        std::time::Duration::from_millis(150),
+        move || card.remove_css_class("floating-card-bumped"),
+    );
+});
 
-card.connect_closure("card-settled", false,
-    gtk4::glib::closure_local!(move |card: floating_board::Card| {
-        save(board.layout_snapshot());   // auto-persist on rest
-    }),
-);</code></pre>
+card.connect_card_settled(|card| {
+    save(board.layout_snapshot());   // auto-persist on rest
+});</code></pre>
 <h2 id="the-bump-flash-convention"><a class="header" href="#the-bump-flash-convention">The bump flash convention</a></h2>
 <p>The shipped stylesheet carries a dormant rule:</p>
 <pre><code class="language-css">.floating-card { transition: filter 180ms ease-out; }

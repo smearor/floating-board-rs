@@ -36,7 +36,7 @@
             const path_to_root = "../";
             const default_light_theme = "coal";
             const default_dark_theme = "coal";
-            window.path_to_searchindex_js = "../searchindex-bc5830d6.js";
+            window.path_to_searchindex_js = "../searchindex-f580a42d.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-e98b4b20.js"></script>
@@ -197,21 +197,17 @@ queries whatever it needs (<code>contacts()</code> data is not part of the
 signal). Emission happens after the sim borrows drop, so a handler may
 safely re-enter board APIs — <code>layout_snapshot</code>, <code>set_position</code>, even
 <code>add_card</code>.</p>
-<pre><code class="language-rust ignore">card.connect_closure("card-bumped", false,
-    gtk4::glib::closure_local!(|card: floating_board::Card| {
-        card.add_css_class("floating-card-bumped");
-        gtk4::glib::timeout_add_local_once(
-            std::time::Duration::from_millis(150),
-            move || card.remove_css_class("floating-card-bumped"),
-        );
-    }),
-);
+<pre><code class="language-rust ignore">card.connect_card_bumped(|card| {
+    card.add_css_class("floating-card-bumped");
+    gtk4::glib::timeout_add_local_once(
+        std::time::Duration::from_millis(150),
+        move || card.remove_css_class("floating-card-bumped"),
+    );
+});
 
-card.connect_closure("card-settled", false,
-    gtk4::glib::closure_local!(move |card: floating_board::Card| {
-        save(board.layout_snapshot());   // auto-persist on rest
-    }),
-);</code></pre>
+card.connect_card_settled(|card| {
+    save(board.layout_snapshot());   // auto-persist on rest
+});</code></pre>
 <h2 id="the-bump-flash-convention"><a class="header" href="#the-bump-flash-convention">The bump flash convention</a></h2>
 <p>The shipped stylesheet carries a dormant rule:</p>
 <pre><code class="language-css">.floating-card { transition: filter 180ms ease-out; }
