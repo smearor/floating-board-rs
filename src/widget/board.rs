@@ -108,6 +108,7 @@ use smearor_commons_layout::LayoutStrategy;
 use smearor_commons_layout::Seat;
 use smearor_commons_layout::View;
 use smearor_commons_layout::WorkspaceSize;
+use smearor_commons_physics::AngularVelocity;
 use smearor_commons_physics::Body;
 use smearor_commons_physics::Circle;
 use smearor_commons_physics::Collider;
@@ -118,6 +119,7 @@ use smearor_commons_physics::Mass;
 use smearor_commons_physics::Mobility;
 use smearor_commons_physics::MomentOfInertia;
 use smearor_commons_physics::Obb;
+use smearor_commons_physics::Velocity;
 use smearor_commons_physics::World;
 use smearor_commons_timing::FrameRate;
 use smearor_wrot_rotation::RotationControlHandler;
@@ -6269,7 +6271,7 @@ impl FloatingBoard {
     /// the sim enabled the value is stored but never consumed.
     ///
     /// Returns [`BoardError::UnknownCard`] for an id not on the board.
-    pub fn set_card_velocity(&self, id: &CardId, velocity: Option<Vec2<Pixels>>, spin: Option<Radians>) -> Result<(), BoardError> {
+    pub fn set_card_velocity(&self, id: &CardId, velocity: Option<Velocity<Pixels>>, spin: Option<AngularVelocity>) -> Result<(), BoardError> {
         let cards = self.imp().cards.borrow();
         let Some(entry) = cards.get(id) else {
             return Err(BoardError::UnknownCard(id.clone()));

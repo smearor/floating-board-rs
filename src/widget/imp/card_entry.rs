@@ -22,7 +22,9 @@ use smearor_commons_geometry::RotationRad;
 use smearor_commons_geometry::ScaleFactor as GeometryScaleFactor;
 use smearor_commons_geometry::Vec2;
 use smearor_commons_layout::Seat;
+use smearor_commons_physics::AngularVelocity;
 use smearor_commons_physics::BodyId;
+use smearor_commons_physics::Velocity;
 use smearor_wrot_rotation::RotationWidget;
 use std::cell::Cell;
 use std::cell::RefCell;
@@ -213,10 +215,10 @@ pub(crate) struct CardEntry {
     /// every tick instead of the position-teleport path - the velocity
     /// channel for external drivers. Pose authority stays with the sim,
     /// so collisions deflect the body and exchange real momentum.
-    pub sim_external_velocity: Cell<Option<Vec2<Pixels>>>,
+    pub sim_external_velocity: Cell<Option<Velocity<Pixels>>>,
     /// Angular half of the scripted drive channel - the reconcile
     /// asserts this spin on the dynamic body every tick while `Some`.
-    pub sim_external_spin: Cell<Option<Radians>>,
+    pub sim_external_spin: Cell<Option<AngularVelocity>>,
 }
 
 /// Smallest radial grab distance the resize drag accepts as its

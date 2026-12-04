@@ -52,6 +52,8 @@ use smearor_commons_geometry::RotationRad;
 use smearor_commons_geometry::Vec2;
 use smearor_commons_geometry::WidgetSizeExt;
 use smearor_commons_layout::Seat;
+use smearor_commons_physics::AngularVelocity;
+use smearor_commons_physics::Velocity;
 use tracing::debug;
 
 glib::wrapper! {
@@ -413,7 +415,7 @@ impl Card {
     /// value every tick while pose authority stays with the sim, so
     /// the card still collides and bounces for real. Pass `None` to
     /// release a channel.
-    pub fn set_velocity(&self, velocity: Option<Vec2<Pixels>>, spin: Option<Radians>) {
+    pub fn set_velocity(&self, velocity: Option<Velocity<Pixels>>, spin: Option<AngularVelocity>) {
         if let Some(board) = self.board() {
             let _ = board.set_card_velocity(&self.id(), velocity, spin);
         }
