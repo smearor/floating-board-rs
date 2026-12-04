@@ -31,6 +31,7 @@ use smearor_commons_geometry::Vec2;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize), serde(rename_all = "kebab-case"))]
 #[cfg_attr(feature = "async-graphql", derive(async_graphql::Enum))]
+#[cfg_attr(feature = "async-graphql", graphql(rename_items = "snake_case"))]
 pub enum CardShape {
     /// The classic rectangular card: header strip plus rectangular content.
     #[default]
