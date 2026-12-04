@@ -7,6 +7,7 @@ use crate::domain::CardPalette;
 use crate::domain::CardPosition;
 use crate::domain::CardShape;
 use crate::domain::DragHandle;
+use crate::domain::GroupContext;
 use crate::domain::ScaleFactor;
 use crate::domain::TurnDirection;
 use crate::l10n::l10n;
@@ -33,8 +34,14 @@ use gtk4::Buildable;
 use gtk4::ConstraintTarget;
 use gtk4::DrawingArea;
 use gtk4::Orientable;
+use gtk4::Orientation;
+use gtk4::Picture;
 use gtk4::Widget;
+use gtk4::cairo::ImageSurface;
 use gtk4::cairo::Region;
+use gtk4::gdk::Display;
+use gtk4::gdk::MemoryFormat;
+use gtk4::gdk::MemoryTexture;
 use gtk4::glib;
 use gtk4::prelude::BoxExt;
 use gtk4::prelude::ButtonExt;
@@ -44,7 +51,6 @@ use gtk4::prelude::WidgetExt;
 use gtk4::subclass::prelude::ObjectSubclassIsExt;
 use smearor_commons_geometry::Fraction;
 use smearor_commons_geometry::Pixels;
-use smearor_commons_geometry::Radians;
 use smearor_commons_geometry::Rect;
 use smearor_commons_geometry::Rotation;
 use smearor_commons_geometry::RotationDirection;
@@ -471,8 +477,8 @@ impl Card {
     /// The card's [`GroupContext`] - the flag bundle
     /// [`SlotCondition`]s evaluate against (`in_group`,
     /// `group_master`, `group_locked`).
-    pub(crate) fn group_context(&self) -> crate::domain::GroupContext {
-        crate::domain::GroupContext {
+    pub(crate) fn group_context(&self) -> GroupContext {
+        GroupContext {
             in_group: self.in_group(),
             group_master: self.is_group_master(),
             group_locked: self.is_group_locked(),
@@ -532,7 +538,7 @@ impl Card {
         let imp = self.imp();
         if let Some((class, provider)) = imp.palette.take() {
             self.remove_css_class(&class);
-            if let Some(display) = gtk4::gdk::Display::default() {
+            if let Some(display) = Display::default() {
                 gtk4::style_context_remove_provider_for_display(&display, &provider);
             }
         }
@@ -721,8 +727,8 @@ impl Card {
         let Some(layout) = self.layout_manager() else {
             return self.measure_size().1.to_f64().with_unit::<Pixels>();
         };
-        let (_, natural_width, ..) = layout.measure(self, gtk4::Orientation::Horizontal, -1);
-        let (_, natural_height, ..) = layout.measure(self, gtk4::Orientation::Vertical, -1);
+        let (_, natural_width, ..) = layout.measure(self, Orientation::Horizontal, -1);
+        let (_, natural_height, ..) = layout.measure(self, Orientation::Vertical, -1);
         Vec2::<(), f64>::new(f64::from(natural_width), f64::from(natural_height)).with_unit::<Pixels>()
     }
 
@@ -757,7 +763,7 @@ impl Card {
     /// content (a resize wants a re-rendered surface, not a stretch).
     /// The surface is consumed: `mask_silhouette` keeps it the only
     /// reference so its pixels can be read back for the texture.
-    pub fn set_masked_content(&self, surface: gtk4::cairo::ImageSurface) {
+    pub fn set_masked_content(&self, surface: ImageSurface) {
         let imp = self.imp();
         let Some(mut masked) = crate::widget::mask_silhouette(imp.shape.get(), imp.hole_ratio.get(), surface) else {
             return;
@@ -770,8 +776,8 @@ impl Card {
         // cairo `ARgb32` is premultiplied BGRA in memory on
         // little-endian - `B8g8r8a8Premultiplied` uploads it without a
         // swizzle.
-        let texture = gtk4::gdk::MemoryTexture::new(width, height, gtk4::gdk::MemoryFormat::B8g8r8a8Premultiplied, &bytes, stride);
-        let picture = gtk4::Picture::for_paintable(&texture);
+        let texture = MemoryTexture::new(width, height, MemoryFormat::B8g8r8a8Premultiplied, &bytes, stride);
+        let picture = Picture::for_paintable(&texture);
         picture.set_size_request(width, height);
         // The holder may measure a pixel under the request when the
         // shape's inscribed content extent truncates differently -
