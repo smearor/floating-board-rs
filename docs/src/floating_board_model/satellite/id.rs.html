@@ -7,8 +7,8 @@
 <a href=#7 id=7 data-nosnippet>7</a>/// Consumers assign meaningful keys (e.g. `"fold"`, `"palette"`) which
 <a href=#8 id=8 data-nosnippet>8</a>/// stay stable inside persisted layouts and key the resolver's
 <a href=#9 id=9 data-nosnippet>9</a>/// [`crate::SatellitePlacement`] results back to the satellite.
-<a href=#10 id=10 data-nosnippet>10</a></span><span class="attr">#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
-<a href=#11 id=11 data-nosnippet>11</a>#[cfg_attr(feature = <span class="string">"serde"</span>, derive(serde::Serialize, serde::Deserialize), serde(transparent))]
+<a href=#10 id=10 data-nosnippet>10</a></span><span class="attr">#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize)]
+<a href=#11 id=11 data-nosnippet>11</a>#[serde(transparent)]
 <a href=#12 id=12 data-nosnippet>12</a></span><span class="kw">pub struct </span>SatelliteId(String);
 <a href=#13 id=13 data-nosnippet>13</a>
 <a href=#14 id=14 data-nosnippet>14</a><span class="kw">impl </span>SatelliteId {
@@ -53,24 +53,26 @@
 <a href=#53 id=53 data-nosnippet>53</a>    </span>}
 <a href=#54 id=54 data-nosnippet>54</a>}
 <a href=#55 id=55 data-nosnippet>55</a>
-<a href=#56 id=56 data-nosnippet>56</a><span class="attr">#[cfg(test)]
-<a href=#57 id=57 data-nosnippet>57</a></span><span class="kw">mod </span>tests {
-<a href=#58 id=58 data-nosnippet>58</a>    <span class="kw">use super</span>::<span class="kw-2">*</span>;
-<a href=#59 id=59 data-nosnippet>59</a>
-<a href=#60 id=60 data-nosnippet>60</a>    <span class="attr">#[test]
-<a href=#61 id=61 data-nosnippet>61</a>    </span><span class="kw">fn </span>satellite_id_preserves_semantic_key() {
-<a href=#62 id=62 data-nosnippet>62</a>        <span class="kw">let </span>id = SatelliteId::new(<span class="string">"fold"</span>);
-<a href=#63 id=63 data-nosnippet>63</a>        <span class="macro">assert_eq!</span>(id.as_str(), <span class="string">"fold"</span>);
-<a href=#64 id=64 data-nosnippet>64</a>        <span class="macro">assert_eq!</span>(id.to_string(), <span class="string">"fold"</span>);
-<a href=#65 id=65 data-nosnippet>65</a>    }
-<a href=#66 id=66 data-nosnippet>66</a>
-<a href=#67 id=67 data-nosnippet>67</a>    <span class="attr">#[cfg(feature = <span class="string">"serde"</span>)]
-<a href=#68 id=68 data-nosnippet>68</a>    #[test]
-<a href=#69 id=69 data-nosnippet>69</a>    </span><span class="kw">fn </span>satellite_id_serializes_as_plain_string() {
-<a href=#70 id=70 data-nosnippet>70</a>        <span class="kw">let </span>id = SatelliteId::new(<span class="string">"fold"</span>);
-<a href=#71 id=71 data-nosnippet>71</a>        <span class="macro">assert_eq!</span>(serde_json::to_string(<span class="kw-2">&amp;</span>id).unwrap(), <span class="string">"\"fold\""</span>);
-<a href=#72 id=72 data-nosnippet>72</a>        <span class="kw">let </span>parsed: SatelliteId = serde_json::from_str(<span class="string">"\"palette\""</span>).unwrap();
-<a href=#73 id=73 data-nosnippet>73</a>        <span class="macro">assert_eq!</span>(parsed, SatelliteId::new(<span class="string">"palette"</span>));
-<a href=#74 id=74 data-nosnippet>74</a>    }
-<a href=#75 id=75 data-nosnippet>75</a>}
+<a href=#56 id=56 data-nosnippet>56</a><span class="attr">#[cfg(feature = <span class="string">"async-graphql"</span>)]
+<a href=#57 id=57 data-nosnippet>57</a></span><span class="macro">async_graphql::scalar!</span>(SatelliteId);
+<a href=#58 id=58 data-nosnippet>58</a>
+<a href=#59 id=59 data-nosnippet>59</a><span class="attr">#[cfg(test)]
+<a href=#60 id=60 data-nosnippet>60</a></span><span class="kw">mod </span>tests {
+<a href=#61 id=61 data-nosnippet>61</a>    <span class="kw">use super</span>::<span class="kw-2">*</span>;
+<a href=#62 id=62 data-nosnippet>62</a>
+<a href=#63 id=63 data-nosnippet>63</a>    <span class="attr">#[test]
+<a href=#64 id=64 data-nosnippet>64</a>    </span><span class="kw">fn </span>satellite_id_preserves_semantic_key() {
+<a href=#65 id=65 data-nosnippet>65</a>        <span class="kw">let </span>id = SatelliteId::new(<span class="string">"fold"</span>);
+<a href=#66 id=66 data-nosnippet>66</a>        <span class="macro">assert_eq!</span>(id.as_str(), <span class="string">"fold"</span>);
+<a href=#67 id=67 data-nosnippet>67</a>        <span class="macro">assert_eq!</span>(id.to_string(), <span class="string">"fold"</span>);
+<a href=#68 id=68 data-nosnippet>68</a>    }
+<a href=#69 id=69 data-nosnippet>69</a>
+<a href=#70 id=70 data-nosnippet>70</a>    <span class="attr">#[test]
+<a href=#71 id=71 data-nosnippet>71</a>    </span><span class="kw">fn </span>satellite_id_serializes_as_plain_string() {
+<a href=#72 id=72 data-nosnippet>72</a>        <span class="kw">let </span>id = SatelliteId::new(<span class="string">"fold"</span>);
+<a href=#73 id=73 data-nosnippet>73</a>        <span class="macro">assert_eq!</span>(serde_json::to_string(<span class="kw-2">&amp;</span>id).unwrap(), <span class="string">"\"fold\""</span>);
+<a href=#74 id=74 data-nosnippet>74</a>        <span class="kw">let </span>parsed: SatelliteId = serde_json::from_str(<span class="string">"\"palette\""</span>).unwrap();
+<a href=#75 id=75 data-nosnippet>75</a>        <span class="macro">assert_eq!</span>(parsed, SatelliteId::new(<span class="string">"palette"</span>));
+<a href=#76 id=76 data-nosnippet>76</a>    }
+<a href=#77 id=77 data-nosnippet>77</a>}
 </code></pre></div></section></main></body></html>

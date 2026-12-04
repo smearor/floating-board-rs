@@ -13,8 +13,8 @@
 <a href=#13 id=13 data-nosnippet>13</a>/// Anchors are resolved against the board bounds once the card's natural size
 <a href=#14 id=14 data-nosnippet>14</a>/// is known (first allocation). [`CardAnchor::Explicit`] bypasses resolution
 <a href=#15 id=15 data-nosnippet>15</a>/// and uses the given center position directly.
-<a href=#16 id=16 data-nosnippet>16</a></span><span class="attr">#[derive(Debug, Clone, Copy, PartialEq, Default)]
-<a href=#17 id=17 data-nosnippet>17</a>#[cfg_attr(feature = <span class="string">"serde"</span>, derive(serde::Serialize, serde::Deserialize), serde(rename_all = <span class="string">"kebab-case"</span>))]
+<a href=#16 id=16 data-nosnippet>16</a></span><span class="attr">#[derive(Debug, Clone, Copy, PartialEq, Default, serde::Serialize, serde::Deserialize)]
+<a href=#17 id=17 data-nosnippet>17</a>#[serde(rename_all = <span class="string">"kebab-case"</span>)]
 <a href=#18 id=18 data-nosnippet>18</a></span><span class="kw">pub enum </span>CardAnchor {
 <a href=#19 id=19 data-nosnippet>19</a>    <span class="doccomment">/// Top edge, horizontally flush left.
 <a href=#20 id=20 data-nosnippet>20</a>    </span>TopLeft,
@@ -77,49 +77,52 @@
 <a href=#77 id=77 data-nosnippet>77</a>    }
 <a href=#78 id=78 data-nosnippet>78</a>}
 <a href=#79 id=79 data-nosnippet>79</a>
-<a href=#80 id=80 data-nosnippet>80</a><span class="attr">#[cfg(test)]
-<a href=#81 id=81 data-nosnippet>81</a></span><span class="kw">mod </span>tests {
-<a href=#82 id=82 data-nosnippet>82</a>    <span class="kw">use super</span>::<span class="kw-2">*</span>;
-<a href=#83 id=83 data-nosnippet>83</a>
-<a href=#84 id=84 data-nosnippet>84</a>    <span class="attr">#[test]
-<a href=#85 id=85 data-nosnippet>85</a>    </span><span class="kw">fn </span>anchor_weights() {
-<a href=#86 id=86 data-nosnippet>86</a>        <span class="macro">assert_eq!</span>(CardAnchor::BottomRight.horizontal_weight(), <span class="prelude-val">Some</span>(<span class="number">1.0</span>));
-<a href=#87 id=87 data-nosnippet>87</a>        <span class="macro">assert_eq!</span>(CardAnchor::BottomRight.vertical_weight(), <span class="prelude-val">Some</span>(<span class="number">1.0</span>));
-<a href=#88 id=88 data-nosnippet>88</a>        <span class="macro">assert_eq!</span>(CardAnchor::Center.horizontal_weight(), <span class="prelude-val">Some</span>(<span class="number">0.5</span>));
-<a href=#89 id=89 data-nosnippet>89</a>        <span class="macro">assert_eq!</span>(CardAnchor::Explicit(CardPosition::from(Vec2::new(<span class="number">1.0</span>, <span class="number">2.0</span>))).horizontal_weight(), <span class="prelude-val">None</span>);
-<a href=#90 id=90 data-nosnippet>90</a>    }
-<a href=#91 id=91 data-nosnippet>91</a>
-<a href=#92 id=92 data-nosnippet>92</a>    <span class="kw">const </span>BOUNDS: Rect&lt;Pixels&gt; = Rect::from_xywh(<span class="number">0.0</span>, <span class="number">0.0</span>, <span class="number">1000.0</span>, <span class="number">800.0</span>);
-<a href=#93 id=93 data-nosnippet>93</a>
-<a href=#94 id=94 data-nosnippet>94</a>    <span class="attr">#[test]
-<a href=#95 id=95 data-nosnippet>95</a>    </span><span class="kw">fn </span>center_anchor_centers_card() {
-<a href=#96 id=96 data-nosnippet>96</a>        <span class="kw">let </span>position = CardAnchor::Center.resolve(<span class="kw-2">&amp;</span>BOUNDS, Vec2::new(<span class="number">200.0</span>, <span class="number">100.0</span>), ANCHOR_MARGIN);
-<a href=#97 id=97 data-nosnippet>97</a>        <span class="macro">assert_eq!</span>(position, CardPosition::from(Vec2::new(<span class="number">500.0</span>, <span class="number">400.0</span>)));
-<a href=#98 id=98 data-nosnippet>98</a>    }
-<a href=#99 id=99 data-nosnippet>99</a>
-<a href=#100 id=100 data-nosnippet>100</a>    <span class="attr">#[test]
-<a href=#101 id=101 data-nosnippet>101</a>    </span><span class="kw">fn </span>bottom_center_anchor_insets_from_bottom() {
-<a href=#102 id=102 data-nosnippet>102</a>        <span class="kw">let </span>position = CardAnchor::BottomCenter.resolve(<span class="kw-2">&amp;</span>BOUNDS, Vec2::new(<span class="number">200.0</span>, <span class="number">100.0</span>), ANCHOR_MARGIN);
-<a href=#103 id=103 data-nosnippet>103</a>        <span class="macro">assert_eq!</span>(position, CardPosition::from(Vec2::new(<span class="number">500.0</span>, <span class="number">800.0 </span>- ANCHOR_MARGIN.as_f64() - <span class="number">50.0</span>)));
-<a href=#104 id=104 data-nosnippet>104</a>    }
-<a href=#105 id=105 data-nosnippet>105</a>
-<a href=#106 id=106 data-nosnippet>106</a>    <span class="attr">#[test]
-<a href=#107 id=107 data-nosnippet>107</a>    </span><span class="kw">fn </span>top_left_anchor_insets_both_axes() {
-<a href=#108 id=108 data-nosnippet>108</a>        <span class="kw">let </span>position = CardAnchor::TopLeft.resolve(<span class="kw-2">&amp;</span>BOUNDS, Vec2::new(<span class="number">200.0</span>, <span class="number">100.0</span>), ANCHOR_MARGIN);
-<a href=#109 id=109 data-nosnippet>109</a>        <span class="macro">assert_eq!</span>(position, CardPosition::from(Vec2::new(ANCHOR_MARGIN.as_f64() + <span class="number">100.0</span>, ANCHOR_MARGIN.as_f64() + <span class="number">50.0</span>)));
-<a href=#110 id=110 data-nosnippet>110</a>    }
-<a href=#111 id=111 data-nosnippet>111</a>
-<a href=#112 id=112 data-nosnippet>112</a>    <span class="attr">#[test]
-<a href=#113 id=113 data-nosnippet>113</a>    </span><span class="kw">fn </span>explicit_anchor_passthrough() {
-<a href=#114 id=114 data-nosnippet>114</a>        <span class="kw">let </span>explicit = CardPosition::from(Vec2::new(<span class="number">123.0</span>, <span class="number">456.0</span>));
-<a href=#115 id=115 data-nosnippet>115</a>        <span class="macro">assert_eq!</span>(CardAnchor::Explicit(explicit).resolve(<span class="kw-2">&amp;</span>BOUNDS, Vec2::new(<span class="number">200.0</span>, <span class="number">100.0</span>), ANCHOR_MARGIN), explicit);
-<a href=#116 id=116 data-nosnippet>116</a>    }
-<a href=#117 id=117 data-nosnippet>117</a>
-<a href=#118 id=118 data-nosnippet>118</a>    <span class="attr">#[test]
-<a href=#119 id=119 data-nosnippet>119</a>    </span><span class="kw">fn </span>tiny_board_stays_inside() {
-<a href=#120 id=120 data-nosnippet>120</a>        <span class="kw">let </span>bounds = Rect::&lt;Pixels&gt;::from_xywh(<span class="number">0.0</span>, <span class="number">0.0</span>, <span class="number">100.0</span>, <span class="number">80.0</span>);
-<a href=#121 id=121 data-nosnippet>121</a>        <span class="kw">let </span>position = CardAnchor::BottomRight.resolve(<span class="kw-2">&amp;</span>bounds, Vec2::new(<span class="number">400.0</span>, <span class="number">300.0</span>), ANCHOR_MARGIN);
-<a href=#122 id=122 data-nosnippet>122</a>        <span class="macro">assert_eq!</span>(position, CardPosition::from(Vec2::new(ANCHOR_MARGIN.as_f64() + <span class="number">200.0</span>, ANCHOR_MARGIN.as_f64() + <span class="number">150.0</span>)));
-<a href=#123 id=123 data-nosnippet>123</a>    }
-<a href=#124 id=124 data-nosnippet>124</a>}
+<a href=#80 id=80 data-nosnippet>80</a><span class="attr">#[cfg(feature = <span class="string">"async-graphql"</span>)]
+<a href=#81 id=81 data-nosnippet>81</a></span><span class="macro">async_graphql::scalar!</span>(CardAnchor);
+<a href=#82 id=82 data-nosnippet>82</a>
+<a href=#83 id=83 data-nosnippet>83</a><span class="attr">#[cfg(test)]
+<a href=#84 id=84 data-nosnippet>84</a></span><span class="kw">mod </span>tests {
+<a href=#85 id=85 data-nosnippet>85</a>    <span class="kw">use super</span>::<span class="kw-2">*</span>;
+<a href=#86 id=86 data-nosnippet>86</a>
+<a href=#87 id=87 data-nosnippet>87</a>    <span class="attr">#[test]
+<a href=#88 id=88 data-nosnippet>88</a>    </span><span class="kw">fn </span>anchor_weights() {
+<a href=#89 id=89 data-nosnippet>89</a>        <span class="macro">assert_eq!</span>(CardAnchor::BottomRight.horizontal_weight(), <span class="prelude-val">Some</span>(<span class="number">1.0</span>));
+<a href=#90 id=90 data-nosnippet>90</a>        <span class="macro">assert_eq!</span>(CardAnchor::BottomRight.vertical_weight(), <span class="prelude-val">Some</span>(<span class="number">1.0</span>));
+<a href=#91 id=91 data-nosnippet>91</a>        <span class="macro">assert_eq!</span>(CardAnchor::Center.horizontal_weight(), <span class="prelude-val">Some</span>(<span class="number">0.5</span>));
+<a href=#92 id=92 data-nosnippet>92</a>        <span class="macro">assert_eq!</span>(CardAnchor::Explicit(CardPosition::from(Vec2::new(<span class="number">1.0</span>, <span class="number">2.0</span>))).horizontal_weight(), <span class="prelude-val">None</span>);
+<a href=#93 id=93 data-nosnippet>93</a>    }
+<a href=#94 id=94 data-nosnippet>94</a>
+<a href=#95 id=95 data-nosnippet>95</a>    <span class="kw">const </span>BOUNDS: Rect&lt;Pixels&gt; = Rect::from_xywh(<span class="number">0.0</span>, <span class="number">0.0</span>, <span class="number">1000.0</span>, <span class="number">800.0</span>);
+<a href=#96 id=96 data-nosnippet>96</a>
+<a href=#97 id=97 data-nosnippet>97</a>    <span class="attr">#[test]
+<a href=#98 id=98 data-nosnippet>98</a>    </span><span class="kw">fn </span>center_anchor_centers_card() {
+<a href=#99 id=99 data-nosnippet>99</a>        <span class="kw">let </span>position = CardAnchor::Center.resolve(<span class="kw-2">&amp;</span>BOUNDS, Vec2::new(<span class="number">200.0</span>, <span class="number">100.0</span>), ANCHOR_MARGIN);
+<a href=#100 id=100 data-nosnippet>100</a>        <span class="macro">assert_eq!</span>(position, CardPosition::from(Vec2::new(<span class="number">500.0</span>, <span class="number">400.0</span>)));
+<a href=#101 id=101 data-nosnippet>101</a>    }
+<a href=#102 id=102 data-nosnippet>102</a>
+<a href=#103 id=103 data-nosnippet>103</a>    <span class="attr">#[test]
+<a href=#104 id=104 data-nosnippet>104</a>    </span><span class="kw">fn </span>bottom_center_anchor_insets_from_bottom() {
+<a href=#105 id=105 data-nosnippet>105</a>        <span class="kw">let </span>position = CardAnchor::BottomCenter.resolve(<span class="kw-2">&amp;</span>BOUNDS, Vec2::new(<span class="number">200.0</span>, <span class="number">100.0</span>), ANCHOR_MARGIN);
+<a href=#106 id=106 data-nosnippet>106</a>        <span class="macro">assert_eq!</span>(position, CardPosition::from(Vec2::new(<span class="number">500.0</span>, <span class="number">800.0 </span>- ANCHOR_MARGIN.as_f64() - <span class="number">50.0</span>)));
+<a href=#107 id=107 data-nosnippet>107</a>    }
+<a href=#108 id=108 data-nosnippet>108</a>
+<a href=#109 id=109 data-nosnippet>109</a>    <span class="attr">#[test]
+<a href=#110 id=110 data-nosnippet>110</a>    </span><span class="kw">fn </span>top_left_anchor_insets_both_axes() {
+<a href=#111 id=111 data-nosnippet>111</a>        <span class="kw">let </span>position = CardAnchor::TopLeft.resolve(<span class="kw-2">&amp;</span>BOUNDS, Vec2::new(<span class="number">200.0</span>, <span class="number">100.0</span>), ANCHOR_MARGIN);
+<a href=#112 id=112 data-nosnippet>112</a>        <span class="macro">assert_eq!</span>(position, CardPosition::from(Vec2::new(ANCHOR_MARGIN.as_f64() + <span class="number">100.0</span>, ANCHOR_MARGIN.as_f64() + <span class="number">50.0</span>)));
+<a href=#113 id=113 data-nosnippet>113</a>    }
+<a href=#114 id=114 data-nosnippet>114</a>
+<a href=#115 id=115 data-nosnippet>115</a>    <span class="attr">#[test]
+<a href=#116 id=116 data-nosnippet>116</a>    </span><span class="kw">fn </span>explicit_anchor_passthrough() {
+<a href=#117 id=117 data-nosnippet>117</a>        <span class="kw">let </span>explicit = CardPosition::from(Vec2::new(<span class="number">123.0</span>, <span class="number">456.0</span>));
+<a href=#118 id=118 data-nosnippet>118</a>        <span class="macro">assert_eq!</span>(CardAnchor::Explicit(explicit).resolve(<span class="kw-2">&amp;</span>BOUNDS, Vec2::new(<span class="number">200.0</span>, <span class="number">100.0</span>), ANCHOR_MARGIN), explicit);
+<a href=#119 id=119 data-nosnippet>119</a>    }
+<a href=#120 id=120 data-nosnippet>120</a>
+<a href=#121 id=121 data-nosnippet>121</a>    <span class="attr">#[test]
+<a href=#122 id=122 data-nosnippet>122</a>    </span><span class="kw">fn </span>tiny_board_stays_inside() {
+<a href=#123 id=123 data-nosnippet>123</a>        <span class="kw">let </span>bounds = Rect::&lt;Pixels&gt;::from_xywh(<span class="number">0.0</span>, <span class="number">0.0</span>, <span class="number">100.0</span>, <span class="number">80.0</span>);
+<a href=#124 id=124 data-nosnippet>124</a>        <span class="kw">let </span>position = CardAnchor::BottomRight.resolve(<span class="kw-2">&amp;</span>bounds, Vec2::new(<span class="number">400.0</span>, <span class="number">300.0</span>), ANCHOR_MARGIN);
+<a href=#125 id=125 data-nosnippet>125</a>        <span class="macro">assert_eq!</span>(position, CardPosition::from(Vec2::new(ANCHOR_MARGIN.as_f64() + <span class="number">200.0</span>, ANCHOR_MARGIN.as_f64() + <span class="number">150.0</span>)));
+<a href=#126 id=126 data-nosnippet>126</a>    }
+<a href=#127 id=127 data-nosnippet>127</a>}
 </code></pre></div></section></main></body></html>

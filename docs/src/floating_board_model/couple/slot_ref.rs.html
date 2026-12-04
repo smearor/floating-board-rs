@@ -3,12 +3,13 @@
 <a href=#3 id=3 data-nosnippet>3</a>
 <a href=#4 id=4 data-nosnippet>4</a><span class="doccomment">/// One endpoint of a [`Link`](crate::Link): a card plus the index
 <a href=#5 id=5 data-nosnippet>5</a>/// into its [`CardConfig::slots`](crate::widget::CardConfig::slots).
-<a href=#6 id=6 data-nosnippet>6</a></span><span class="attr">#[derive(Debug, Clone, PartialEq, Eq)]
-<a href=#7 id=7 data-nosnippet>7</a>#[cfg_attr(feature = <span class="string">"serde"</span>, derive(serde::Serialize, serde::Deserialize))]
-<a href=#8 id=8 data-nosnippet>8</a></span><span class="kw">pub struct </span>SlotRef {
-<a href=#9 id=9 data-nosnippet>9</a>    <span class="doccomment">/// The card the slot belongs to.
-<a href=#10 id=10 data-nosnippet>10</a>    </span><span class="kw">pub </span>card: CardId,
-<a href=#11 id=11 data-nosnippet>11</a>    <span class="doccomment">/// Index into the card's slot list.
-<a href=#12 id=12 data-nosnippet>12</a>    </span><span class="kw">pub </span>slot: SlotIndex,
-<a href=#13 id=13 data-nosnippet>13</a>}
+<a href=#6 id=6 data-nosnippet>6</a></span><span class="attr">#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+<a href=#7 id=7 data-nosnippet>7</a>#[cfg_attr(feature = <span class="string">"async-graphql"</span>, derive(async_graphql::SimpleObject, async_graphql::InputObject))]
+<a href=#8 id=8 data-nosnippet>8</a>#[cfg_attr(feature = <span class="string">"async-graphql"</span>, graphql(input_name = <span class="string">"SlotRefInput"</span>))]
+<a href=#9 id=9 data-nosnippet>9</a></span><span class="kw">pub struct </span>SlotRef {
+<a href=#10 id=10 data-nosnippet>10</a>    <span class="doccomment">/// The card the slot belongs to.
+<a href=#11 id=11 data-nosnippet>11</a>    </span><span class="kw">pub </span>card: CardId,
+<a href=#12 id=12 data-nosnippet>12</a>    <span class="doccomment">/// Index into the card's slot list.
+<a href=#13 id=13 data-nosnippet>13</a>    </span><span class="kw">pub </span>slot: SlotIndex,
+<a href=#14 id=14 data-nosnippet>14</a>}
 </code></pre></div></section></main></body></html>

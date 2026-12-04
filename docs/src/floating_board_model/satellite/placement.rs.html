@@ -4,33 +4,34 @@
 <a href=#4 id=4 data-nosnippet>4</a><span class="doccomment">/// Resolved placement of one satellite in workspace coordinates -
 <a href=#5 id=5 data-nosnippet>5</a>/// the resolver's answer for [`crate::SatelliteItem`], applied
 <a href=#6 id=6 data-nosnippet>6</a>/// to the satellite's transform stack exactly like a card geometry.
-<a href=#7 id=7 data-nosnippet>7</a></span><span class="attr">#[derive(Debug, Clone, PartialEq)]
-<a href=#8 id=8 data-nosnippet>8</a>#[cfg_attr(feature = <span class="string">"serde"</span>, derive(serde::Serialize, serde::Deserialize))]
-<a href=#9 id=9 data-nosnippet>9</a></span><span class="kw">pub struct </span>SatellitePlacement {
-<a href=#10 id=10 data-nosnippet>10</a>    <span class="doccomment">/// Which satellite this placement answers.
-<a href=#11 id=11 data-nosnippet>11</a>    </span><span class="kw">pub </span>id: SatelliteId,
-<a href=#12 id=12 data-nosnippet>12</a>    <span class="doccomment">/// Target transform - same unit as [`CardGeometry`]
-<a href=#13 id=13 data-nosnippet>13</a>    /// (position + rotation + scale).
-<a href=#14 id=14 data-nosnippet>14</a>    </span><span class="kw">pub </span>geometry: CardGeometry,
-<a href=#15 id=15 data-nosnippet>15</a>}
-<a href=#16 id=16 data-nosnippet>16</a>
-<a href=#17 id=17 data-nosnippet>17</a><span class="attr">#[cfg(test)]
-<a href=#18 id=18 data-nosnippet>18</a></span><span class="kw">mod </span>tests {
-<a href=#19 id=19 data-nosnippet>19</a>    <span class="kw">use super</span>::<span class="kw-2">*</span>;
-<a href=#20 id=20 data-nosnippet>20</a>    <span class="kw">use </span><span class="kw">crate</span>::CardPosition;
-<a href=#21 id=21 data-nosnippet>21</a>    <span class="kw">use </span>smearor_commons_geometry::Pixels;
-<a href=#22 id=22 data-nosnippet>22</a>    <span class="kw">use </span>smearor_commons_geometry::Vec2;
-<a href=#23 id=23 data-nosnippet>23</a>
-<a href=#24 id=24 data-nosnippet>24</a>    <span class="attr">#[test]
-<a href=#25 id=25 data-nosnippet>25</a>    </span><span class="kw">fn </span>placement_carries_id_and_geometry() {
-<a href=#26 id=26 data-nosnippet>26</a>        <span class="kw">let </span>placement = SatellitePlacement {
-<a href=#27 id=27 data-nosnippet>27</a>            id: SatelliteId::new(<span class="string">"fold"</span>),
-<a href=#28 id=28 data-nosnippet>28</a>            geometry: CardGeometry {
-<a href=#29 id=29 data-nosnippet>29</a>                position: CardPosition::new(Vec2::&lt;Pixels&gt;::new(<span class="number">10.0</span>, <span class="number">20.0</span>)),
-<a href=#30 id=30 data-nosnippet>30</a>                ..Default::default()
-<a href=#31 id=31 data-nosnippet>31</a>            },
-<a href=#32 id=32 data-nosnippet>32</a>        };
-<a href=#33 id=33 data-nosnippet>33</a>        <span class="macro">assert_eq!</span>(placement.id.as_str(), <span class="string">"fold"</span>);
-<a href=#34 id=34 data-nosnippet>34</a>    }
-<a href=#35 id=35 data-nosnippet>35</a>}
+<a href=#7 id=7 data-nosnippet>7</a></span><span class="attr">#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+<a href=#8 id=8 data-nosnippet>8</a>#[cfg_attr(feature = <span class="string">"async-graphql"</span>, derive(async_graphql::SimpleObject, async_graphql::InputObject))]
+<a href=#9 id=9 data-nosnippet>9</a>#[cfg_attr(feature = <span class="string">"async-graphql"</span>, graphql(input_name = <span class="string">"SatellitePlacementInput"</span>))]
+<a href=#10 id=10 data-nosnippet>10</a></span><span class="kw">pub struct </span>SatellitePlacement {
+<a href=#11 id=11 data-nosnippet>11</a>    <span class="doccomment">/// Which satellite this placement answers.
+<a href=#12 id=12 data-nosnippet>12</a>    </span><span class="kw">pub </span>id: SatelliteId,
+<a href=#13 id=13 data-nosnippet>13</a>    <span class="doccomment">/// Target transform - same unit as [`CardGeometry`]
+<a href=#14 id=14 data-nosnippet>14</a>    /// (position + rotation + scale).
+<a href=#15 id=15 data-nosnippet>15</a>    </span><span class="kw">pub </span>geometry: CardGeometry,
+<a href=#16 id=16 data-nosnippet>16</a>}
+<a href=#17 id=17 data-nosnippet>17</a>
+<a href=#18 id=18 data-nosnippet>18</a><span class="attr">#[cfg(test)]
+<a href=#19 id=19 data-nosnippet>19</a></span><span class="kw">mod </span>tests {
+<a href=#20 id=20 data-nosnippet>20</a>    <span class="kw">use super</span>::<span class="kw-2">*</span>;
+<a href=#21 id=21 data-nosnippet>21</a>    <span class="kw">use </span><span class="kw">crate</span>::CardPosition;
+<a href=#22 id=22 data-nosnippet>22</a>    <span class="kw">use </span>smearor_commons_geometry::Pixels;
+<a href=#23 id=23 data-nosnippet>23</a>    <span class="kw">use </span>smearor_commons_geometry::Vec2;
+<a href=#24 id=24 data-nosnippet>24</a>
+<a href=#25 id=25 data-nosnippet>25</a>    <span class="attr">#[test]
+<a href=#26 id=26 data-nosnippet>26</a>    </span><span class="kw">fn </span>placement_carries_id_and_geometry() {
+<a href=#27 id=27 data-nosnippet>27</a>        <span class="kw">let </span>placement = SatellitePlacement {
+<a href=#28 id=28 data-nosnippet>28</a>            id: SatelliteId::new(<span class="string">"fold"</span>),
+<a href=#29 id=29 data-nosnippet>29</a>            geometry: CardGeometry {
+<a href=#30 id=30 data-nosnippet>30</a>                position: CardPosition::new(Vec2::&lt;Pixels&gt;::new(<span class="number">10.0</span>, <span class="number">20.0</span>)),
+<a href=#31 id=31 data-nosnippet>31</a>                ..Default::default()
+<a href=#32 id=32 data-nosnippet>32</a>            },
+<a href=#33 id=33 data-nosnippet>33</a>        };
+<a href=#34 id=34 data-nosnippet>34</a>        <span class="macro">assert_eq!</span>(placement.id.as_str(), <span class="string">"fold"</span>);
+<a href=#35 id=35 data-nosnippet>35</a>    }
+<a href=#36 id=36 data-nosnippet>36</a>}
 </code></pre></div></section></main></body></html>

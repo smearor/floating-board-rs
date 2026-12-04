@@ -6,8 +6,8 @@
 <a href=#6 id=6 data-nosnippet>6</a>///
 <a href=#7 id=7 data-nosnippet>7</a>/// The newtype keeps slot addresses distinct from plain counters at the
 <a href=#8 id=8 data-nosnippet>8</a>/// type level - matching `CardId`/`LinkId`/`CardGroupId`.
-<a href=#9 id=9 data-nosnippet>9</a></span><span class="attr">#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-<a href=#10 id=10 data-nosnippet>10</a>#[cfg_attr(feature = <span class="string">"serde"</span>, derive(serde::Serialize, serde::Deserialize), serde(transparent))]
+<a href=#9 id=9 data-nosnippet>9</a></span><span class="attr">#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize)]
+<a href=#10 id=10 data-nosnippet>10</a>#[serde(transparent)]
 <a href=#11 id=11 data-nosnippet>11</a></span><span class="kw">pub struct </span>SlotIndex(<span class="kw">pub </span>usize);
 <a href=#12 id=12 data-nosnippet>12</a>
 <a href=#13 id=13 data-nosnippet>13</a><span class="kw">impl </span>SlotIndex {
@@ -33,4 +33,7 @@
 <a href=#33 id=33 data-nosnippet>33</a>        <span class="macro">write!</span>(formatter, <span class="string">"{}"</span>, <span class="self">self</span>.<span class="number">0</span>)
 <a href=#34 id=34 data-nosnippet>34</a>    }
 <a href=#35 id=35 data-nosnippet>35</a>}
+<a href=#36 id=36 data-nosnippet>36</a>
+<a href=#37 id=37 data-nosnippet>37</a><span class="attr">#[cfg(feature = <span class="string">"async-graphql"</span>)]
+<a href=#38 id=38 data-nosnippet>38</a></span><span class="macro">async_graphql::scalar!</span>(SlotIndex);
 </code></pre></div></section></main></body></html>

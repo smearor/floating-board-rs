@@ -9,22 +9,23 @@
 <a href=#9 id=9 data-nosnippet>9</a>/// The widget layer builds items from the satellite configs with the
 <a href=#10 id=10 data-nosnippet>10</a>/// widget's natural size - keeping the resolver GTK-free.
 <a href=#11 id=11 data-nosnippet>11</a></span><span class="attr">#[derive(Debug, Clone, PartialEq)]
-<a href=#12 id=12 data-nosnippet>12</a></span><span class="kw">pub struct </span>SatelliteItem {
-<a href=#13 id=13 data-nosnippet>13</a>    <span class="doccomment">/// Stable id of the satellite this item places.
-<a href=#14 id=14 data-nosnippet>14</a>    </span><span class="kw">pub </span>id: SatelliteId,
-<a href=#15 id=15 data-nosnippet>15</a>    <span class="doccomment">/// Measured natural size (width x height) in `Pixels`.
-<a href=#16 id=16 data-nosnippet>16</a>    </span><span class="kw">pub </span>size: Vec2&lt;Pixels&gt;,
-<a href=#17 id=17 data-nosnippet>17</a>    <span class="doccomment">/// Fixed anchor angle honored by `SatelliteDistribution::Anchored`
-<a href=#18 id=18 data-nosnippet>18</a>    /// (a `QuarterTurn` anchor is `Rotation::QuarterTurn(..)`); `None`
-<a href=#19 id=19 data-nosnippet>19</a>    /// = flexible item distributed by the layout. Radial-matter -
-<a href=#20 id=20 data-nosnippet>20</a>    /// ignored by the sidebar path.
-<a href=#21 id=21 data-nosnippet>21</a>    </span><span class="kw">pub </span>anchor: <span class="prelude-ty">Option</span>&lt;Rotation&gt;,
-<a href=#22 id=22 data-nosnippet>22</a>}
-<a href=#23 id=23 data-nosnippet>23</a>
-<a href=#24 id=24 data-nosnippet>24</a><span class="kw">impl </span>SatelliteItem {
-<a href=#25 id=25 data-nosnippet>25</a>    <span class="doccomment">/// A flexible item (no fixed anchor) of the measured `size`.
-<a href=#26 id=26 data-nosnippet>26</a>    </span><span class="kw">pub fn </span>new(id: SatelliteId, size: Vec2&lt;Pixels&gt;) -&gt; <span class="self">Self </span>{
-<a href=#27 id=27 data-nosnippet>27</a>        <span class="self">Self </span>{ id, size, anchor: <span class="prelude-val">None </span>}
-<a href=#28 id=28 data-nosnippet>28</a>    }
-<a href=#29 id=29 data-nosnippet>29</a>}
+<a href=#12 id=12 data-nosnippet>12</a>#[cfg_attr(feature = <span class="string">"async-graphql"</span>, derive(async_graphql::SimpleObject))]
+<a href=#13 id=13 data-nosnippet>13</a></span><span class="kw">pub struct </span>SatelliteItem {
+<a href=#14 id=14 data-nosnippet>14</a>    <span class="doccomment">/// Stable id of the satellite this item places.
+<a href=#15 id=15 data-nosnippet>15</a>    </span><span class="kw">pub </span>id: SatelliteId,
+<a href=#16 id=16 data-nosnippet>16</a>    <span class="doccomment">/// Measured natural size (width x height) in `Pixels`.
+<a href=#17 id=17 data-nosnippet>17</a>    </span><span class="kw">pub </span>size: Vec2&lt;Pixels&gt;,
+<a href=#18 id=18 data-nosnippet>18</a>    <span class="doccomment">/// Fixed anchor angle honored by `SatelliteDistribution::Anchored`
+<a href=#19 id=19 data-nosnippet>19</a>    /// (a `QuarterTurn` anchor is `Rotation::QuarterTurn(..)`); `None`
+<a href=#20 id=20 data-nosnippet>20</a>    /// = flexible item distributed by the layout. Radial-matter -
+<a href=#21 id=21 data-nosnippet>21</a>    /// ignored by the sidebar path.
+<a href=#22 id=22 data-nosnippet>22</a>    </span><span class="kw">pub </span>anchor: <span class="prelude-ty">Option</span>&lt;Rotation&gt;,
+<a href=#23 id=23 data-nosnippet>23</a>}
+<a href=#24 id=24 data-nosnippet>24</a>
+<a href=#25 id=25 data-nosnippet>25</a><span class="kw">impl </span>SatelliteItem {
+<a href=#26 id=26 data-nosnippet>26</a>    <span class="doccomment">/// A flexible item (no fixed anchor) of the measured `size`.
+<a href=#27 id=27 data-nosnippet>27</a>    </span><span class="kw">pub fn </span>new(id: SatelliteId, size: Vec2&lt;Pixels&gt;) -&gt; <span class="self">Self </span>{
+<a href=#28 id=28 data-nosnippet>28</a>        <span class="self">Self </span>{ id, size, anchor: <span class="prelude-val">None </span>}
+<a href=#29 id=29 data-nosnippet>29</a>    }
+<a href=#30 id=30 data-nosnippet>30</a>}
 </code></pre></div></section></main></body></html>

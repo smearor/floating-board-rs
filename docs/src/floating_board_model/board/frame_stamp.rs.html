@@ -4,29 +4,31 @@
 <a href=#4 id=4 data-nosnippet>4</a>/// `gdk::FrameClock::frame_time` reports. The newtype keeps the
 <a href=#5 id=5 data-nosnippet>5</a>/// wrapped `i64` honest at the type level: sim code derives `dt`
 <a href=#6 id=6 data-nosnippet>6</a>/// from the delta of two stamps and treats `0` as "no tick yet".
-<a href=#7 id=7 data-nosnippet>7</a></span><span class="attr">#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-<a href=#8 id=8 data-nosnippet>8</a>#[cfg_attr(feature = <span class="string">"serde"</span>, derive(serde::Serialize, serde::Deserialize))]
-<a href=#9 id=9 data-nosnippet>9</a></span><span class="kw">pub struct </span>FrameStamp(<span class="kw">pub </span>i64);
-<a href=#10 id=10 data-nosnippet>10</a>
-<a href=#11 id=11 data-nosnippet>11</a><span class="kw">impl </span>FrameStamp {
-<a href=#12 id=12 data-nosnippet>12</a>    <span class="doccomment">/// No frame has run yet - the initial stamp.
-<a href=#13 id=13 data-nosnippet>13</a>    </span><span class="kw">pub const </span>ZERO: <span class="self">Self </span>= <span class="self">Self</span>(<span class="number">0</span>);
-<a href=#14 id=14 data-nosnippet>14</a>
-<a href=#15 id=15 data-nosnippet>15</a>    <span class="doccomment">/// Wraps a `frame_clock.frame_time()` value.
-<a href=#16 id=16 data-nosnippet>16</a>    </span><span class="kw">pub const fn </span>new(micros: i64) -&gt; <span class="self">Self </span>{
-<a href=#17 id=17 data-nosnippet>17</a>        <span class="self">Self</span>(micros)
-<a href=#18 id=18 data-nosnippet>18</a>    }
-<a href=#19 id=19 data-nosnippet>19</a>
-<a href=#20 id=20 data-nosnippet>20</a>    <span class="doccomment">/// The raw microseconds.
-<a href=#21 id=21 data-nosnippet>21</a>    </span><span class="kw">pub const fn </span>as_i64(<span class="self">self</span>) -&gt; i64 {
-<a href=#22 id=22 data-nosnippet>22</a>        <span class="self">self</span>.<span class="number">0
-<a href=#23 id=23 data-nosnippet>23</a>    </span>}
-<a href=#24 id=24 data-nosnippet>24</a>
-<a href=#25 id=25 data-nosnippet>25</a>    <span class="doccomment">/// The delta to an earlier stamp clamped to `0..=max` - negative
-<a href=#26 id=26 data-nosnippet>26</a>    /// deltas (clock adjustments, wraps) collapse to zero.
-<a href=#27 id=27 data-nosnippet>27</a>    </span><span class="kw">pub fn </span>duration_since(<span class="self">self</span>, earlier: FrameStamp, max: Duration) -&gt; Duration {
-<a href=#28 id=28 data-nosnippet>28</a>        <span class="kw">let </span>delta = (<span class="self">self</span>.<span class="number">0 </span>- earlier.<span class="number">0</span>).clamp(<span class="number">0</span>, i64::try_from(max.as_micros()).unwrap_or(i64::MAX));
-<a href=#29 id=29 data-nosnippet>29</a>        Duration::from_micros(u64::try_from(delta).unwrap_or(<span class="number">0</span>))
-<a href=#30 id=30 data-nosnippet>30</a>    }
-<a href=#31 id=31 data-nosnippet>31</a>}
+<a href=#7 id=7 data-nosnippet>7</a></span><span class="attr">#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
+<a href=#8 id=8 data-nosnippet>8</a></span><span class="kw">pub struct </span>FrameStamp(<span class="kw">pub </span>i64);
+<a href=#9 id=9 data-nosnippet>9</a>
+<a href=#10 id=10 data-nosnippet>10</a><span class="kw">impl </span>FrameStamp {
+<a href=#11 id=11 data-nosnippet>11</a>    <span class="doccomment">/// No frame has run yet - the initial stamp.
+<a href=#12 id=12 data-nosnippet>12</a>    </span><span class="kw">pub const </span>ZERO: <span class="self">Self </span>= <span class="self">Self</span>(<span class="number">0</span>);
+<a href=#13 id=13 data-nosnippet>13</a>
+<a href=#14 id=14 data-nosnippet>14</a>    <span class="doccomment">/// Wraps a `frame_clock.frame_time()` value.
+<a href=#15 id=15 data-nosnippet>15</a>    </span><span class="kw">pub const fn </span>new(micros: i64) -&gt; <span class="self">Self </span>{
+<a href=#16 id=16 data-nosnippet>16</a>        <span class="self">Self</span>(micros)
+<a href=#17 id=17 data-nosnippet>17</a>    }
+<a href=#18 id=18 data-nosnippet>18</a>
+<a href=#19 id=19 data-nosnippet>19</a>    <span class="doccomment">/// The raw microseconds.
+<a href=#20 id=20 data-nosnippet>20</a>    </span><span class="kw">pub const fn </span>as_i64(<span class="self">self</span>) -&gt; i64 {
+<a href=#21 id=21 data-nosnippet>21</a>        <span class="self">self</span>.<span class="number">0
+<a href=#22 id=22 data-nosnippet>22</a>    </span>}
+<a href=#23 id=23 data-nosnippet>23</a>
+<a href=#24 id=24 data-nosnippet>24</a>    <span class="doccomment">/// The delta to an earlier stamp clamped to `0..=max` - negative
+<a href=#25 id=25 data-nosnippet>25</a>    /// deltas (clock adjustments, wraps) collapse to zero.
+<a href=#26 id=26 data-nosnippet>26</a>    </span><span class="kw">pub fn </span>duration_since(<span class="self">self</span>, earlier: FrameStamp, max: Duration) -&gt; Duration {
+<a href=#27 id=27 data-nosnippet>27</a>        <span class="kw">let </span>delta = (<span class="self">self</span>.<span class="number">0 </span>- earlier.<span class="number">0</span>).clamp(<span class="number">0</span>, i64::try_from(max.as_micros()).unwrap_or(i64::MAX));
+<a href=#28 id=28 data-nosnippet>28</a>        Duration::from_micros(u64::try_from(delta).unwrap_or(<span class="number">0</span>))
+<a href=#29 id=29 data-nosnippet>29</a>    }
+<a href=#30 id=30 data-nosnippet>30</a>}
+<a href=#31 id=31 data-nosnippet>31</a>
+<a href=#32 id=32 data-nosnippet>32</a><span class="attr">#[cfg(feature = <span class="string">"async-graphql"</span>)]
+<a href=#33 id=33 data-nosnippet>33</a></span><span class="macro">async_graphql::scalar!</span>(FrameStamp);
 </code></pre></div></section></main></body></html>

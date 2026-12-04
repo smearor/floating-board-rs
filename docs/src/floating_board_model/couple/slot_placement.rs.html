@@ -4,8 +4,8 @@
 <a href=#4 id=4 data-nosnippet>4</a>
 <a href=#5 id=5 data-nosnippet>5</a><span class="doccomment">/// Where a [`SlotConfig`](crate::SlotConfig) anchors on its card's
 <a href=#6 id=6 data-nosnippet>6</a>/// silhouette, in the card's unscaled local frame (origin = card center).
-<a href=#7 id=7 data-nosnippet>7</a></span><span class="attr">#[derive(Debug, Clone, Copy, PartialEq)]
-<a href=#8 id=8 data-nosnippet>8</a>#[cfg_attr(feature = <span class="string">"serde"</span>, derive(serde::Serialize, serde::Deserialize), serde(rename_all = <span class="string">"kebab-case"</span>))]
+<a href=#7 id=7 data-nosnippet>7</a></span><span class="attr">#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+<a href=#8 id=8 data-nosnippet>8</a>#[serde(rename_all = <span class="string">"kebab-case"</span>)]
 <a href=#9 id=9 data-nosnippet>9</a></span><span class="kw">pub enum </span>SlotPlacement {
 <a href=#10 id=10 data-nosnippet>10</a>    <span class="doccomment">/// Midpoint of the shape's `n`-th edge. `Rectangle` counts 4 edges
 <a href=#11 id=11 data-nosnippet>11</a>    /// clockwise starting at the top, `Hexagon` 6, `Octagon` 8 and
@@ -25,4 +25,7 @@
 <a href=#25 id=25 data-nosnippet>25</a>        </span>normal: RotationRad,
 <a href=#26 id=26 data-nosnippet>26</a>    },
 <a href=#27 id=27 data-nosnippet>27</a>}
+<a href=#28 id=28 data-nosnippet>28</a>
+<a href=#29 id=29 data-nosnippet>29</a><span class="attr">#[cfg(feature = <span class="string">"async-graphql"</span>)]
+<a href=#30 id=30 data-nosnippet>30</a></span><span class="macro">async_graphql::scalar!</span>(SlotPlacement);
 </code></pre></div></section></main></body></html>
