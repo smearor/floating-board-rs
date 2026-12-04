@@ -15,21 +15,17 @@ safely re-enter board APIs — `layout_snapshot`, `set_position`, even
 `add_card`.
 
 ```rust,ignore
-card.connect_closure("card-bumped", false,
-    gtk4::glib::closure_local!(|card: floating_board::Card| {
-        card.add_css_class("floating-card-bumped");
-        gtk4::glib::timeout_add_local_once(
-            std::time::Duration::from_millis(150),
-            move || card.remove_css_class("floating-card-bumped"),
-        );
-    }),
-);
+card.connect_card_bumped(|card| {
+    card.add_css_class("floating-card-bumped");
+    gtk4::glib::timeout_add_local_once(
+        std::time::Duration::from_millis(150),
+        move || card.remove_css_class("floating-card-bumped"),
+    );
+});
 
-card.connect_closure("card-settled", false,
-    gtk4::glib::closure_local!(move |card: floating_board::Card| {
-        save(board.layout_snapshot());   // auto-persist on rest
-    }),
-);
+card.connect_card_settled(|card| {
+    save(board.layout_snapshot());   // auto-persist on rest
+});
 ```
 
 ## The bump flash convention

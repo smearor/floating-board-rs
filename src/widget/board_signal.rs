@@ -1,4 +1,8 @@
+use crate::widget::board::FloatingBoard;
 use crate::widget::card::Card;
+use glib::SignalHandlerId;
+use glib::closure_local;
+use glib::object::ObjectExt;
 use glib::subclass::Signal;
 use glib::types::StaticType;
 
@@ -70,5 +74,56 @@ impl BoardSignal {
             | Self::GroupLockChanged
             | Self::GroupSplit => Signal::builder(self.name()).param_types([Card::static_type()]).build(),
         }
+    }
+}
+
+impl FloatingBoard {
+    /// Subscribes `f` to a `Card`-carrying board signal - every card
+    /// lifecycle and group signal passes the affected `Card`.
+    fn connect_with_card(&self, signal: BoardSignal, f: impl Fn(&FloatingBoard, &Card) + 'static) -> SignalHandlerId {
+        self.connect_closure(signal.name(), false, closure_local!(move |this: FloatingBoard, card: Card| f(&this, &card)))
+    }
+
+    /// Emitted with the `Card` after a card was added to the board.
+    pub fn connect_card_added(&self, f: impl Fn(&FloatingBoard, &Card) + 'static) -> SignalHandlerId {
+        self.connect_with_card(BoardSignal::CardAdded, f)
+    }
+
+    /// Emitted with the `Card` after a card was removed from the board.
+    pub fn connect_card_removed(&self, f: impl Fn(&FloatingBoard, &Card) + 'static) -> SignalHandlerId {
+        self.connect_with_card(BoardSignal::CardRemoved, f)
+    }
+
+    /// Emitted with the `Card` when `set_card_visible` toggles visibility.
+    pub fn connect_card_visibility_changed(&self, f: impl Fn(&FloatingBoard, &Card) + 'static) -> SignalHandlerId {
+        self.connect_with_card(BoardSignal::CardVisibilityChanged, f)
+    }
+
+    /// Emitted with the group's master `Card` when `couple` created a group.
+    pub fn connect_group_formed(&self, f: impl Fn(&FloatingBoard, &Card) + 'static) -> SignalHandlerId {
+        self.connect_with_card(BoardSignal::GroupFormed, f)
+    }
+
+    /// Emitted with the surviving group's master `Card` when `couple`
+    /// merged two groups.
+    pub fn connect_group_merged(&self, f: impl Fn(&FloatingBoard, &Card) + 'static) -> SignalHandlerId {
+        self.connect_with_card(BoardSignal::GroupMerged, f)
+    }
+
+    /// Emitted once per member `Card` when `set_group_locked` toggled
+    /// a group's lock - locked groups never tear.
+    pub fn connect_group_lock_changed(&self, f: impl Fn(&FloatingBoard, &Card) + 'static) -> SignalHandlerId {
+        self.connect_with_card(BoardSignal::GroupLockChanged, f)
+    }
+
+    /// Emitted once per resulting component when `decouple`/`remove_card`
+    /// partitioned a group - with that component's master `Card`.
+    pub fn connect_group_split(&self, f: impl Fn(&FloatingBoard, &Card) + 'static) -> SignalHandlerId {
+        self.connect_with_card(BoardSignal::GroupSplit, f)
+    }
+
+    /// Emitted when any card's position, rotation, scale or z-order changed.
+    pub fn connect_geometry_changed(&self, f: impl Fn(&FloatingBoard) + 'static) -> SignalHandlerId {
+        self.connect_closure(BoardSignal::GeometryChanged.name(), false, closure_local!(move |this: FloatingBoard| f(&this)))
     }
 }

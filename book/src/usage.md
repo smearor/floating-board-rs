@@ -392,23 +392,31 @@ seat = { side = "bottom" }
 
 ## Signals
 
-Connect with `connect_closure` or the generated `connect_*` helpers:
+Every signal has a typed `connect_*` helper — `connect_closure` with
+a stringly-typed name works too, but the helpers keep the name in one
+place:
 
 ```rust,ignore
 // Aggregate channel — debounce your persistence here.
-board.connect_closure("geometry-changed", false,
-    gtk4::glib::closure_local!(move |board: FloatingBoard| {
-        save(board.layout_snapshot());
-    }),
-);
+board.connect_geometry_changed(|board: &FloatingBoard| {
+    save(board.layout_snapshot());
+});
 
-// Per-card lifecycle.
-card.connect_closure("card-moved", false,
-    gtk4::glib::closure_local!(|card: floating_board::Card| {
-        println!("{} moved", card.id());
-    }),
-);
+// Board-side card lifecycle — every Card-carrying signal passes the
+// affected card.
+board.connect_card_removed(|_, card| {
+    println!("{} left the board", card.id());
+});
+
+// Per-card signals — the closure receives the card itself.
+card.connect_card_moved(|card| {
+    println!("{} moved", card.id());
+});
 ```
+
+The helper name is the signal name (`"card-moved"` →
+`connect_card_moved`, `"geometry-changed"` → `connect_geometry_changed`);
+all return a `glib::SignalHandlerId` for later disconnection.
 
 | Signal | Source | Fires on |
 |--------|--------|----------|
@@ -427,6 +435,7 @@ card.connect_closure("card-moved", false,
 | `geometry-changed` | `FloatingBoard` | aggregate: any geometry mutation |
 | `group-formed` | `FloatingBoard` | `couple` created a group (carries the master's `Card`) |
 | `group-merged` | `FloatingBoard` | `couple` merged two groups (carries the surviving master's `Card`) |
+| `group-lock-changed` | `FloatingBoard` | `set_group_locked` toggled a group's lock — once per member (carries the `Card`) |
 | `group-split` | `FloatingBoard` | `decouple`/`remove_card` partitioned a group — once per resulting component (carries its master's `Card`) |
 
 ## Styling
