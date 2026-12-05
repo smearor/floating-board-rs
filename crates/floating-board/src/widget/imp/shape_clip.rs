@@ -6,7 +6,6 @@ use gtk4::BinLayout;
 use gtk4::glib;
 use gtk4::gsk::prelude::GskRendererExt;
 use gtk4::prelude::Cast;
-use gtk4::prelude::NativeExt;
 use gtk4::prelude::SnapshotExt;
 use gtk4::prelude::WidgetExt;
 use gtk4::subclass::prelude::ObjectImpl;
@@ -31,6 +30,22 @@ use std::cell::RefCell;
 /// per (shape, hole ratio, allocation) - everything else a moving
 /// card does (position, rotation, zoom) leaves it untouched.
 pub(crate) type MaskKey = (CardShape, f64, i32, i32);
+
+thread_local! {
+    /// The standalone software renderer for mask rasters: realized
+    /// without a surface so it never touches the display's Vulkan/GL
+    /// stack. The surface renderer's `render_texture` returns a
+    /// dmabuf-backed texture on Wayland whose fd + VRAM outlives the
+    /// card it was rastered for - the cairo renderer's plain memory
+    /// texture frees on drop.
+    static MASK_RENDERER: gtk4::gsk::CairoRenderer = {
+        let renderer = gtk4::gsk::CairoRenderer::new();
+        if let Err(error) = renderer.realize(None) {
+            tracing::warn!(%error, "mask renderer realize failed");
+        }
+        renderer
+    };
+}
 
 /// Rasterizes `path` into an alpha-mask texture cached per `MaskKey`:
 /// the fill is rendered offscreen once, so `push_mask` +
@@ -59,7 +74,7 @@ pub(crate) fn fill_mask_texture(
     let snapshot = gtk4::Snapshot::new();
     snapshot.append_fill(path, gtk4::gsk::FillRule::Winding, &gtk4::gdk::RGBA::WHITE);
     let node = snapshot.to_node()?;
-    let texture = widget.native()?.renderer()?.render_texture(&node, None);
+    let texture = MASK_RENDERER.with(|renderer| renderer.render_texture(&node, None));
     tracing::debug!(?key, "silhouette mask rastered");
     *cache.borrow_mut() = Some((key, texture.clone()));
     Some(texture)
