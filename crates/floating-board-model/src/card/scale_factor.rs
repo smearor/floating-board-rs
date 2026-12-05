@@ -10,6 +10,7 @@ use std::ops::Div;
 /// happens via [`ScaleBounds`]. Wraps the technical
 /// [`GeometryScaleFactor`] primitive with card-domain validation.
 #[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(transparent)]
 pub struct ScaleFactor(GeometryScaleFactor);
 

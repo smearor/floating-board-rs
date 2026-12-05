@@ -9,9 +9,11 @@ use smearor_commons_geometry::Vec2;
 /// center anchor. Wraps [`Vec2<Pixels>`] with card-domain semantics; serde
 /// keeps the flat `[x, y]` pair shape.
 #[derive(Debug, Clone, Copy, PartialEq, Default, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 pub struct CardPosition(
     /// Center point in workspace coordinates.
     #[serde(with = "smearor_commons_geometry::serde_pair")]
+    #[cfg_attr(feature = "schemars", schemars(with = "[f64; 2]"))]
     pub Vec2<Pixels>,
 );
 
