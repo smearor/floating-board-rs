@@ -78,10 +78,7 @@ impl CoupleGraph {
             let Some(link) = self.links.get(link_id) else { continue };
             let slot = if link.a.card == *card { link.a.slot } else { link.b.slot };
             if slot.get() >= slots.len() {
-                return Err(CoupleError::SlotListTruncated {
-                    card: card.clone(),
-                    slot,
-                });
+                return Err(CoupleError::SlotListTruncated { card: card.clone(), slot });
             }
         }
         self.cards.insert(card.clone(), slots);

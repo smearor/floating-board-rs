@@ -34,8 +34,18 @@ pub struct CoupleOps {
     /// before a coupled card rips free of its links - the "force
     /// threshold" for `tear_off`.
     pub tear_off_radius: Pixels,
+    /// Whether a snap drag may kinematically align this card as the
+    /// *target* - rotate and pull it into dock orientation while the
+    /// dragged card approaches. `false` makes the card an immovable
+    /// anchor: only the dragged card eases into alignment.
+    #[serde(default = "default_snap_align_target")]
+    pub snap_align_target: bool,
     /// Magnetic snap-on-drag configuration.
     pub snap: SnapConfig,
+}
+
+fn default_snap_align_target() -> bool {
+    true
 }
 
 impl Default for CoupleOps {
@@ -50,6 +60,7 @@ impl Default for CoupleOps {
             raise_scope: OpScope::Group,
             tear_off: true,
             tear_off_radius: Pixels::new(128.0),
+            snap_align_target: true,
             snap: SnapConfig::default(),
         }
     }

@@ -1594,6 +1594,11 @@ impl FloatingBoard {
         let Some(other) = cards.get(&candidate.card_b) else {
             return;
         };
+        // `snap_align_target: false` marks the card an immovable
+        // anchor - only the dragged card eases into alignment.
+        if !other.config.couple_ops.snap_align_target {
+            return;
+        }
         if other.sticky.get() != entry.sticky.get() || other.card.id() == *id {
             return;
         }
