@@ -3,6 +3,7 @@ use crate::widget::card::Card;
 use glib::SignalHandlerId;
 use glib::closure_local;
 use glib::object::ObjectExt;
+use glib::prelude::ToValue;
 use glib::subclass::Signal;
 use glib::types::StaticType;
 
@@ -14,6 +15,9 @@ use glib::types::StaticType;
 pub(crate) enum BoardSignal {
     /// Emitted with the `Card` after a card was added to the board.
     CardAdded,
+    /// Emitted with the `Card` before its close action runs - a
+    /// handler returning `true` vetoes the close.
+    CardCloseRequest,
     /// Emitted with the `Card` after a card was removed from the board.
     CardRemoved,
     /// Emitted with the `Card` when `set_card_visible` toggles visibility.
@@ -37,6 +41,7 @@ pub(crate) enum BoardSignal {
 /// Every signal of the board, for `ObjectImpl::signals()`.
 pub(crate) const BOARD_SIGNALS: &[BoardSignal] = &[
     BoardSignal::CardAdded,
+    BoardSignal::CardCloseRequest,
     BoardSignal::CardRemoved,
     BoardSignal::CardVisibilityChanged,
     BoardSignal::GeometryChanged,
@@ -51,6 +56,7 @@ impl BoardSignal {
     pub(crate) fn name(self) -> &'static str {
         match self {
             Self::CardAdded => "card-added",
+            Self::CardCloseRequest => "card-close-request",
             Self::CardRemoved => "card-removed",
             Self::CardVisibilityChanged => "card-visibility-changed",
             Self::GeometryChanged => "geometry-changed",
@@ -66,6 +72,21 @@ impl BoardSignal {
     pub(crate) fn signal(self) -> Signal {
         match self {
             Self::GeometryChanged => Signal::builder(self.name()).build(),
+            // The veto signal: handlers return `true` to refuse the
+            // close. The accumulator folds every handler's answer
+            // with OR - any veto stops emission and the close.
+            Self::CardCloseRequest => Signal::builder(self.name())
+                .param_types([Card::static_type()])
+                .return_type::<bool>()
+                .accumulator(|_hint, acc, value| {
+                    let vetoed = acc.get::<bool>().unwrap_or_default() || value.get::<bool>().unwrap_or_default();
+                    if vetoed {
+                        std::ops::ControlFlow::Break(true.to_value())
+                    } else {
+                        std::ops::ControlFlow::Continue(false.to_value())
+                    }
+                })
+                .build(),
             Self::CardAdded
             | Self::CardRemoved
             | Self::CardVisibilityChanged
@@ -87,6 +108,20 @@ impl FloatingBoard {
     /// Emitted with the `Card` after a card was added to the board.
     pub fn connect_card_added(&self, f: impl Fn(&FloatingBoard, &Card) + 'static) -> SignalHandlerId {
         self.connect_with_card(BoardSignal::CardAdded, f)
+    }
+
+    /// Emitted with the `Card` before its close action runs - the
+    /// header close button, `Card::close` and `close_card` all route
+    /// through it. A handler returning `true` vetoes the close:
+    /// nothing happens and the card stays exactly as it is. Direct
+    /// `remove_card`/`set_card_visible` calls and cascaded owned
+    /// cards (`CardConfig::closes_with`) bypass the veto.
+    pub fn connect_card_close_request(&self, f: impl Fn(&FloatingBoard, &Card) -> bool + 'static) -> SignalHandlerId {
+        self.connect_closure(
+            BoardSignal::CardCloseRequest.name(),
+            false,
+            closure_local!(move |this: FloatingBoard, card: Card| f(&this, &card)),
+        )
     }
 
     /// Emitted with the `Card` after a card was removed from the board.

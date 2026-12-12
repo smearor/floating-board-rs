@@ -436,6 +436,22 @@ impl Card {
         }
     }
 
+    /// Whether the card offers its close affordance - the runtime
+    /// state toggled by [`Self::set_closable`].
+    pub fn closable(&self) -> bool {
+        self.board().is_some_and(|board| board.is_card_closable(&self.id()).unwrap_or_default())
+    }
+
+    /// Shows or hides the header close button at runtime - the live
+    /// counterpart of `CardConfig::closable`. The button builds
+    /// lazily when the card mounted without one and a header strip
+    /// exists; programmatic closes are unaffected either way.
+    pub fn set_closable(&self, closable: bool) {
+        if let Some(board) = self.board() {
+            let _ = board.set_card_closable(&self.id(), closable);
+        }
+    }
+
     /// Moves the card to the top of the card layer.
     pub fn raise(&self) {
         if let Some(board) = self.board() {

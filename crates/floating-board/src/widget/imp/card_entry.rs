@@ -108,6 +108,10 @@ pub(crate) struct CardEntry {
     /// `Some` mirrors `config.seat` until a seat-changing operation
     /// (pass to next user) updates it.
     pub seat: Cell<Option<Seat>>,
+    /// Whether the card offers its close affordance - mirrors
+    /// `config.closable` until `set_card_closable` toggles it at
+    /// runtime.
+    pub closable: Cell<bool>,
     /// Pinned to the screen (`CardConfig::sticky`): the card bypasses
     /// the view camera - position, rotation and scale are widget-space
     /// while set.

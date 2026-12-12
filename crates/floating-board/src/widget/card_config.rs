@@ -4,6 +4,7 @@ use crate::domain::CardAnchor;
 use crate::domain::CardContent;
 use crate::domain::CardFoldAnimation;
 use crate::domain::CardFoldTiming;
+use crate::domain::CardId;
 use crate::domain::CardPalette;
 use crate::domain::CardShape;
 use crate::domain::ChromeElement;
@@ -23,6 +24,7 @@ use gtk4::Widget;
 use smearor_commons_geometry::Degrees;
 use smearor_commons_geometry::Fraction;
 use smearor_commons_geometry::Pixels;
+use smearor_commons_geometry::Vec2;
 use smearor_commons_layout::Seat;
 
 /// Default space between the card border and the content widget (px) -
@@ -118,6 +120,35 @@ pub struct CardConfig {
     /// Ignored for `Center` and `Explicit` placements.
     #[cfg_attr(feature = "serde", serde(default = "default_anchor_margin"))]
     pub anchor_margin: Pixels,
+    /// Offset applied to the resolved anchor position, in workspace
+    /// pixels - nudges the card's initial center without giving up
+    /// declarative placement. Applied after anchor resolution and
+    /// `stack_gap`, before clamping; `Explicit` anchors get it too.
+    #[cfg_attr(feature = "serde", serde(default, with = "smearor_commons_geometry::serde_pair"))]
+    pub anchor_offset: Vec2<Pixels>,
+    /// Edge-stacking gap in pixels: `Some(gap)` lines the card up
+    /// behind the stacked cards mounted before it at the same
+    /// anchor - its initial position shifts along the anchor's
+    /// [`CardAnchor::stack_direction`] by every earlier stacked
+    /// sibling's tangent extent plus this gap. The first stacked
+    /// card sits on the anchor itself. `None` (default) resolves at
+    /// the anchor position like every other card. Ignored on
+    /// `Explicit` anchors.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub stack_gap: Option<Pixels>,
+    /// The card this card belongs to (`CardId`): lifecycle changes on
+    /// the owner cascade to its owned cards, depth-first.
+    ///
+    /// - `remove_card` on the owner removes them,
+    /// - hiding the owner hides them, showing it brings them back.
+    ///
+    /// `None` (default) stands alone. Cascaded changes are
+    /// administrative: they bypass the owned card's `close_action`
+    /// and the `card-close-request` veto. Chains (a card owning a
+    /// card that owns a card) tear down leaf-first; ownership
+    /// cycles are harmless - the already-removed side ends the walk.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub closes_with: Option<CardId>,
     /// Inclusive scale limits for the pinch gesture; default `0.5 - 2.0`.
     pub scale_limits: ScaleBounds,
     /// Minimum overlap in pixels a card must keep inside the board bounds.
@@ -282,6 +313,9 @@ impl Default for CardConfig {
             arc_bottom_span: None,
             hole_ratio: None,
             anchor_margin: ANCHOR_MARGIN,
+            anchor_offset: Vec2::ZERO,
+            stack_gap: None,
+            closes_with: None,
             scale_limits: ScaleBounds::default(),
             min_visible: MinVisible::default(),
             bounds_mode: BoundsMode::default(),

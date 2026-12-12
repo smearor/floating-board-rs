@@ -628,6 +628,7 @@ impl FloatingBoard {
             watched: RefCell::new(HashSet::new()),
             sequence,
             seat: Cell::new(config.seat),
+            closable: Cell::new(config.closable),
             sticky: Cell::new(config.sticky),
             layout_generation: Cell::new(GenerationCounter::default()),
             glide_target: Cell::new(None),
@@ -661,6 +662,11 @@ impl FloatingBoard {
         // instead of waiting for the first group mutation.
         entry.card.sync_slot_conditions();
         self.imp().cards.borrow_mut().insert(id.clone(), entry);
+        if let Some(owner) = &config.closes_with
+            && !self.imp().cards.borrow().contains_key(owner)
+        {
+            warn!(card = %id, owner = %owner, "closes_with references a card that is not on the board yet - the cascade applies once it is");
+        }
         // A new body reconciles on the next frame, not after the
         // current rate-limit slot.
         self.imp().sim_limiter.invalidate();
@@ -700,14 +706,21 @@ impl FloatingBoard {
     /// (`CardCloseAction::Remove`, the default) or hides it
     /// (`CardCloseAction::Hide`) - the programmatic counterpart of the
     /// header's close button, independent of `CardConfig::closable`.
+    ///
+    /// The `card-close-request` signal gates every close: any handler
+    /// returning `true` vetoes it and the card stays untouched.
     pub fn close_card(&self, id: &CardId) -> Result<(), BoardError> {
-        let close_action = {
+        let (card, close_action) = {
             let cards = self.imp().cards.borrow();
             let Some(entry) = cards.get(id) else {
                 return Err(BoardError::UnknownCard(id.clone()));
             };
-            entry.config.close_action
+            (entry.card.clone(), entry.config.close_action)
         };
+        if self.emit_by_name::<bool>(BoardSignal::CardCloseRequest.name(), &[&card]) {
+            debug!(card = %id, "card close vetoed");
+            return Ok(());
+        }
         match close_action {
             CardCloseAction::Remove => self.remove_card(id),
             CardCloseAction::Hide => self.set_card_visible(id, false),
@@ -715,9 +728,16 @@ impl FloatingBoard {
     }
 
     /// Removes a card from the board.
+    ///
+    /// Cards owned by `id` (`CardConfig::closes_with`) are removed
+    /// first, leaf-first - their `card-removed` signals precede the
+    /// owner's. The cascade bypasses the close veto.
     pub fn remove_card(&self, id: &CardId) -> Result<(), BoardError> {
         if !self.imp().cards.borrow().contains_key(id) {
             return Err(BoardError::UnknownCard(id.clone()));
+        }
+        for owned in self.cards_closing_with(id) {
+            let _ = self.remove_card(&owned);
         }
         // Release the card's links while its entry is still live so the
         // decoupled signals and group events see a consistent board.
@@ -2386,7 +2406,7 @@ impl FloatingBoard {
                     } else {
                         entry.pending_anchor.borrow_mut().take();
                         let footprint = self.workspace_card_size(entry);
-                        entry.position.set(anchor.resolve(&bounds, footprint, entry.config.anchor_margin));
+                        entry.position.set(self.anchored_position(entry, &bounds, footprint));
                     }
                 }
             }
@@ -2746,6 +2766,11 @@ impl FloatingBoard {
             entry.card.clone()
         };
         self.emit_by_name::<()>(BoardSignal::CardVisibilityChanged.name(), &[&card]);
+        // Owned cards (`closes_with`) follow their owner's
+        // visibility - hidden panels reappear when the owner does.
+        for owned in self.cards_closing_with(id) {
+            let _ = self.set_card_visible(&owned, visible);
+        }
         self.emit_geometry_changed();
         Ok(())
     }
@@ -2884,6 +2909,109 @@ impl FloatingBoard {
         Ok(entry.scaling.is_visible())
     }
 
+    /// Whether the card offers its close affordance - the runtime
+    /// state toggled by [`Self::set_card_closable`].
+    pub fn is_card_closable(&self, id: &CardId) -> Result<bool, BoardError> {
+        let cards = self.imp().cards.borrow();
+        let Some(entry) = cards.get(id) else {
+            return Err(BoardError::UnknownCard(id.clone()));
+        };
+        Ok(entry.closable.get())
+    }
+
+    /// Shows or hides the card's close affordance at runtime - the
+    /// live counterpart of `CardConfig::closable`, which only builds
+    /// the button at mount.
+    ///
+    /// An existing close button flips visibility; a card mounted
+    /// `closable: false` gets its button built lazily and appended
+    /// at the header's end. Cards without a header strip (curved
+    /// shapes, headerless chrome) get no button - they keep the
+    /// affordance only when a `ChromeElement::Close` slot was
+    /// mounted. Closing programmatically (`close_card`) is
+    /// unaffected either way.
+    pub fn set_card_closable(&self, id: &CardId, closable: bool) -> Result<(), BoardError> {
+        let card = {
+            let cards = self.imp().cards.borrow();
+            let Some(entry) = cards.get(id) else {
+                return Err(BoardError::UnknownCard(id.clone()));
+            };
+            if entry.closable.get() == closable {
+                return Ok(());
+            }
+            entry.closable.set(closable);
+            entry.card.clone()
+        };
+        let imp = card.imp();
+        if let Some(button) = imp.close_button.get() {
+            button.set_visible(closable);
+        } else if closable {
+            // The card mounted without the affordance - build the
+            // button lazily and append it at the header's end.
+            let button = card.build_close_button();
+            let _ = imp.close_button.set(button.clone());
+            match imp.header.get() {
+                Some(header) => {
+                    if let Some(header) = header.downcast_ref::<gtk4::Box>() {
+                        header.append(&button);
+                    }
+                    #[cfg(feature = "adwaita")]
+                    if let Some(header) = header.downcast_ref::<libadwaita::HeaderBar>() {
+                        header.pack_end(&button);
+                    }
+                }
+                None => {
+                    debug!(card = %id, "set_card_closable(true) on a card without a header - no button mounted");
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Ids of the cards owned by `id` (`CardConfig::closes_with`) -
+    /// the cascade `remove_card` and `set_card_visible` follow.
+    fn cards_closing_with(&self, id: &CardId) -> Vec<CardId> {
+        self.imp()
+            .cards
+            .borrow()
+            .values()
+            .filter(|entry| entry.config.closes_with.as_ref() == Some(id))
+            .map(|entry| entry.card.id())
+            .collect()
+    }
+
+    /// The anchor's resolved position for `entry`, composed of the
+    /// raw anchor resolution, the `stack_gap` accumulation along the
+    /// anchor's stack direction and the `anchor_offset` nudge.
+    fn anchored_position(&self, entry: &CardEntry, bounds: &Rect<Pixels>, footprint: Vec2<Pixels>) -> CardPosition {
+        let anchor = entry.config.position;
+        let mut position = anchor.resolve(bounds, footprint, entry.config.anchor_margin);
+        if let Some(gap) = entry.config.stack_gap {
+            position = position.translated(self.stack_offset(&anchor, entry, gap));
+        }
+        position.translated(entry.config.anchor_offset)
+    }
+
+    /// How far along the anchor's `stack_direction` `entry` sits: the
+    /// sum of every stacked sibling mounted before it (insertion
+    /// sequence) of the sibling's tangent extent plus `gap`.
+    /// `Explicit` anchors never stack.
+    fn stack_offset(&self, anchor: &CardAnchor, entry: &CardEntry, gap: Pixels) -> Vec2<Pixels> {
+        let Some(direction) = anchor.stack_direction() else {
+            return Vec2::ZERO;
+        };
+        let cards = self.imp().cards.borrow();
+        let mut distance = 0.0;
+        for sibling in cards.values() {
+            if std::ptr::eq(sibling, entry) || sibling.sequence >= entry.sequence || sibling.config.stack_gap.is_none() || sibling.config.position != *anchor {
+                continue;
+            }
+            let extent = self.workspace_card_size(sibling);
+            distance += extent.x * direction.x + extent.y * direction.y + gap.as_f64();
+        }
+        direction * distance
+    }
+
     /// Rotated footprint rasterized from the card's natural size, scale and
     /// rotation, centered on its board position.
     fn entry_footprint(&self, entry: &CardEntry) -> Region {
@@ -2943,7 +3071,7 @@ impl FloatingBoard {
         {
             let cards = self.imp().cards.borrow();
             for entry in cards.values() {
-                if let Some(anchor) = entry.pending_anchor.borrow_mut().take() {
+                if entry.pending_anchor.borrow().is_some() {
                     // Sticky anchors resolve against the widget rect -
                     // their geometry lives in screen coordinates.
                     let bounds = match entry.sticky.get() {
@@ -2951,7 +3079,8 @@ impl FloatingBoard {
                         false => workspace,
                     };
                     let footprint = self.workspace_card_size(entry);
-                    entry.position.set(anchor.resolve(&bounds, footprint, entry.config.anchor_margin));
+                    entry.position.set(self.anchored_position(entry, &bounds, footprint));
+                    entry.pending_anchor.borrow_mut().take();
                     resolved = true;
                 }
                 // Reconcile render state with position state on every
