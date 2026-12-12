@@ -75,6 +75,29 @@ impl CardAnchor {
         let span = (bounds.size - inset * 2.0).map(|c| c.max(0.0));
         CardPosition::from(bounds.min + inset + span.component_mul(&weights))
     }
+
+    /// The unit direction edge-stacked cards grow along for this
+    /// anchor - the anchor edge's tangent pointing back toward the
+    /// board's middle, or the reading direction for centered
+    /// anchors:
+    ///
+    /// - `TopLeft`/`BottomLeft` grow rightward along their edge,
+    ///   `TopRight`/`BottomRight` leftward,
+    /// - `CenterLeft`/`CenterRight` grow downward along their edge,
+    /// - centered anchors (`TopCenter`, `Center`, `BottomCenter`)
+    ///   grow rightward,
+    /// - `Explicit` has no edge and returns `None`.
+    ///
+    /// The board accumulates each stacked sibling's extent along
+    /// this direction plus its `stack_gap`.
+    pub fn stack_direction(&self) -> Option<Vec2<Pixels>> {
+        match self {
+            Self::TopLeft | Self::TopCenter | Self::BottomLeft | Self::BottomCenter | Self::Center => Some(Vec2::new(1.0, 0.0)),
+            Self::TopRight | Self::BottomRight => Some(Vec2::new(-1.0, 0.0)),
+            Self::CenterLeft | Self::CenterRight => Some(Vec2::new(0.0, 1.0)),
+            Self::Explicit(_) => None,
+        }
+    }
 }
 
 #[cfg(feature = "async-graphql")]
@@ -116,6 +139,16 @@ mod tests {
     fn explicit_anchor_passthrough() {
         let explicit = CardPosition::from(Vec2::new(123.0, 456.0));
         assert_eq!(CardAnchor::Explicit(explicit).resolve(&BOUNDS, Vec2::new(200.0, 100.0), ANCHOR_MARGIN), explicit);
+    }
+
+    #[test]
+    fn stack_directions_grow_toward_the_middle() {
+        assert_eq!(CardAnchor::TopLeft.stack_direction(), Some(Vec2::new(1.0, 0.0)));
+        assert_eq!(CardAnchor::TopRight.stack_direction(), Some(Vec2::new(-1.0, 0.0)));
+        assert_eq!(CardAnchor::CenterLeft.stack_direction(), Some(Vec2::new(0.0, 1.0)));
+        assert_eq!(CardAnchor::CenterRight.stack_direction(), Some(Vec2::new(0.0, 1.0)));
+        assert_eq!(CardAnchor::Center.stack_direction(), Some(Vec2::new(1.0, 0.0)));
+        assert_eq!(CardAnchor::Explicit(CardPosition::default()).stack_direction(), None);
     }
 
     #[test]
