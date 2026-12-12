@@ -870,6 +870,23 @@ impl FloatingBoard {
         Ok(outcome.link)
     }
 
+    /// Replaces a card's registered couple slots - e.g. when the
+    /// consumer's slot layout follows a dynamic count. Links keep
+    /// their slot indices: a replacement shorter than an index a
+    /// live link still addresses fails as
+    /// [`CoupleError::SlotListTruncated`] (drop the link first, then
+    /// retry). Moved anchors apply freely - linked partners keep a
+    /// coincidence their slot no longer marks, which rigid group
+    /// ops tolerate.
+    pub fn set_card_slots(&self, card: &CardId, slots: Vec<SlotConfig>) -> Result<(), CoupleError> {
+        if !self.imp().cards.borrow().contains_key(card) {
+            return Err(CoupleError::UnknownCard(card.clone()));
+        }
+        self.imp().couples.borrow_mut().set_slots(card, slots)?;
+        self.refresh_slot_conditions([card.clone()]);
+        Ok(())
+    }
+
     /// Releases a link. When the endpoints disconnected, the group is
     /// repartitioned and `group-split` fires once per resulting
     /// component; `card-decoupled` fires on both endpoints.

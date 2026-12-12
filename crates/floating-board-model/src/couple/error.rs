@@ -76,4 +76,15 @@ pub enum CoupleError {
         /// The group id.
         group: CardGroupId,
     },
+    /// Replacing the card's slot list would orphan a link: the link
+    /// still addresses the given slot index, which does not exist in
+    /// the new list. Drop the link first, or keep the list long
+    /// enough to cover it.
+    #[error("Slot list on {card} cannot shrink below linked slot {slot}")]
+    SlotListTruncated {
+        /// The card id.
+        card: CardId,
+        /// The orphaned linked slot index.
+        slot: SlotIndex,
+    },
 }

@@ -59,6 +59,35 @@ impl CoupleGraph {
         self.cards.insert(card, slots);
     }
 
+    /// Replaces a card's registered slot list - e.g. when a consumer's
+    /// slot layout follows a dynamic count. Links keep their slot
+    /// indices, so a replacement that shrinks the list below an index a
+    /// live link still addresses is refused as
+    /// [`CoupleError::SlotListTruncated`]; dropping that link first
+    /// unblocks the swap. Replacements that only move or add anchors
+    /// apply freely - linked cards then keep a coincidence their moved
+    /// slot no longer marks, which rigid group ops tolerate (the
+    /// formation transforms as a whole regardless).
+    pub fn set_slots(&mut self, card: &CardId, slots: Vec<SlotConfig>) -> Result<(), CoupleError> {
+        if !self.cards.contains_key(card) {
+            return Err(CoupleError::UnknownCard(card.clone()));
+        }
+        let empty = BTreeSet::new();
+        let link_ids = self.card_links.get(card).unwrap_or(&empty);
+        for link_id in link_ids {
+            let Some(link) = self.links.get(link_id) else { continue };
+            let slot = if link.a.card == *card { link.a.slot } else { link.b.slot };
+            if slot.get() >= slots.len() {
+                return Err(CoupleError::SlotListTruncated {
+                    card: card.clone(),
+                    slot,
+                });
+            }
+        }
+        self.cards.insert(card.clone(), slots);
+        Ok(())
+    }
+
     /// Removes a card and every incident link, recomputing the affected
     /// components. Called from `remove_card`.
     pub fn unregister_card(&mut self, card: &CardId) -> UnregisterOutcome {
