@@ -76,5 +76,16 @@
 <a href=#76 id=76 data-nosnippet>76</a>        <span class="doccomment">/// The group id.
 <a href=#77 id=77 data-nosnippet>77</a>        </span>group: CardGroupId,
 <a href=#78 id=78 data-nosnippet>78</a>    },
-<a href=#79 id=79 data-nosnippet>79</a>}
+<a href=#79 id=79 data-nosnippet>79</a>    <span class="doccomment">/// Replacing the card's slot list would orphan a link: the link
+<a href=#80 id=80 data-nosnippet>80</a>    /// still addresses the given slot index, which does not exist in
+<a href=#81 id=81 data-nosnippet>81</a>    /// the new list. Drop the link first, or keep the list long
+<a href=#82 id=82 data-nosnippet>82</a>    /// enough to cover it.
+<a href=#83 id=83 data-nosnippet>83</a>    </span><span class="attr">#[error(<span class="string">"Slot list on {card} cannot shrink below linked slot {slot}"</span>)]
+<a href=#84 id=84 data-nosnippet>84</a>    </span>SlotListTruncated {
+<a href=#85 id=85 data-nosnippet>85</a>        <span class="doccomment">/// The card id.
+<a href=#86 id=86 data-nosnippet>86</a>        </span>card: CardId,
+<a href=#87 id=87 data-nosnippet>87</a>        <span class="doccomment">/// The orphaned linked slot index.
+<a href=#88 id=88 data-nosnippet>88</a>        </span>slot: SlotIndex,
+<a href=#89 id=89 data-nosnippet>89</a>    },
+<a href=#90 id=90 data-nosnippet>90</a>}
 </code></pre></div></section></main></body></html>
