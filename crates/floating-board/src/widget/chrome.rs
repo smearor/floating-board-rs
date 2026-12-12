@@ -156,13 +156,13 @@ impl Card {
             return;
         }
         match style {
-            ChromeStyle::Builtin => self.mount_builtin_chrome(&title, &slots),
+            ChromeStyle::Builtin => self.mount_builtin_chrome(config, &title, &slots),
             #[cfg(feature = "adwaita")]
             ChromeStyle::Adwaita => self.mount_adwaita_chrome(config, &title, &slots),
             // `resolved()` already fell back to Builtin - unreachable in
             // practice, mount builtin defensively rather than panic.
             #[cfg(not(feature = "adwaita"))]
-            ChromeStyle::Adwaita => self.mount_builtin_chrome(&title, &slots),
+            ChromeStyle::Adwaita => self.mount_builtin_chrome(config, &title, &slots),
         }
         let imp = self.imp();
         // The grip gesture wiring in `FloatingBoard` keys off the grip's
@@ -305,7 +305,7 @@ impl Card {
     /// `Builtin` renderer: header strip as a `gtk4::Box` of inline
     /// chrome slots, grips on the content overlay. Reproduces the
     /// historical card look one-to-one (P1.3 regression baseline).
-    fn mount_builtin_chrome(&self, title: &str, slots: &[ChromeSlot]) {
+    fn mount_builtin_chrome(&self, config: &CardConfig, title: &str, slots: &[ChromeSlot]) {
         let imp = self.imp();
         let header = SilhouetteBox::new(Orientation::Horizontal, 6);
         header.add_css_class(CLASS_HEADER);
@@ -380,8 +380,24 @@ impl Card {
                 ChromeElement::RotateGrip => self.mount_grip(ChromeElement::RotateGrip, slot.condition),
             }
         }
-        let header_children = start_children.len() + middle_children.len() + end_children.len();
-        for child in start_children.iter().chain(&middle_children).chain(&end_children) {
+        // Consumer header widgets dock outside the chrome slots:
+        // `header_start` at the strip's leading edge, `header_end`
+        // just before the trailing controls.
+        let header_children = start_children.len()
+            + middle_children.len()
+            + end_children.len()
+            + usize::from(config.header_start.is_some())
+            + usize::from(config.header_end.is_some());
+        if let Some(widget) = &config.header_start {
+            header.append(widget);
+        }
+        for child in start_children.iter().chain(&middle_children) {
+            header.append(child);
+        }
+        if let Some(widget) = &config.header_end {
+            header.append(widget);
+        }
+        for child in end_children.iter() {
             header.append(child);
         }
         // A header without children is skipped entirely: no dead strip
@@ -882,6 +898,13 @@ mod adwaita {
             // inner widgets (windowhandle) at map time. Strip the whole
             // subtree once more when the header is actually shown.
             header.connect_map(strip_foreign_gestures);
+            // `header_start` docks at the leading edge, before every
+            // chrome element (`pack_start` order runs left-to-right).
+            let mut consumer_children = 0usize;
+            if let Some(widget) = &config.header_start {
+                header.pack_start(widget);
+                consumer_children += 1;
+            }
             // Wired control buttons, collected per slot and placed by
             // `pack_window_controls` afterwards: side and order follow
             // the `gtk-decoration-layout` setting (themes like Rewaita
@@ -972,11 +995,19 @@ mod adwaita {
                     }
                 }
             }
+            // `header_end` docks just left of the trailing controls:
+            // `pack_end` order runs inward, so packing before
+            // `pack_window_controls` keeps the window buttons at the
+            // very edge.
+            if let Some(widget) = &config.header_end {
+                header.pack_end(widget);
+                consumer_children += 1;
+            }
             pack_window_controls(&header, minimize_button, close_button, start_extras, end_extras);
             strip_foreign_gestures(&header);
             // Same rule as the builtin renderer: no children, no header -
             // `drag_source(DragHandle::Header)` falls back to the card.
-            if header_children > 0 {
+            if header_children + consumer_children > 0 {
                 imp.header_shown.set(true);
                 self.prepend(&header);
                 let _ = imp.header.set(header.upcast());

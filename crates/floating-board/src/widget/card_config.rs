@@ -273,6 +273,20 @@ pub struct CardConfig {
     /// `CardSatellites` defaults (sidebar below the card).
     #[cfg_attr(feature = "serde", serde(default))]
     pub satellites: Option<CardSatellites>,
+    /// A consumer widget mounted at the header strip's leading edge,
+    /// before every chrome element. Unlike `chrome` slots the widget
+    /// is opaque to the board - use it for app-specific header
+    /// controls the fixed `ChromeElement` set cannot express.
+    /// Rectangular chrome styles only (`Builtin`, `Adwaita`); arc
+    /// chrome ignores it.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub header_start: Option<Widget>,
+    /// A consumer widget mounted at the header's trailing edge, just
+    /// before the trailing controls (`Minimize`/`Close` and their
+    /// `InlineEnd` siblings). Same renderer limits as
+    /// [`Self::header_start`].
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub header_end: Option<Widget>,
     /// Couplable anchor points on the card's silhouette
     /// (`FloatingBoard::couple`). [`SlotSet::None`] (default) offers no
     /// slots - a plain card never participates in coupling;
@@ -336,6 +350,8 @@ impl Default for CardConfig {
             chrome: None,
             chrome_style: ChromeStyle::default(),
             satellites: None,
+            header_start: None,
+            header_end: None,
             slots: SlotSet::None,
             couple_ops: CoupleOps::default(),
         }
