@@ -128,6 +128,11 @@ fn palette_stylesheet(palette: &CardPalette, class: &str) -> String {
         stylesheet.push_str(&format!(".{class} .{CLASS_ARC_BAND} {{ color: {header}; }}\n"));
         stylesheet.push_str(&format!(".{class} .{CLASS_BAR_BAND} {{ color: {header}; }}\n"));
     }
+    if let Some(foreground) = palette.get(CardColor::HeaderForeground) {
+        // `color` inherits into the title label, the chrome buttons'
+        // symbolic icons and consumer header widgets.
+        stylesheet.push_str(&format!(".{class} .{CLASS_HEADER} {{ color: {foreground}; }}\n"));
+    }
     stylesheet
 }
 

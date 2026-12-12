@@ -82,6 +82,6 @@ mod tests {
         palette.insert(CardColor::Background, Color::<f64>::new(0.5, 0.5, 0.5));
         assert_eq!(palette.get(CardColor::Background), Some(Color::<f64>::new(0.5, 0.5, 0.5)));
         assert_eq!(palette.get(CardColor::Foreground), None);
-        assert_eq!(palette.missing(), vec![CardColor::Foreground, CardColor::Header]);
+        assert_eq!(palette.missing(), vec![CardColor::Foreground, CardColor::Header, CardColor::HeaderForeground]);
     }
 }

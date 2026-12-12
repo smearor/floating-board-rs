@@ -20,11 +20,18 @@ pub enum CardColor {
     /// Header strip background (`background-color` of
     /// `.floating-card-header`).
     Header,
+    /// Header strip text and icon color (`color` of
+    /// `.floating-card-header`) - the title, the header buttons and
+    /// consumer `header_start`/`header_end` widgets. Pair it with
+    /// `Header` when the header background is consumer-tinted:
+    /// saturated header colors need a deliberately contrasting
+    /// foreground, inherited card `color` rarely has one.
+    HeaderForeground,
 }
 
 impl PaletteDefinition for CardColor {
     fn slots() -> &'static [Self] {
-        &[Self::Background, Self::Foreground, Self::Header]
+        &[Self::Background, Self::Foreground, Self::Header, Self::HeaderForeground]
     }
 
     fn name(&self) -> &'static str {
@@ -32,6 +39,7 @@ impl PaletteDefinition for CardColor {
             Self::Background => "background",
             Self::Foreground => "foreground",
             Self::Header => "header",
+            Self::HeaderForeground => "header-foreground",
         }
     }
 }
@@ -42,7 +50,10 @@ mod tests {
 
     #[test]
     fn slots_lists_all_variants_in_declaration_order() {
-        assert_eq!(CardColor::slots(), &[CardColor::Background, CardColor::Foreground, CardColor::Header]);
+        assert_eq!(
+            CardColor::slots(),
+            &[CardColor::Background, CardColor::Foreground, CardColor::Header, CardColor::HeaderForeground]
+        );
     }
 
     #[test]
@@ -50,5 +61,6 @@ mod tests {
         assert_eq!(CardColor::Background.name(), "background");
         assert_eq!(CardColor::Foreground.name(), "foreground");
         assert_eq!(CardColor::Header.name(), "header");
+        assert_eq!(CardColor::HeaderForeground.name(), "header-foreground");
     }
 }
