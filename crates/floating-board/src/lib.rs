@@ -102,6 +102,7 @@ pub use domain::SlotIndex;
 pub use domain::SlotPlacement;
 pub use domain::SlotPolarity;
 pub use domain::SlotRef;
+pub use domain::SlotSet;
 pub use domain::SnapConfig;
 pub use domain::TurnDirection;
 pub use widget::Card;
