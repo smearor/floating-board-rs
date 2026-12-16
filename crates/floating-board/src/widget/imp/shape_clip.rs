@@ -38,12 +38,19 @@ thread_local! {
     /// dmabuf-backed texture on Wayland whose fd + VRAM outlives the
     /// card it was rastered for - the cairo renderer's plain memory
     /// texture frees on drop.
-    static MASK_RENDERER: gtk4::gsk::CairoRenderer = {
+    ///
+    /// The renderer is process-scoped and deliberately leaked: GSK
+    /// insists a realized renderer is unrealized before the final
+    /// unref (`g_assert(!priv->is_realized)` in
+    /// `gsk_renderer_dispose`), and a plain TLS value would be dropped
+    /// on thread teardown while still realized - which aborts the
+    /// process on application exit.
+    static MASK_RENDERER: &'static gtk4::gsk::CairoRenderer = {
         let renderer = gtk4::gsk::CairoRenderer::new();
         if let Err(error) = renderer.realize(None) {
             tracing::warn!(%error, "mask renderer realize failed");
         }
-        renderer
+        Box::leak(Box::new(renderer))
     };
 }
 

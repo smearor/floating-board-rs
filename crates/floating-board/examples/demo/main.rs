@@ -87,7 +87,9 @@ use smearor_commons_layout::EdgeStripLayout;
 use smearor_commons_layout::FlowLayout;
 use smearor_commons_layout::Seat;
 use smearor_commons_layout::SeatLayout;
+use smearor_commons_layout::SiteSource;
 use smearor_commons_layout::TableSide;
+use smearor_commons_layout::VoronoiLayout;
 use std::cell::Cell;
 use std::cell::RefCell;
 use std::collections::BTreeSet;
@@ -457,6 +459,7 @@ fn build_ui(application: &gtk4::Application, layer: Option<SmearorLayer>) {
     let arrange_center_button = Button::with_label("Arrange at center");
     let arrange_seat_button = Button::with_label("Arrange at Seat");
     let arrange_side_button = Button::with_label("Arrange at Table Side");
+    let arrange_voronoi_button = Button::with_label("Arrange Voronoi");
     let snapshot_button = Button::with_label("Snapshot");
     let restore_button = Button::with_label("Restore");
     restore_button.set_sensitive(false);
@@ -758,6 +761,7 @@ fn build_ui(application: &gtk4::Application, layer: Option<SmearorLayer>) {
     arrange_row.append(&arrange_center_button);
     arrange_row.append(&arrange_seat_button);
     arrange_row.append(&arrange_side_button);
+    arrange_row.append(&arrange_voronoi_button);
     arrange_page.append(&arrange_row);
     arrange_page.append(&explain(
         "Center: flow layout around the board middle.\nSeat: each card docks at its assigned seat.\nTable side: strips along the table edges.",
@@ -1897,6 +1901,12 @@ minimize docked below, star = custom
     {
         let arrange = arrange.clone();
         arrange_side_button.connect_clicked(move |_| arrange(&EdgeStripLayout::default()));
+    }
+    {
+        let arrange = arrange.clone();
+        // Halton sites relaxed twice: an organic scatter that still
+        // reads evenly partitioned - the Voronoi showcase.
+        arrange_voronoi_button.connect_clicked(move |_| arrange(&VoronoiLayout::new(SiteSource::Halton { bases: (2, 3) }).relaxed(2)));
     }
 
     // Passes the controls card to the previous/next user: it glides in

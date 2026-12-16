@@ -92,6 +92,7 @@ use smearor_commons_geometry::Fraction;
 use smearor_commons_geometry::Hexagon;
 use smearor_commons_geometry::Octagon;
 use smearor_commons_geometry::Pixels;
+use smearor_commons_geometry::Polygon;
 use smearor_commons_geometry::PolygonOrientation;
 use smearor_commons_geometry::Radians;
 use smearor_commons_geometry::Rect;
@@ -101,7 +102,9 @@ use smearor_commons_geometry::ScaleFactor as ViewScaleFactor;
 use smearor_commons_geometry::Segment;
 use smearor_commons_geometry::Semicircle;
 use smearor_commons_geometry::SimilarityTransform;
+use smearor_commons_geometry::Site;
 use smearor_commons_geometry::Vec2;
+use smearor_commons_geometry::VoronoiDiagram;
 use smearor_commons_geometry::WidgetSizeExt;
 use smearor_commons_layout::LayoutItem;
 use smearor_commons_layout::LayoutStrategy;
@@ -2216,6 +2219,77 @@ impl FloatingBoard {
             }
         }
         Ok(())
+    }
+
+    /// The Voronoi partition over the live card positions inside
+    /// [`workspace_bounds`](Self::workspace_bounds), with the card
+    /// roster as index key: `ids[i]` owns `diagram.cells[i]` around
+    /// `diagram.sites[i]`, recomputed per call.
+    ///
+    /// The roster is the `apply_layout` set - visible, non-sticky
+    /// cards in `sequence` order: sticky cards are pinned to the
+    /// screen and hidden cards claim no workspace region.
+    fn territory_partition(&self) -> (Vec<CardId>, VoronoiDiagram<Pixels>) {
+        let cards = self.imp().cards.borrow();
+        let mut roster: Vec<(&CardId, &CardEntry)> = cards.iter().filter(|(_, entry)| entry.scaling.is_visible() && !entry.sticky.get()).collect();
+        roster.sort_by_key(|(_, entry)| entry.sequence);
+        let ids = roster.iter().map(|(id, _)| (*id).clone()).collect();
+        let sites = roster.into_iter().map(|(_, entry)| self.entry_geometry(entry).position.0).collect();
+        (ids, VoronoiDiagram::new(sites, self.workspace_bounds()))
+    }
+
+    /// The card whose territory `point` (workspace coordinates) lies
+    /// in - the owner of empty space under the pointer.
+    ///
+    /// Territory is the Voronoi partition over the live card
+    /// positions: each roster card owns the region of
+    /// [`workspace_bounds`](Self::workspace_bounds) closest to it, so
+    /// every workspace point maps to exactly one card. Consumers use
+    /// it to route empty-space gestures (context menus, drops) to the
+    /// spatially responsible card.
+    ///
+    /// `None` on an empty board or a point outside every cell.
+    pub fn card_territory(&self, point: Vec2<Pixels>) -> Option<CardId> {
+        let (ids, diagram) = self.territory_partition();
+        diagram.cells.iter().zip(ids).find_map(|(cell, id)| cell.polygon.contains(&point).then_some(id))
+    }
+
+    /// The workspace region `id` owns - its Voronoi cell polygon
+    /// inside [`workspace_bounds`](Self::workspace_bounds).
+    ///
+    /// `Ok(None)` when the card exists but claims no territory
+    /// (sticky, hidden, or its cell is empty because it stands
+    /// outside the workspace edge). The polygon is recomputed from
+    /// the live positions per call.
+    pub fn card_zone(&self, id: &CardId) -> Result<Option<Polygon<Pixels>>, BoardError> {
+        if !self.imp().cards.borrow().contains_key(id) {
+            return Err(BoardError::UnknownCard(id.clone()));
+        }
+        let (ids, diagram) = self.territory_partition();
+        let Some(index) = ids.iter().position(|candidate| candidate == id) else {
+            return Ok(None);
+        };
+        Ok(diagram.cells.get(index).map(|cell| cell.polygon.clone()))
+    }
+
+    /// The cards whose territories border `id`'s - Delaunay-adjacent
+    /// on the live positions.
+    ///
+    /// Adjacency is the natural peer set for couple suggestions,
+    /// grab-neighbors drags and adjacency-driven UI: two cards are
+    /// adjacent exactly when their territories share a ridge, so a
+    /// card dropped between them belongs to both. Returned in
+    /// `sequence` order; `Ok(vec![])` when `id` owns no territory
+    /// (sticky or hidden).
+    pub fn adjacent_cards(&self, id: &CardId) -> Result<Vec<CardId>, BoardError> {
+        if !self.imp().cards.borrow().contains_key(id) {
+            return Err(BoardError::UnknownCard(id.clone()));
+        }
+        let (ids, diagram) = self.territory_partition();
+        let Some(index) = ids.iter().position(|candidate| candidate == id) else {
+            return Ok(Vec::new());
+        };
+        Ok(diagram.neighbors(Site(index)).map(|site| ids[site.0].clone()).collect())
     }
 
     /// Passes the card to the next user's seat around the table.
