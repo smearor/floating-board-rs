@@ -282,7 +282,6 @@ impl CardShape {
     }
 }
 
-
 #[cfg(feature = "i18n")]
 impl smearor_commons_i18n::HasL10nKey for CardShape {
     fn l10n_key(&self) -> &str {
