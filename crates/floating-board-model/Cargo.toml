@@ -12,6 +12,7 @@ description = "Pure, GTK-free domain core of floating-board: card identity, shap
 [features]
 async-graphql = ["dep:async-graphql", "smearor-commons-geometry/async-graphql", "smearor-commons-layout/async-graphql"]
 schemars = ["dep:schemars", "smearor-commons-geometry/schemars"]
+i18n = ["dep:smearor-commons-i18n"]
 adwaita = []
 
 [dependencies]
@@ -19,6 +20,7 @@ serde = { version = "1.0", features = ["derive"] }
 async-graphql = { version = "7", optional = true }
 schemars = { version = "1", optional = true }
 smearor-commons-animation = { git = "https://github.com/smearor/smearor-commons.git" }
+smearor-commons-i18n = { git = "https://github.com/smearor/smearor-commons.git", optional = true }
 smearor-commons-color = { git = "https://github.com/smearor/smearor-commons.git" }
 smearor-commons-geometry = { git = "https://github.com/smearor/smearor-commons.git" }
 smearor-commons-layout = { git = "https://github.com/smearor/smearor-commons.git" }

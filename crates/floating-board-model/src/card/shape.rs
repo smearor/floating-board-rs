@@ -282,6 +282,21 @@ impl CardShape {
     }
 }
 
+
+#[cfg(feature = "i18n")]
+impl smearor_commons_i18n::HasL10nKey for CardShape {
+    fn l10n_key(&self) -> &str {
+        match self {
+            Self::Rectangle => "shape-rectangle",
+            Self::Circle => "shape-circle",
+            Self::Semicircle => "shape-semicircle",
+            Self::Hexagon => "shape-hexagon",
+            Self::Octagon => "shape-octagon",
+            Self::Annulus => "shape-annulus",
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
