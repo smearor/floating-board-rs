@@ -8,6 +8,7 @@ use crate::domain::CardPosition;
 use crate::domain::CardShape;
 use crate::domain::DragHandle;
 use crate::domain::GroupContext;
+use crate::domain::SatelliteRotationMode;
 use crate::domain::ScaleFactor;
 use crate::domain::TurnDirection;
 use crate::l10n::l10n;
@@ -451,6 +452,14 @@ impl Card {
     pub fn set_closable(&self, closable: bool) {
         if let Some(board) = self.board() {
             let _ = board.set_card_closable(&self.id(), closable);
+        }
+    }
+
+    /// Sets the card's satellite rotation semantics - see
+    /// [`FloatingBoard::set_card_satellite_rotation_mode`].
+    pub fn set_satellite_rotation_mode(&self, mode: SatelliteRotationMode) {
+        if let Some(board) = self.board() {
+            let _ = board.set_card_satellite_rotation_mode(&self.id(), mode);
         }
     }
 

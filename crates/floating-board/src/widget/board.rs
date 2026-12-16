@@ -20,6 +20,7 @@ use crate::domain::Link;
 use crate::domain::LinkId;
 use crate::domain::LinkKind;
 use crate::domain::OpScope;
+use crate::domain::SatelliteRotationMode;
 use crate::domain::ScaleFactor;
 use crate::domain::SeatAnchor;
 use crate::domain::SegmentCount;
@@ -2901,6 +2902,33 @@ impl FloatingBoard {
         let cards = self.imp().cards.borrow();
         let entry = cards.get(id)?;
         Some(entry.satellites.borrow().first().is_none_or(|satellite| satellite.open.get()))
+    }
+
+    /// Sets the card's satellite rotation semantics:
+    /// `CoRotate` turns the whole arrangement with the card,
+    /// `KeepCardAngle` keeps the dock positions rotating but the
+    /// satellite widgets screen-upright, `CounterRotate` keeps the
+    /// orbit fixed on screen. Applies live - the set re-resolves
+    /// immediately, new positions tween in with the usual
+    /// retarget transition.
+    pub fn set_card_satellite_rotation_mode(&self, id: &CardId, mode: SatelliteRotationMode) -> Result<(), BoardError> {
+        {
+            let mut cards = self.imp().cards.borrow_mut();
+            let Some(entry) = cards.get_mut(id) else {
+                return Err(BoardError::UnknownCard(id.clone()));
+            };
+            let mut satellites = entry.config.satellites.clone().unwrap_or_default();
+            if satellites.rotation_mode == mode {
+                return Ok(());
+            }
+            satellites.rotation_mode = mode;
+            entry.config.satellites = Some(satellites);
+        }
+        let cards = self.imp().cards.borrow();
+        if let Some(entry) = cards.get(id) {
+            self.sync_satellites(entry);
+        }
+        Ok(())
     }
 
     /// The seat the card is currently assigned to, if any - the
