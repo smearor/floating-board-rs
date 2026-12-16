@@ -282,84 +282,99 @@
 <a href=#282 id=282 data-nosnippet>282</a>    }
 <a href=#283 id=283 data-nosnippet>283</a>}
 <a href=#284 id=284 data-nosnippet>284</a>
-<a href=#285 id=285 data-nosnippet>285</a><span class="attr">#[cfg(test)]
-<a href=#286 id=286 data-nosnippet>286</a></span><span class="kw">mod </span>tests {
-<a href=#287 id=287 data-nosnippet>287</a>    <span class="kw">use super</span>::<span class="kw-2">*</span>;
-<a href=#288 id=288 data-nosnippet>288</a>
-<a href=#289 id=289 data-nosnippet>289</a>    <span class="attr">#[test]
-<a href=#290 id=290 data-nosnippet>290</a>    </span><span class="kw">fn </span>default_shape_is_rectangle() {
-<a href=#291 id=291 data-nosnippet>291</a>        <span class="macro">assert_eq!</span>(CardShape::default(), CardShape::Rectangle);
-<a href=#292 id=292 data-nosnippet>292</a>    }
-<a href=#293 id=293 data-nosnippet>293</a>
-<a href=#294 id=294 data-nosnippet>294</a>    <span class="attr">#[test]
-<a href=#295 id=295 data-nosnippet>295</a>    </span><span class="kw">fn </span>circle_support_is_the_disk_radius_everywhere() {
-<a href=#296 id=296 data-nosnippet>296</a>        <span class="kw">let </span>footprint = Vec2::&lt;Pixels&gt;::new(<span class="number">200.0</span>, <span class="number">200.0</span>);
-<a href=#297 id=297 data-nosnippet>297</a>        <span class="kw">for </span>direction <span class="kw">in </span>[RotationRad::ZERO, RotationRad::QUARTER_TURN, RotationRad::new(<span class="number">1.1</span>)] {
-<a href=#298 id=298 data-nosnippet>298</a>            <span class="macro">assert_eq!</span>(CardShape::Circle.contour_support(direction, footprint).as_f64(), <span class="number">100.0</span>);
-<a href=#299 id=299 data-nosnippet>299</a>        }
-<a href=#300 id=300 data-nosnippet>300</a>    }
-<a href=#301 id=301 data-nosnippet>301</a>
-<a href=#302 id=302 data-nosnippet>302</a>    <span class="attr">#[test]
-<a href=#303 id=303 data-nosnippet>303</a>    </span><span class="kw">fn </span>rectangle_support_follows_the_box_contour() {
-<a href=#304 id=304 data-nosnippet>304</a>        <span class="kw">let </span>footprint = Vec2::&lt;Pixels&gt;::new(<span class="number">200.0</span>, <span class="number">100.0</span>);
-<a href=#305 id=305 data-nosnippet>305</a>        <span class="comment">// Straight down: the support reaches the bottom edge (h/2).
-<a href=#306 id=306 data-nosnippet>306</a>        </span><span class="macro">assert!</span>((CardShape::Rectangle.contour_support(RotationRad::QUARTER_TURN, footprint).as_f64() - <span class="number">50.0</span>).abs() &lt; <span class="number">1e-9</span>);
-<a href=#307 id=307 data-nosnippet>307</a>        <span class="comment">// Diagonal (cos=0.8, sin=0.6): (0.8*200 + 0.6*100) / 2 = 110.
-<a href=#308 id=308 data-nosnippet>308</a>        </span><span class="kw">let </span>direction = RotationRad::new(<span class="number">0.6435</span>);
-<a href=#309 id=309 data-nosnippet>309</a>        <span class="macro">assert!</span>((CardShape::Rectangle.contour_support(direction, footprint).as_f64() - <span class="number">110.0</span>).abs() &lt; <span class="number">1.0</span>);
-<a href=#310 id=310 data-nosnippet>310</a>    }
-<a href=#311 id=311 data-nosnippet>311</a>
-<a href=#312 id=312 data-nosnippet>312</a>    <span class="attr">#[test]
-<a href=#313 id=313 data-nosnippet>313</a>    </span><span class="kw">fn </span>bounding_radius_circumscribes_the_shape() {
-<a href=#314 id=314 data-nosnippet>314</a>        <span class="comment">// Circle/dome: the disk's own radius. Rectangle: the
-<a href=#315 id=315 data-nosnippet>315</a>        // circumscribed circle sqrt(200^2 + 100^2) / 2.
-<a href=#316 id=316 data-nosnippet>316</a>        </span><span class="kw">let </span>square = Vec2::&lt;Pixels&gt;::new(<span class="number">200.0</span>, <span class="number">200.0</span>);
-<a href=#317 id=317 data-nosnippet>317</a>        <span class="kw">let </span>rect = Vec2::&lt;Pixels&gt;::new(<span class="number">200.0</span>, <span class="number">100.0</span>);
-<a href=#318 id=318 data-nosnippet>318</a>        <span class="macro">assert_eq!</span>(CardShape::Circle.bounding_radius(square).as_f64(), <span class="number">100.0</span>);
-<a href=#319 id=319 data-nosnippet>319</a>        <span class="macro">assert_eq!</span>(CardShape::Semicircle.bounding_radius(rect).as_f64(), <span class="number">100.0</span>);
-<a href=#320 id=320 data-nosnippet>320</a>        <span class="macro">assert!</span>((CardShape::Rectangle.bounding_radius(rect).as_f64() - <span class="number">111.803</span>).abs() &lt; <span class="number">0.001</span>);
-<a href=#321 id=321 data-nosnippet>321</a>    }
-<a href=#322 id=322 data-nosnippet>322</a>
-<a href=#323 id=323 data-nosnippet>323</a>    <span class="attr">#[test]
-<a href=#324 id=324 data-nosnippet>324</a>    </span><span class="kw">fn </span>semicircle_support_matches_the_full_circle() {
-<a href=#325 id=325 data-nosnippet>325</a>        <span class="kw">let </span>footprint = Vec2::&lt;Pixels&gt;::new(<span class="number">200.0</span>, <span class="number">100.0</span>);
-<a href=#326 id=326 data-nosnippet>326</a>        <span class="macro">assert_eq!</span>(CardShape::Semicircle.contour_support(RotationRad::QUARTER_TURN, footprint).as_f64(), <span class="number">100.0</span>);
-<a href=#327 id=327 data-nosnippet>327</a>    }
-<a href=#328 id=328 data-nosnippet>328</a>
-<a href=#329 id=329 data-nosnippet>329</a>    <span class="attr">#[test]
-<a href=#330 id=330 data-nosnippet>330</a>    </span><span class="kw">fn </span>collapsed_extent_keeps_each_shape_silhouette() {
-<a href=#331 id=331 data-nosnippet>331</a>        <span class="kw">let </span>natural = Size::new(<span class="number">200</span>, <span class="number">120</span>);
-<a href=#332 id=332 data-nosnippet>332</a>        <span class="comment">// Circle: square pin on the larger axis; dome: 2r x r;
-<a href=#333 id=333 data-nosnippet>333</a>        // rectangle: width only (-1 = the folded measure decides).
-<a href=#334 id=334 data-nosnippet>334</a>        </span><span class="macro">assert_eq!</span>(CardShape::Circle.collapsed_extent(natural), Size::new(<span class="number">200</span>, <span class="number">200</span>));
-<a href=#335 id=335 data-nosnippet>335</a>        <span class="macro">assert_eq!</span>(CardShape::Semicircle.collapsed_extent(natural), Size::new(<span class="number">200</span>, <span class="number">100</span>));
-<a href=#336 id=336 data-nosnippet>336</a>        <span class="macro">assert_eq!</span>(CardShape::Rectangle.collapsed_extent(natural), Size::new(<span class="number">200</span>, -<span class="number">1</span>));
-<a href=#337 id=337 data-nosnippet>337</a>        <span class="comment">// Hexagon: 2R x sqrt(3)R pin on the larger axis.
-<a href=#338 id=338 data-nosnippet>338</a>        </span><span class="macro">assert_eq!</span>(CardShape::Hexagon.collapsed_extent(natural), Size::new(<span class="number">200</span>, <span class="number">174</span>));
-<a href=#339 id=339 data-nosnippet>339</a>    }
-<a href=#340 id=340 data-nosnippet>340</a>
-<a href=#341 id=341 data-nosnippet>341</a>    <span class="attr">#[test]
-<a href=#342 id=342 data-nosnippet>342</a>    </span><span class="kw">fn </span>fit_extent_keeps_the_native_silhouette_aspect() {
-<a href=#343 id=343 data-nosnippet>343</a>        <span class="kw">let </span>fit = Vec2::&lt;Pixels&gt;::new(<span class="number">200.0</span>, <span class="number">120.0</span>);
-<a href=#344 id=344 data-nosnippet>344</a>        <span class="comment">// Circle: the square on the smaller edge; dome: 2r x r
-<a href=#345 id=345 data-nosnippet>345</a>        // capped by the fit; rectangle: the content's aspect.
-<a href=#346 id=346 data-nosnippet>346</a>        </span><span class="macro">assert_eq!</span>(CardShape::Circle.fit_extent(fit), Vec2::&lt;Pixels&gt;::new(<span class="number">120.0</span>, <span class="number">120.0</span>));
-<a href=#347 id=347 data-nosnippet>347</a>        <span class="macro">assert_eq!</span>(CardShape::Semicircle.fit_extent(fit), Vec2::&lt;Pixels&gt;::new(<span class="number">200.0</span>, <span class="number">100.0</span>));
-<a href=#348 id=348 data-nosnippet>348</a>        <span class="macro">assert_eq!</span>(CardShape::Rectangle.fit_extent(fit), fit);
-<a href=#349 id=349 data-nosnippet>349</a>        <span class="comment">// Hexagon: 2R x sqrt(3)R - the height binds at 120.
-<a href=#350 id=350 data-nosnippet>350</a>        </span><span class="kw">let </span>hex = CardShape::Hexagon.fit_extent(fit);
-<a href=#351 id=351 data-nosnippet>351</a>        <span class="macro">assert!</span>((hex.y - <span class="number">120.0</span>).abs() &lt; <span class="number">1e-9</span>);
-<a href=#352 id=352 data-nosnippet>352</a>        <span class="macro">assert!</span>((hex.x - <span class="number">120.0 </span>/ SQRT_3_OVER_2).abs() &lt; <span class="number">1e-9</span>);
-<a href=#353 id=353 data-nosnippet>353</a>    }
-<a href=#354 id=354 data-nosnippet>354</a>
-<a href=#355 id=355 data-nosnippet>355</a>    <span class="attr">#[test]
-<a href=#356 id=356 data-nosnippet>356</a>    </span><span class="kw">fn </span>hexagon_support_reaches_the_vertices_exactly() {
-<a href=#357 id=357 data-nosnippet>357</a>        <span class="kw">let </span>footprint = Vec2::&lt;Pixels&gt;::new(<span class="number">200.0</span>, <span class="number">174.0</span>);
-<a href=#358 id=358 data-nosnippet>358</a>        <span class="comment">// Along +x the support is the circumradius (a vertex sits
-<a href=#359 id=359 data-nosnippet>359</a>        // there); straight up it is the inradius R * sqrt(3)/2.
-<a href=#360 id=360 data-nosnippet>360</a>        </span><span class="macro">assert!</span>((CardShape::Hexagon.contour_support(RotationRad::ZERO, footprint).as_f64() - <span class="number">100.0</span>).abs() &lt; <span class="number">1e-9</span>);
-<a href=#361 id=361 data-nosnippet>361</a>        <span class="macro">assert!</span>((CardShape::Hexagon.contour_support(RotationRad::QUARTER_TURN, footprint).as_f64() - <span class="number">86.6</span>).abs() &lt; <span class="number">0.01</span>);
-<a href=#362 id=362 data-nosnippet>362</a>        <span class="macro">assert_eq!</span>(CardShape::Hexagon.bounding_radius(footprint).as_f64(), <span class="number">100.0</span>);
-<a href=#363 id=363 data-nosnippet>363</a>    }
-<a href=#364 id=364 data-nosnippet>364</a>}
+<a href=#285 id=285 data-nosnippet>285</a>
+<a href=#286 id=286 data-nosnippet>286</a><span class="attr">#[cfg(feature = <span class="string">"i18n"</span>)]
+<a href=#287 id=287 data-nosnippet>287</a></span><span class="kw">impl </span>smearor_commons_i18n::HasL10nKey <span class="kw">for </span>CardShape {
+<a href=#288 id=288 data-nosnippet>288</a>    <span class="kw">fn </span>l10n_key(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; <span class="kw-2">&amp;</span>str {
+<a href=#289 id=289 data-nosnippet>289</a>        <span class="kw">match </span><span class="self">self </span>{
+<a href=#290 id=290 data-nosnippet>290</a>            <span class="self">Self</span>::Rectangle =&gt; <span class="string">"shape-rectangle"</span>,
+<a href=#291 id=291 data-nosnippet>291</a>            <span class="self">Self</span>::Circle =&gt; <span class="string">"shape-circle"</span>,
+<a href=#292 id=292 data-nosnippet>292</a>            <span class="self">Self</span>::Semicircle =&gt; <span class="string">"shape-semicircle"</span>,
+<a href=#293 id=293 data-nosnippet>293</a>            <span class="self">Self</span>::Hexagon =&gt; <span class="string">"shape-hexagon"</span>,
+<a href=#294 id=294 data-nosnippet>294</a>            <span class="self">Self</span>::Octagon =&gt; <span class="string">"shape-octagon"</span>,
+<a href=#295 id=295 data-nosnippet>295</a>            <span class="self">Self</span>::Annulus =&gt; <span class="string">"shape-annulus"</span>,
+<a href=#296 id=296 data-nosnippet>296</a>        }
+<a href=#297 id=297 data-nosnippet>297</a>    }
+<a href=#298 id=298 data-nosnippet>298</a>}
+<a href=#299 id=299 data-nosnippet>299</a>
+<a href=#300 id=300 data-nosnippet>300</a><span class="attr">#[cfg(test)]
+<a href=#301 id=301 data-nosnippet>301</a></span><span class="kw">mod </span>tests {
+<a href=#302 id=302 data-nosnippet>302</a>    <span class="kw">use super</span>::<span class="kw-2">*</span>;
+<a href=#303 id=303 data-nosnippet>303</a>
+<a href=#304 id=304 data-nosnippet>304</a>    <span class="attr">#[test]
+<a href=#305 id=305 data-nosnippet>305</a>    </span><span class="kw">fn </span>default_shape_is_rectangle() {
+<a href=#306 id=306 data-nosnippet>306</a>        <span class="macro">assert_eq!</span>(CardShape::default(), CardShape::Rectangle);
+<a href=#307 id=307 data-nosnippet>307</a>    }
+<a href=#308 id=308 data-nosnippet>308</a>
+<a href=#309 id=309 data-nosnippet>309</a>    <span class="attr">#[test]
+<a href=#310 id=310 data-nosnippet>310</a>    </span><span class="kw">fn </span>circle_support_is_the_disk_radius_everywhere() {
+<a href=#311 id=311 data-nosnippet>311</a>        <span class="kw">let </span>footprint = Vec2::&lt;Pixels&gt;::new(<span class="number">200.0</span>, <span class="number">200.0</span>);
+<a href=#312 id=312 data-nosnippet>312</a>        <span class="kw">for </span>direction <span class="kw">in </span>[RotationRad::ZERO, RotationRad::QUARTER_TURN, RotationRad::new(<span class="number">1.1</span>)] {
+<a href=#313 id=313 data-nosnippet>313</a>            <span class="macro">assert_eq!</span>(CardShape::Circle.contour_support(direction, footprint).as_f64(), <span class="number">100.0</span>);
+<a href=#314 id=314 data-nosnippet>314</a>        }
+<a href=#315 id=315 data-nosnippet>315</a>    }
+<a href=#316 id=316 data-nosnippet>316</a>
+<a href=#317 id=317 data-nosnippet>317</a>    <span class="attr">#[test]
+<a href=#318 id=318 data-nosnippet>318</a>    </span><span class="kw">fn </span>rectangle_support_follows_the_box_contour() {
+<a href=#319 id=319 data-nosnippet>319</a>        <span class="kw">let </span>footprint = Vec2::&lt;Pixels&gt;::new(<span class="number">200.0</span>, <span class="number">100.0</span>);
+<a href=#320 id=320 data-nosnippet>320</a>        <span class="comment">// Straight down: the support reaches the bottom edge (h/2).
+<a href=#321 id=321 data-nosnippet>321</a>        </span><span class="macro">assert!</span>((CardShape::Rectangle.contour_support(RotationRad::QUARTER_TURN, footprint).as_f64() - <span class="number">50.0</span>).abs() &lt; <span class="number">1e-9</span>);
+<a href=#322 id=322 data-nosnippet>322</a>        <span class="comment">// Diagonal (cos=0.8, sin=0.6): (0.8*200 + 0.6*100) / 2 = 110.
+<a href=#323 id=323 data-nosnippet>323</a>        </span><span class="kw">let </span>direction = RotationRad::new(<span class="number">0.6435</span>);
+<a href=#324 id=324 data-nosnippet>324</a>        <span class="macro">assert!</span>((CardShape::Rectangle.contour_support(direction, footprint).as_f64() - <span class="number">110.0</span>).abs() &lt; <span class="number">1.0</span>);
+<a href=#325 id=325 data-nosnippet>325</a>    }
+<a href=#326 id=326 data-nosnippet>326</a>
+<a href=#327 id=327 data-nosnippet>327</a>    <span class="attr">#[test]
+<a href=#328 id=328 data-nosnippet>328</a>    </span><span class="kw">fn </span>bounding_radius_circumscribes_the_shape() {
+<a href=#329 id=329 data-nosnippet>329</a>        <span class="comment">// Circle/dome: the disk's own radius. Rectangle: the
+<a href=#330 id=330 data-nosnippet>330</a>        // circumscribed circle sqrt(200^2 + 100^2) / 2.
+<a href=#331 id=331 data-nosnippet>331</a>        </span><span class="kw">let </span>square = Vec2::&lt;Pixels&gt;::new(<span class="number">200.0</span>, <span class="number">200.0</span>);
+<a href=#332 id=332 data-nosnippet>332</a>        <span class="kw">let </span>rect = Vec2::&lt;Pixels&gt;::new(<span class="number">200.0</span>, <span class="number">100.0</span>);
+<a href=#333 id=333 data-nosnippet>333</a>        <span class="macro">assert_eq!</span>(CardShape::Circle.bounding_radius(square).as_f64(), <span class="number">100.0</span>);
+<a href=#334 id=334 data-nosnippet>334</a>        <span class="macro">assert_eq!</span>(CardShape::Semicircle.bounding_radius(rect).as_f64(), <span class="number">100.0</span>);
+<a href=#335 id=335 data-nosnippet>335</a>        <span class="macro">assert!</span>((CardShape::Rectangle.bounding_radius(rect).as_f64() - <span class="number">111.803</span>).abs() &lt; <span class="number">0.001</span>);
+<a href=#336 id=336 data-nosnippet>336</a>    }
+<a href=#337 id=337 data-nosnippet>337</a>
+<a href=#338 id=338 data-nosnippet>338</a>    <span class="attr">#[test]
+<a href=#339 id=339 data-nosnippet>339</a>    </span><span class="kw">fn </span>semicircle_support_matches_the_full_circle() {
+<a href=#340 id=340 data-nosnippet>340</a>        <span class="kw">let </span>footprint = Vec2::&lt;Pixels&gt;::new(<span class="number">200.0</span>, <span class="number">100.0</span>);
+<a href=#341 id=341 data-nosnippet>341</a>        <span class="macro">assert_eq!</span>(CardShape::Semicircle.contour_support(RotationRad::QUARTER_TURN, footprint).as_f64(), <span class="number">100.0</span>);
+<a href=#342 id=342 data-nosnippet>342</a>    }
+<a href=#343 id=343 data-nosnippet>343</a>
+<a href=#344 id=344 data-nosnippet>344</a>    <span class="attr">#[test]
+<a href=#345 id=345 data-nosnippet>345</a>    </span><span class="kw">fn </span>collapsed_extent_keeps_each_shape_silhouette() {
+<a href=#346 id=346 data-nosnippet>346</a>        <span class="kw">let </span>natural = Size::new(<span class="number">200</span>, <span class="number">120</span>);
+<a href=#347 id=347 data-nosnippet>347</a>        <span class="comment">// Circle: square pin on the larger axis; dome: 2r x r;
+<a href=#348 id=348 data-nosnippet>348</a>        // rectangle: width only (-1 = the folded measure decides).
+<a href=#349 id=349 data-nosnippet>349</a>        </span><span class="macro">assert_eq!</span>(CardShape::Circle.collapsed_extent(natural), Size::new(<span class="number">200</span>, <span class="number">200</span>));
+<a href=#350 id=350 data-nosnippet>350</a>        <span class="macro">assert_eq!</span>(CardShape::Semicircle.collapsed_extent(natural), Size::new(<span class="number">200</span>, <span class="number">100</span>));
+<a href=#351 id=351 data-nosnippet>351</a>        <span class="macro">assert_eq!</span>(CardShape::Rectangle.collapsed_extent(natural), Size::new(<span class="number">200</span>, -<span class="number">1</span>));
+<a href=#352 id=352 data-nosnippet>352</a>        <span class="comment">// Hexagon: 2R x sqrt(3)R pin on the larger axis.
+<a href=#353 id=353 data-nosnippet>353</a>        </span><span class="macro">assert_eq!</span>(CardShape::Hexagon.collapsed_extent(natural), Size::new(<span class="number">200</span>, <span class="number">174</span>));
+<a href=#354 id=354 data-nosnippet>354</a>    }
+<a href=#355 id=355 data-nosnippet>355</a>
+<a href=#356 id=356 data-nosnippet>356</a>    <span class="attr">#[test]
+<a href=#357 id=357 data-nosnippet>357</a>    </span><span class="kw">fn </span>fit_extent_keeps_the_native_silhouette_aspect() {
+<a href=#358 id=358 data-nosnippet>358</a>        <span class="kw">let </span>fit = Vec2::&lt;Pixels&gt;::new(<span class="number">200.0</span>, <span class="number">120.0</span>);
+<a href=#359 id=359 data-nosnippet>359</a>        <span class="comment">// Circle: the square on the smaller edge; dome: 2r x r
+<a href=#360 id=360 data-nosnippet>360</a>        // capped by the fit; rectangle: the content's aspect.
+<a href=#361 id=361 data-nosnippet>361</a>        </span><span class="macro">assert_eq!</span>(CardShape::Circle.fit_extent(fit), Vec2::&lt;Pixels&gt;::new(<span class="number">120.0</span>, <span class="number">120.0</span>));
+<a href=#362 id=362 data-nosnippet>362</a>        <span class="macro">assert_eq!</span>(CardShape::Semicircle.fit_extent(fit), Vec2::&lt;Pixels&gt;::new(<span class="number">200.0</span>, <span class="number">100.0</span>));
+<a href=#363 id=363 data-nosnippet>363</a>        <span class="macro">assert_eq!</span>(CardShape::Rectangle.fit_extent(fit), fit);
+<a href=#364 id=364 data-nosnippet>364</a>        <span class="comment">// Hexagon: 2R x sqrt(3)R - the height binds at 120.
+<a href=#365 id=365 data-nosnippet>365</a>        </span><span class="kw">let </span>hex = CardShape::Hexagon.fit_extent(fit);
+<a href=#366 id=366 data-nosnippet>366</a>        <span class="macro">assert!</span>((hex.y - <span class="number">120.0</span>).abs() &lt; <span class="number">1e-9</span>);
+<a href=#367 id=367 data-nosnippet>367</a>        <span class="macro">assert!</span>((hex.x - <span class="number">120.0 </span>/ SQRT_3_OVER_2).abs() &lt; <span class="number">1e-9</span>);
+<a href=#368 id=368 data-nosnippet>368</a>    }
+<a href=#369 id=369 data-nosnippet>369</a>
+<a href=#370 id=370 data-nosnippet>370</a>    <span class="attr">#[test]
+<a href=#371 id=371 data-nosnippet>371</a>    </span><span class="kw">fn </span>hexagon_support_reaches_the_vertices_exactly() {
+<a href=#372 id=372 data-nosnippet>372</a>        <span class="kw">let </span>footprint = Vec2::&lt;Pixels&gt;::new(<span class="number">200.0</span>, <span class="number">174.0</span>);
+<a href=#373 id=373 data-nosnippet>373</a>        <span class="comment">// Along +x the support is the circumradius (a vertex sits
+<a href=#374 id=374 data-nosnippet>374</a>        // there); straight up it is the inradius R * sqrt(3)/2.
+<a href=#375 id=375 data-nosnippet>375</a>        </span><span class="macro">assert!</span>((CardShape::Hexagon.contour_support(RotationRad::ZERO, footprint).as_f64() - <span class="number">100.0</span>).abs() &lt; <span class="number">1e-9</span>);
+<a href=#376 id=376 data-nosnippet>376</a>        <span class="macro">assert!</span>((CardShape::Hexagon.contour_support(RotationRad::QUARTER_TURN, footprint).as_f64() - <span class="number">86.6</span>).abs() &lt; <span class="number">0.01</span>);
+<a href=#377 id=377 data-nosnippet>377</a>        <span class="macro">assert_eq!</span>(CardShape::Hexagon.bounding_radius(footprint).as_f64(), <span class="number">100.0</span>);
+<a href=#378 id=378 data-nosnippet>378</a>    }
+<a href=#379 id=379 data-nosnippet>379</a>}
 </code></pre></div></section></main></body></html>
