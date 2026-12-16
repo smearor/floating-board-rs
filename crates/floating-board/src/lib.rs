@@ -44,6 +44,7 @@ pub use floating_board_model as domain;
 pub mod widget;
 
 mod l10n;
+mod labels;
 
 /// libadwaita, re-exported for consumers of `ChromeStyle::Adwaita` so
 /// they can call `adw::init()` without depending on the exact

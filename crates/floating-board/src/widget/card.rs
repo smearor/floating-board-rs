@@ -11,6 +11,7 @@ use crate::domain::GroupContext;
 use crate::domain::ScaleFactor;
 use crate::domain::TurnDirection;
 use crate::l10n::l10n;
+use crate::labels::Labels;
 use crate::widget::board::FloatingBoard;
 use crate::widget::card_config::CardConfig;
 use crate::widget::card_layer::CardLayer;
@@ -57,6 +58,7 @@ use smearor_commons_geometry::RotationDirection;
 use smearor_commons_geometry::RotationRad;
 use smearor_commons_geometry::Vec2;
 use smearor_commons_geometry::WidgetSizeExt;
+use smearor_commons_i18n::WidgetI18nExt;
 use smearor_commons_layout::Seat;
 use smearor_commons_physics::AngularVelocity;
 use smearor_commons_physics::Velocity;
@@ -660,7 +662,7 @@ impl Card {
             if button.icon_name().is_some_and(|icon| icon.starts_with("go-")) {
                 button.set_icon_name(if folded { "go-up-symbolic" } else { "go-down-symbolic" });
             }
-            button.set_tooltip_text(Some(&l10n().message(if folded { "card-unfold" } else { "card-fold" })));
+            button.set_tooltip_i18n(l10n(), if folded { Labels::CardUnfold } else { Labels::CardFold });
         }
         if folded {
             self.add_css_class(CLASS_FOLDED);

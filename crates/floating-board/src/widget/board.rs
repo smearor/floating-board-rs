@@ -29,6 +29,7 @@ use crate::domain::SlotIndex;
 use crate::domain::SlotPlacement;
 use crate::domain::TurnDirection;
 use crate::l10n::l10n;
+use crate::labels::Labels;
 use crate::widget::board_signal::BoardSignal;
 use crate::widget::card::Card;
 use crate::widget::card_alignment::CardAlignment;
@@ -106,6 +107,7 @@ use smearor_commons_geometry::Site;
 use smearor_commons_geometry::Vec2;
 use smearor_commons_geometry::VoronoiDiagram;
 use smearor_commons_geometry::WidgetSizeExt;
+use smearor_commons_i18n::WidgetI18nExt;
 use smearor_commons_layout::LayoutItem;
 use smearor_commons_layout::LayoutStrategy;
 use smearor_commons_layout::Seat;
@@ -4731,11 +4733,11 @@ impl FloatingBoard {
         controls.set_visible(self.imp().view_buttons.get());
 
         let zoom_in = Button::with_label("+");
-        zoom_in.set_tooltip_text(Some(&l10n().message("view-zoom-in")));
+        zoom_in.set_tooltip_i18n(l10n(), Labels::ViewZoomIn);
         let zoom_out = Button::with_label("−");
-        zoom_out.set_tooltip_text(Some(&l10n().message("view-zoom-out")));
+        zoom_out.set_tooltip_i18n(l10n(), Labels::ViewZoomOut);
         let reset = Button::with_label("⟲");
-        reset.set_tooltip_text(Some(&l10n().message("view-reset")));
+        reset.set_tooltip_i18n(l10n(), Labels::ViewReset);
 
         let board_weak = self.downgrade();
         zoom_in.connect_clicked(move |_| {

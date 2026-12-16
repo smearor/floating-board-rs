@@ -8,17 +8,19 @@ smearor_commons_i18n::l10n_catalog! {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::l10n;
+
+    use crate::labels::Labels;
+
+    use smearor_commons_i18n::fl;
 
     #[test]
     fn known_message_resolves() {
-        let message = l10n().message("card-close");
-        assert!(!message.is_empty());
-        assert_ne!(message, "card-close");
+        assert_ne!(fl!(l10n(), Labels::CardClose), "card-close");
     }
 
     #[test]
     fn unknown_message_falls_back_to_id() {
-        assert_eq!(l10n().message("no-such-message"), "no-such-message");
+        assert_eq!(fl!(l10n(), "no-such-message"), "no-such-message");
     }
 }

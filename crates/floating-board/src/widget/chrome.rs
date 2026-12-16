@@ -20,6 +20,7 @@ use crate::domain::ChromeSlot;
 use crate::domain::ChromeStyle;
 use crate::domain::TurnDirection;
 use crate::l10n::l10n;
+use crate::labels::Labels;
 use crate::widget::card::Card;
 use crate::widget::card_config::CardConfig;
 use crate::widget::css::CLASS_ARC_BAND;
@@ -41,7 +42,11 @@ use gtk4::DrawingArea;
 use gtk4::Label;
 use gtk4::Orientation;
 use gtk4::Widget;
+use gtk4::cairo::Context;
+use gtk4::cairo::Format;
+use gtk4::cairo::ImageSurface;
 use gtk4::cairo::LineCap;
+use gtk4::gdk::RGBA;
 use gtk4::pango::EllipsizeMode;
 use gtk4::prelude::BoxExt;
 use gtk4::prelude::ButtonExt;
@@ -54,6 +59,8 @@ use smearor_commons_geometry::Degrees;
 use smearor_commons_geometry::RotationDirection;
 use smearor_commons_geometry::Vec2;
 use smearor_commons_geometry::WidgetSizeExt;
+use smearor_commons_i18n::WidgetI18nExt;
+use smearor_commons_i18n::fl;
 use std::cell::RefCell;
 use std::f64::consts::FRAC_PI_2;
 use std::rc::Rc;
@@ -63,7 +70,7 @@ use tracing::warn;
 /// The `color` property's channels as bit patterns for cache keys -
 /// the resolved color is part of what a chrome drawing paints, so a
 /// palette or theme change must re-rasterize.
-fn rgba_bits(rgba: &gtk4::gdk::RGBA) -> [u32; 4] {
+fn rgba_bits(rgba: &RGBA) -> [u32; 4] {
     [rgba.red().to_bits(), rgba.green().to_bits(), rgba.blue().to_bits(), rgba.alpha().to_bits()]
 }
 
@@ -73,14 +80,7 @@ fn rgba_bits(rgba: &gtk4::gdk::RGBA) -> [u32; 4] {
 /// must name everything `raster` reads (size, shape parameters,
 /// resolved colors); the expensive pass then runs once per key and
 /// the recording only replays a surface blit.
-fn blit_cached<K: PartialEq>(
-    cache: &RefCell<Option<(K, gtk4::cairo::ImageSurface)>>,
-    key: K,
-    cr: &gtk4::cairo::Context,
-    width: i32,
-    height: i32,
-    raster: impl FnOnce(&gtk4::cairo::Context),
-) {
+fn blit_cached<K: PartialEq>(cache: &RefCell<Option<(K, ImageSurface)>>, key: K, cr: &Context, width: i32, height: i32, raster: impl FnOnce(&Context)) {
     if width <= 0 || height <= 0 {
         return;
     }
@@ -89,16 +89,14 @@ fn blit_cached<K: PartialEq>(
         .as_ref()
         .and_then(|(cached_key, surface)| (*cached_key == key).then(|| surface.clone()));
     let surface = cached.or_else(|| {
-        let rendered = gtk4::cairo::ImageSurface::create(gtk4::cairo::Format::ARgb32, width, height)
-            .ok()
-            .and_then(|surface| {
-                gtk4::cairo::Context::new(&surface).ok().map(|context| {
-                    raster(&context);
-                    drop(context);
-                    surface.flush();
-                    surface
-                })
-            });
+        let rendered = ImageSurface::create(Format::ARgb32, width, height).ok().and_then(|surface| {
+            Context::new(&surface).ok().map(|context| {
+                raster(&context);
+                drop(context);
+                surface.flush();
+                surface
+            })
+        });
         *cache.borrow_mut() = rendered.clone().map(|surface| (key, surface));
         rendered
     });
@@ -137,7 +135,7 @@ impl Card {
     /// produces a chrome-free card; use `DragHandle::WholeCard` or
     /// `headerless` for those).
     pub(crate) fn mount_chrome(&self, config: &CardConfig) {
-        let title = config.title.clone().unwrap_or_else(|| l10n().message("card-untitled"));
+        let title = config.title.clone().unwrap_or_else(|| fl!(l10n(), Labels::CardUntitled));
         *self.imp().title_text.borrow_mut() = title.clone();
         let slots = config.effective_chrome_slots();
         let style = config.chrome_style.resolved();
@@ -438,7 +436,7 @@ impl Card {
     pub(crate) fn build_minimize_button(&self, icon_name: &str) -> Button {
         let button = Button::from_icon_name(icon_name);
         button.add_css_class("flat");
-        button.set_tooltip_text(Some(&l10n().message("card-fold")));
+        button.set_tooltip_i18n(l10n(), Labels::CardFold);
         let card_weak = self.downgrade();
         button.connect_clicked(move |_| {
             if let Some(card) = card_weak.upgrade() {
@@ -454,7 +452,7 @@ impl Card {
     pub(crate) fn build_close_button(&self) -> Button {
         let button = Button::from_icon_name("window-close-symbolic");
         button.add_css_class("flat");
-        button.set_tooltip_text(Some(&l10n().message("card-close")));
+        button.set_tooltip_i18n(l10n(), Labels::CardClose);
         let board_weak = self.imp().board.borrow().clone();
         let id = self.id();
         button.connect_clicked(move |_| {
@@ -471,12 +469,12 @@ impl Card {
     /// `RotateCounterClockwise`, inline and satellite mounts alike.
     pub(crate) fn build_rotate_button(&self, direction: RotationDirection) -> Button {
         let (icon_name, tooltip) = match direction {
-            RotationDirection::Clockwise => ("object-rotate-right-symbolic", "card-rotate-clockwise"),
-            RotationDirection::CounterClockwise => ("object-rotate-left-symbolic", "card-rotate-counter-clockwise"),
+            RotationDirection::Clockwise => ("object-rotate-right-symbolic", Labels::CardRotateClockwise),
+            RotationDirection::CounterClockwise => ("object-rotate-left-symbolic", Labels::CardRotateCounterClockwise),
         };
         let button = Button::from_icon_name(icon_name);
         button.add_css_class("flat");
-        button.set_tooltip_text(Some(&l10n().message(tooltip)));
+        button.set_tooltip_i18n(l10n(), tooltip);
         let card_weak = self.downgrade();
         button.connect_clicked(move |_| {
             if let Some(card) = card_weak.upgrade() {
@@ -493,12 +491,12 @@ impl Card {
     /// a passed card lands at the seat's edge lane.
     pub(crate) fn build_pass_button(&self, direction: TurnDirection) -> Button {
         let (icon_name, tooltip) = match direction {
-            TurnDirection::Clockwise => ("go-previous-symbolic", "card-next-seat"),
-            TurnDirection::CounterClockwise => ("go-next-symbolic", "card-previous-seat"),
+            TurnDirection::Clockwise => ("go-previous-symbolic", Labels::CardNextSeat),
+            TurnDirection::CounterClockwise => ("go-next-symbolic", Labels::CardPreviousSeat),
         };
         let button = Button::from_icon_name(icon_name);
         button.add_css_class("flat");
-        button.set_tooltip_text(Some(&l10n().message(tooltip)));
+        button.set_tooltip_i18n(l10n(), tooltip);
         let card_weak = self.downgrade();
         button.connect_clicked(move |_| {
             if let Some(card) = card_weak.upgrade() {
@@ -531,7 +529,7 @@ fn arc_band(card: &Card) -> DrawingArea {
     band.add_css_class(CLASS_ARC_BAND);
     band.set_can_target(false);
     let card_weak = card.downgrade();
-    let cache: Rc<RefCell<Option<(ArcBandKey, gtk4::cairo::ImageSurface)>>> = Rc::new(RefCell::new(None));
+    let cache: Rc<RefCell<Option<(ArcBandKey, ImageSurface)>>> = Rc::new(RefCell::new(None));
     band.set_draw_func(move |area, cr, width, height| {
         let Some(card) = card_weak.upgrade() else { return };
         let imp = card.imp();
@@ -616,7 +614,7 @@ fn bar_band(card: &Card, top: bool) -> DrawingArea {
     band.add_css_class(CLASS_BAR_BAND);
     band.set_can_target(false);
     let card_weak = card.downgrade();
-    let cache: Rc<RefCell<Option<(BarBandKey, gtk4::cairo::ImageSurface)>>> = Rc::new(RefCell::new(None));
+    let cache: Rc<RefCell<Option<(BarBandKey, ImageSurface)>>> = Rc::new(RefCell::new(None));
     band.set_draw_func(move |area, cr, width, height| {
         let Some(card) = card_weak.upgrade() else { return };
         let imp = card.imp();
@@ -681,7 +679,7 @@ type BarBandKey = (i32, i32, CardShape, [u32; 4]);
 fn drag_handle_label() -> Label {
     let handle = Label::new(Some("\u{2261}"));
     handle.add_css_class(CLASS_HANDLE);
-    handle.set_tooltip_text(Some(&l10n().message("card-handle")));
+    handle.set_tooltip_i18n(l10n(), Labels::CardHandle);
     handle
 }
 
@@ -712,8 +710,8 @@ fn resize_grip() -> DrawingArea {
     grip.set_content_width(RESIZE_GRIP_SIZE);
     grip.set_content_height(RESIZE_GRIP_SIZE);
     grip.set_cursor_from_name(Some("nwse-resize"));
-    grip.set_tooltip_text(Some(&l10n().message("card-resize")));
-    let cache: Rc<RefCell<Option<(GripKey, gtk4::cairo::ImageSurface)>>> = Rc::new(RefCell::new(None));
+    grip.set_tooltip_i18n(l10n(), Labels::CardResize);
+    let cache: Rc<RefCell<Option<(GripKey, ImageSurface)>>> = Rc::new(RefCell::new(None));
     grip.set_draw_func(move |grip, cr, width, height| {
         let key: GripKey = (width, height, rgba_bits(&grip.color()));
         blit_cached(&cache, key, cr, width, height, |cr| {
@@ -747,8 +745,8 @@ fn rotate_grip() -> DrawingArea {
     grip.set_content_width(ROTATE_GRIP_SIZE);
     grip.set_content_height(ROTATE_GRIP_SIZE);
     grip.set_cursor_from_name(Some("grab"));
-    grip.set_tooltip_text(Some(&l10n().message("card-rotate")));
-    let cache: Rc<RefCell<Option<(GripKey, gtk4::cairo::ImageSurface)>>> = Rc::new(RefCell::new(None));
+    grip.set_tooltip_i18n(l10n(), Labels::CardRotate);
+    let cache: Rc<RefCell<Option<(GripKey, ImageSurface)>>> = Rc::new(RefCell::new(None));
     grip.set_draw_func(move |grip, cr, width, height| {
         let key: GripKey = (width, height, rgba_bits(&grip.color()));
         blit_cached(&cache, key, cr, width, height, |cr| {
@@ -808,15 +806,28 @@ mod adwaita {
     use crate::widget::chrome::drag_handle_label;
     use crate::widget::chrome::skip_satellite;
     use crate::widget::css::CLASS_HEADER;
+    use glib::idle_add_local_once;
     use glib::object::Cast;
     use glib::object::IsA;
     use glib::prelude::ObjectExt;
+    use gtk4::Accessible;
+    use gtk4::Buildable;
+    use gtk4::Button;
+    use gtk4::ConstraintTarget;
+    use gtk4::EventController;
+    use gtk4::Gesture;
+    use gtk4::Orientable;
+    use gtk4::Settings;
+    use gtk4::Widget;
+    use gtk4::gio::ListModel;
     use gtk4::gio::prelude::ListModelExt;
     use gtk4::prelude::BoxExt;
     use gtk4::prelude::EventControllerExt;
     use gtk4::prelude::WidgetExt;
     use gtk4::subclass::prelude::ObjectSubclassIsExt;
     use libadwaita as adw;
+    use libadwaita::HeaderBar;
+    use libadwaita::WindowTitle;
     use smearor_commons_geometry::RotationDirection;
     use tracing::debug;
 
@@ -854,8 +865,8 @@ mod adwaita {
         /// `gtk4::Box` carrying the `windowcontrols` CSS node name - see
         /// [`imp::ChromeControls`].
         pub struct ChromeControls(ObjectSubclass<imp::ChromeControls>)
-            @extends gtk4::Box, gtk4::Widget,
-            @implements gtk4::Accessible, gtk4::Buildable, gtk4::ConstraintTarget, gtk4::Orientable;
+            @extends gtk4::Box, Widget,
+            @implements Accessible, Buildable, ConstraintTarget, Orientable;
     }
 
     impl ChromeControls {
@@ -873,7 +884,7 @@ mod adwaita {
             if !adw::is_initialized() {
                 debug!("ChromeStyle::Adwaita configured - call `adw::init()` (or use `adw::Application`) for themed styling");
             }
-            let header = adw::HeaderBar::new();
+            let header = HeaderBar::new();
             header.set_show_start_title_buttons(false);
             header.set_show_end_title_buttons(false);
             // The headerbar paints the window chrome background; keep the
@@ -915,10 +926,10 @@ mod adwaita {
             // keeps the historical behavior - `Minimize`/`Close`
             // follow `gtk-decoration-layout`, other actions append to
             // the end controls.
-            let mut minimize_button: Option<gtk4::Button> = None;
-            let mut close_button: Option<gtk4::Button> = None;
-            let mut start_extras: Vec<gtk4::Button> = Vec::new();
-            let mut end_extras: Vec<gtk4::Button> = Vec::new();
+            let mut minimize_button: Option<Button> = None;
+            let mut close_button: Option<Button> = None;
+            let mut start_extras: Vec<Button> = Vec::new();
+            let mut end_extras: Vec<Button> = Vec::new();
             let mut header_children = 0usize;
             for slot in slots {
                 if slot.placement == ChromePlacement::Satellite {
@@ -937,7 +948,7 @@ mod adwaita {
                         header_children += 1;
                     }
                     ChromeElement::Title => {
-                        let title_widget = adw::WindowTitle::new(title, "");
+                        let title_widget = WindowTitle::new(title, "");
                         Self::track_condition(imp, slot, &title_widget.clone().upcast());
                         title_widget.set_visible(!config.headerless);
                         match slot.placement {
@@ -1023,7 +1034,7 @@ mod adwaita {
     /// right of the `:` separator (e.g. Rewaita's `"close,minimize:"`
     /// moves all controls to the left side).
     fn decoration_layout_names() -> (Vec<String>, Vec<String>) {
-        let layout = gtk4::Settings::default()
+        let layout = Settings::default()
             .and_then(|settings| settings.gtk_decoration_layout())
             .map(|layout| layout.to_string())
             .unwrap_or_else(|| DEFAULT_DECORATION_LAYOUT.to_string());
@@ -1042,13 +1053,7 @@ mod adwaita {
     /// (rotate/pass steps): `start_extras` lead the start controls
     /// (outermost first, like GNOME's app-buttons-left convention),
     /// `end_extras` trail the end controls.
-    fn pack_window_controls(
-        header: &adw::HeaderBar,
-        minimize: Option<gtk4::Button>,
-        close: Option<gtk4::Button>,
-        start_extras: Vec<gtk4::Button>,
-        end_extras: Vec<gtk4::Button>,
-    ) {
+    fn pack_window_controls(header: &HeaderBar, minimize: Option<Button>, close: Option<Button>, start_extras: Vec<Button>, end_extras: Vec<Button>) {
         let (start_names, end_names) = decoration_layout_names();
         let start_controls = ChromeControls::new();
         let end_controls = ChromeControls::new();
@@ -1096,8 +1101,8 @@ mod adwaita {
 
     /// A gesture controller not tagged `CARD_GESTURE_NAME` - i.e. one of
     /// the HeaderBar's internal window gestures.
-    fn is_foreign_gesture(controller: &gtk4::EventController) -> bool {
-        controller.is::<gtk4::Gesture>() && controller.name().as_deref() != Some(CARD_GESTURE_NAME)
+    fn is_foreign_gesture(controller: &EventController) -> bool {
+        controller.is::<Gesture>() && controller.name().as_deref() != Some(CARD_GESTURE_NAME)
     }
 
     /// Removes every foreign gesture on `widget` and its descendants,
@@ -1105,15 +1110,15 @@ mod adwaita {
     /// *before* touching controllers - a button's internal `GestureClick`
     /// is a foreign gesture by the tag rule, yet it is exactly what
     /// makes the button work.
-    fn strip_foreign_gestures(widget: &impl IsA<gtk4::Widget>) {
-        let widget = widget.upcast_ref::<gtk4::Widget>();
-        if widget.is::<gtk4::Button>() {
+    fn strip_foreign_gestures(widget: &impl IsA<Widget>) {
+        let widget = widget.upcast_ref::<Widget>();
+        if widget.is::<Button>() {
             return;
         }
         let controllers = widget.observe_controllers();
         for index in (0..controllers.n_items()).rev() {
             let Some(item) = controllers.item(index) else { continue };
-            let Ok(controller) = item.downcast::<gtk4::EventController>() else {
+            let Ok(controller) = item.downcast::<EventController>() else {
                 continue;
             };
             if is_foreign_gesture(&controller) {
@@ -1131,19 +1136,19 @@ mod adwaita {
     /// registered *after* construction (e.g. on realize) and removes
     /// them. Removal is deferred out of the `items_changed` emission -
     /// mutating a list model inside its own change handler is fragile.
-    fn watch_foreign_gestures(header: &adw::HeaderBar, controllers: &gtk4::gio::ListModel) {
+    fn watch_foreign_gestures(header: &adw::HeaderBar, controllers: &ListModel) {
         let header_weak = header.downgrade();
         controllers.connect_items_changed(move |model, position, _removed, added| {
             for index in position..position + added {
                 let Some(item) = model.item(index) else { continue };
-                let Ok(controller) = item.downcast::<gtk4::EventController>() else {
+                let Ok(controller) = item.downcast::<EventController>() else {
                     continue;
                 };
                 if !is_foreign_gesture(&controller) {
                     continue;
                 }
                 let Some(header) = header_weak.upgrade() else { continue };
-                gtk4::glib::idle_add_local_once(move || header.remove_controller(&controller));
+                idle_add_local_once(move || header.remove_controller(&controller));
             }
         });
     }

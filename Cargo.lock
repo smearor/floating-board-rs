@@ -2532,6 +2532,7 @@ source = "git+https://github.com/smearor/smearor-commons.git#a6f4d0c359fd701d07e
 dependencies = [
  "fluent-bundle",
  "fluent-langneg",
+ "gtk4",
  "unic-langid",
 ]
 
