@@ -37,6 +37,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ee2b2e91eb5db869ce567ad25f44ac14e1e3d1017d9866214b4314c108909860"
 dependencies = [
  "cfg-if",
+ "getrandom 0.3.4",
  "getrandom 0.4.4",
  "once_cell",
  "serde",
@@ -2436,7 +2437,7 @@ checksum = "3244542535d5de959d90ec55d1b5ff0fd2bb7b1310223907d5f11932847f7b59"
 [[package]]
 name = "smearor-commons-animation"
 version = "0.1.0"
-source = "git+https://github.com/smearor/smearor-commons.git#34cdb11a9711b40ea7bb609841534b68837b20d0"
+source = "git+https://github.com/smearor/smearor-commons.git#18db3d989342d13677b3181be07ff86d805e4474"
 dependencies = [
  "gtk4",
  "serde",
@@ -2446,7 +2447,7 @@ dependencies = [
 [[package]]
 name = "smearor-commons-buffer"
 version = "0.1.0"
-source = "git+https://github.com/smearor/smearor-commons.git#34cdb11a9711b40ea7bb609841534b68837b20d0"
+source = "git+https://github.com/smearor/smearor-commons.git#18db3d989342d13677b3181be07ff86d805e4474"
 dependencies = [
  "gtk4",
  "serde",
@@ -2458,7 +2459,7 @@ dependencies = [
 [[package]]
 name = "smearor-commons-color"
 version = "0.1.0"
-source = "git+https://github.com/smearor/smearor-commons.git#34cdb11a9711b40ea7bb609841534b68837b20d0"
+source = "git+https://github.com/smearor/smearor-commons.git#18db3d989342d13677b3181be07ff86d805e4474"
 dependencies = [
  "cairo-rs",
  "gtk4",
@@ -2469,7 +2470,7 @@ dependencies = [
 [[package]]
 name = "smearor-commons-drawing"
 version = "0.1.0"
-source = "git+https://github.com/smearor/smearor-commons.git#34cdb11a9711b40ea7bb609841534b68837b20d0"
+source = "git+https://github.com/smearor/smearor-commons.git#18db3d989342d13677b3181be07ff86d805e4474"
 dependencies = [
  "ab_glyph",
  "ahash",
@@ -2487,7 +2488,7 @@ dependencies = [
 [[package]]
 name = "smearor-commons-font"
 version = "0.1.0"
-source = "git+https://github.com/smearor/smearor-commons.git#34cdb11a9711b40ea7bb609841534b68837b20d0"
+source = "git+https://github.com/smearor/smearor-commons.git#18db3d989342d13677b3181be07ff86d805e4474"
 dependencies = [
  "ab_glyph",
  "serde",
@@ -2498,7 +2499,7 @@ dependencies = [
 [[package]]
 name = "smearor-commons-fx"
 version = "0.1.0"
-source = "git+https://github.com/smearor/smearor-commons.git#34cdb11a9711b40ea7bb609841534b68837b20d0"
+source = "git+https://github.com/smearor/smearor-commons.git#18db3d989342d13677b3181be07ff86d805e4474"
 dependencies = [
  "cairo-rs",
  "gtk4",
@@ -2515,7 +2516,7 @@ dependencies = [
 [[package]]
 name = "smearor-commons-geometry"
 version = "0.1.0"
-source = "git+https://github.com/smearor/smearor-commons.git#34cdb11a9711b40ea7bb609841534b68837b20d0"
+source = "git+https://github.com/smearor/smearor-commons.git#18db3d989342d13677b3181be07ff86d805e4474"
 dependencies = [
  "ab_glyph",
  "async-graphql",
@@ -2529,7 +2530,7 @@ dependencies = [
 [[package]]
 name = "smearor-commons-i18n"
 version = "0.1.0"
-source = "git+https://github.com/smearor/smearor-commons.git#34cdb11a9711b40ea7bb609841534b68837b20d0"
+source = "git+https://github.com/smearor/smearor-commons.git#18db3d989342d13677b3181be07ff86d805e4474"
 dependencies = [
  "fluent-bundle",
  "fluent-langneg",
@@ -2540,7 +2541,7 @@ dependencies = [
 [[package]]
 name = "smearor-commons-layer"
 version = "0.1.0"
-source = "git+https://github.com/smearor/smearor-commons.git#34cdb11a9711b40ea7bb609841534b68837b20d0"
+source = "git+https://github.com/smearor/smearor-commons.git#18db3d989342d13677b3181be07ff86d805e4474"
 dependencies = [
  "gtk4-layer-shell",
  "serde",
@@ -2551,7 +2552,7 @@ dependencies = [
 [[package]]
 name = "smearor-commons-layout"
 version = "0.1.0"
-source = "git+https://github.com/smearor/smearor-commons.git#34cdb11a9711b40ea7bb609841534b68837b20d0"
+source = "git+https://github.com/smearor/smearor-commons.git#18db3d989342d13677b3181be07ff86d805e4474"
 dependencies = [
  "async-graphql",
  "serde",
@@ -2563,7 +2564,7 @@ dependencies = [
 [[package]]
 name = "smearor-commons-noise"
 version = "0.1.0"
-source = "git+https://github.com/smearor/smearor-commons.git#34cdb11a9711b40ea7bb609841534b68837b20d0"
+source = "git+https://github.com/smearor/smearor-commons.git#18db3d989342d13677b3181be07ff86d805e4474"
 dependencies = [
  "serde",
  "smearor-commons-geometry",
@@ -2572,7 +2573,7 @@ dependencies = [
 [[package]]
 name = "smearor-commons-physics"
 version = "0.1.0"
-source = "git+https://github.com/smearor/smearor-commons.git#34cdb11a9711b40ea7bb609841534b68837b20d0"
+source = "git+https://github.com/smearor/smearor-commons.git#18db3d989342d13677b3181be07ff86d805e4474"
 dependencies = [
  "serde",
  "smearor-commons-geometry",
@@ -2582,7 +2583,7 @@ dependencies = [
 [[package]]
 name = "smearor-commons-timing"
 version = "0.1.0"
-source = "git+https://github.com/smearor/smearor-commons.git#34cdb11a9711b40ea7bb609841534b68837b20d0"
+source = "git+https://github.com/smearor/smearor-commons.git#18db3d989342d13677b3181be07ff86d805e4474"
 dependencies = [
  "serde",
 ]
@@ -2727,7 +2728,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.4.4",
+ "getrandom 0.3.4",
  "once_cell",
  "rustix",
  "windows-sys 0.61.2",
