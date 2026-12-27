@@ -64,6 +64,7 @@ use gtk4::GestureClick;
 use gtk4::GestureDrag;
 use gtk4::GestureRotate;
 use gtk4::GestureZoom;
+use gtk4::Native;
 use gtk4::Orientable;
 use gtk4::Overlay;
 use gtk4::Widget;
@@ -2845,6 +2846,79 @@ impl FloatingBoard {
             }
         }
         region
+    }
+
+    /// The surface input region restricted to interactive content:
+    /// [`Self::cards_region`] (rotated card footprints, translated
+    /// from board-widget space into surface space) unioned with the
+    /// CSD titlebar and `extras` - app chrome that is not a board card
+    /// (e.g. photo-book's card satellites).
+    ///
+    /// CSD windows paint their shadow inside the surface: widget
+    /// coordinates sit a shadow margin away from surface coordinates,
+    /// so every rect takes the [`Native::surface_transform`] offset.
+    /// Layer-shell surfaces carry no decoration - the titlebar scan
+    /// simply finds nothing.
+    ///
+    /// Pure computation - applying the result is
+    /// [`Self::sync_cards_input_region`]'s job; consumers reporting
+    /// the region elsewhere (e.g. a `ClickThroughRegion` D-Bus
+    /// mirror) call this without touching the surface.
+    pub fn cards_input_region<W, E>(&self, window: &W, extras: E) -> Region
+    where
+        W: IsA<Native> + IsA<Widget>,
+        E: IntoIterator<Item = Widget>,
+    {
+        let (transform_x, transform_y) = window.surface_transform();
+        let region = self.cards_region();
+        if let Some(bounds) = self.compute_bounds(window) {
+            region.translate((bounds.x() + transform_x as f32).round() as i32, (bounds.y() + transform_y as f32).round() as i32);
+        }
+        let mut rects = Vec::new();
+        let mut push = |widget: &Widget| {
+            if widget.is_visible()
+                && let Some(mut bounds) = widget.compute_bounds(window)
+            {
+                bounds.offset(transform_x as f32, transform_y as f32);
+                // One pixel of slack covers the anti-aliased rim; the
+                // enclosing i32 rect keeps every touched pixel inside.
+                rects.push(Rect::<Pixels<f64>>::from(bounds).outset(Pixels::new(1.0)).to_i32_enclosing().into());
+            }
+        };
+        // Window chrome: a CSD titlebar is an internal child of the
+        // window - `titlebar()` only knows a custom one. Without its
+        // rect the window could not be dragged, resized or closed.
+        let mut child = window.first_child();
+        while let Some(widget) = child {
+            if widget.has_css_class("titlebar") {
+                push(&widget);
+                break;
+            }
+            child = widget.next_sibling();
+        }
+        for widget in extras {
+            push(&widget);
+        }
+        if let Err(error) = region.union(&Region::create_rectangles(&rects)) {
+            warn!(%error, "failed to union input region extras");
+        }
+        region
+    }
+
+    /// Computes [`Self::cards_input_region`] and applies it via
+    /// `surface.set_input_region` - no-op before the window is
+    /// realized. The caller gates *when* this runs (passthrough
+    /// opacity, click-through mode, frame-clock `layout` hooks) and
+    /// owns [`Self::set_input_region_managed`]; the board owns only
+    /// the geometry.
+    pub fn sync_cards_input_region<W, E>(&self, window: &W, extras: E)
+    where
+        W: IsA<Native> + IsA<Widget>,
+        E: IntoIterator<Item = Widget>,
+    {
+        let Some(surface) = window.surface() else { return };
+        let region = self.cards_input_region(window, extras);
+        surface.set_input_region(Some(&region));
     }
 
     /// Shows or hides the card's whole transform stack. A hidden card keeps
