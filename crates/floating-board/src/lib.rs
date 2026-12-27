@@ -41,6 +41,10 @@
 
 /// Re-exported pure domain core (`floating-board-model`).
 pub use floating_board_model as domain;
+#[cfg(feature = "translucency-adapter")]
+mod backend_state;
+#[cfg(feature = "translucency-adapter")]
+mod board_surface_backend;
 pub mod widget;
 
 mod l10n;
@@ -52,6 +56,8 @@ mod labels;
 #[cfg(feature = "adwaita")]
 pub use libadwaita as adw;
 
+#[cfg(feature = "translucency-adapter")]
+pub use board_surface_backend::BoardSurfaceBackend;
 pub use domain::BoardError;
 pub use domain::BoardLayout;
 pub use domain::BoundsMode;

@@ -8,7 +8,7 @@ authors.workspace = true
 repository.workspace = true
 homepage.workspace = true
 description = "GTK4 widget with floating, rotatable and scalable cards (like an in-app window manager) - the widget half; the pure domain core lives in `floating-board-model`."
-readme = "README.md"
+readme = "../../README.md"
 
 [features]
 default = ["serde"]
@@ -16,6 +16,7 @@ serde = ["dep:serde"]
 async-graphql = ["floating-board-model/async-graphql"]
 adwaita = ["dep:libadwaita", "floating-board-model/adwaita"]
 fx = ["dep:smearor-commons-fx"]
+translucency-adapter = ["dep:smearor-translucency"]
 
 [dependencies]
 floating-board-model = { version = "0.1", path = "../floating-board-model" }
@@ -30,6 +31,7 @@ smearor-commons-fx = { git = "https://github.com/smearor/smearor-commons.git", f
 smearor-commons-layout = { git = "https://github.com/smearor/smearor-commons.git" }
 smearor-commons-physics = { git = "https://github.com/smearor/smearor-commons.git" }
 smearor-commons-timing = { git = "https://github.com/smearor/smearor-commons.git" }
+smearor-translucency = { git = "https://github.com/smearor/smearor-translucency.git", optional = true }
 smearor-wrot-rotation = { git = "https://github.com/smearor/smearor-wrot-rotation.git" }
 thiserror = "2"
 tracing = "0.1"
