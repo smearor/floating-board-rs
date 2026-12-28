@@ -2604,7 +2604,7 @@ dependencies = [
 [[package]]
 name = "smearor-dialog"
 version = "0.1.0"
-source = "git+https://github.com/smearor/smearor-dialog.git#3c9b39cdfca5e5b95027c52a76f45d10ae3249fe"
+source = "git+https://github.com/smearor/smearor-dialog.git#fba0c15ddde7c5cc3d7bf01ab36233da2513170f"
 dependencies = [
  "futures-channel",
  "glib",
@@ -2641,7 +2641,7 @@ dependencies = [
 [[package]]
 name = "smearor-translucency"
 version = "0.2.0"
-source = "git+https://github.com/smearor/smearor-translucency.git#3bf554ce3b59781126256331333cb84efe79b80c"
+source = "git+https://github.com/smearor/smearor-translucency.git#9a776a0a44838248e462bdbc6abed4fa0263eff4"
 dependencies = [
  "glib",
  "gtk4",
@@ -2654,7 +2654,7 @@ dependencies = [
 [[package]]
 name = "smearor-translucency-model"
 version = "0.2.0"
-source = "git+https://github.com/smearor/smearor-translucency.git#3bf554ce3b59781126256331333cb84efe79b80c"
+source = "git+https://github.com/smearor/smearor-translucency.git#9a776a0a44838248e462bdbc6abed4fa0263eff4"
 dependencies = [
  "glib",
  "serde",
@@ -2818,22 +2818,23 @@ dependencies = [
 
 [[package]]
 name = "thiserror"
-version = "2.0.26"
+version = "2.0.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "eed097e7ea265c0cc610729d5a2542355ca5767d9611d32047dd348bb81eb622"
+checksum = "ea02127266918ef4da7ab8c4599b7fbd21e7bc6627fc2454b9834b3a17cfb7c6"
 dependencies = [
  "thiserror-impl",
 ]
 
 [[package]]
 name = "thiserror-impl"
-version = "2.0.26"
+version = "2.0.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9123361536d497a5b4cf8fec9ff0206aeeb0279cf109811f238a64a956fa8e16"
+checksum = "8affb847cf9e2042115052c2c7103652ebffd3a83225849e2434b0266e7a0e1f"
 dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.12",
+ "unicode-ident",
 ]
 
 [[package]]
