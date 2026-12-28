@@ -740,10 +740,38 @@ impl FloatingBoard {
     /// Unlike a modal overlay dialog this is non-modal: the card
     /// neither blocks nor dims its siblings.
     pub fn add_dialog_card(&self, content: &impl IsA<Widget>, config: CardConfig) -> CardId {
+        Self::suppress_dialog_header(content);
+        let id = self.add_card(content, config);
+        self.wire_dialog_card_signals(&id, content);
+        id
+    }
+
+    /// Adds `content` as a *dialog card* under a caller-chosen
+    /// semantic id - the [`Self::add_card_with_id`] counterpart of
+    /// [`Self::add_dialog_card`], same `show-header`/`activated`/
+    /// `cancelled` contract. Stable ids let consumers reopen a
+    /// semantic dialog (a settings picker, say) and refer to it in
+    /// persisted layouts.
+    pub fn add_dialog_card_with_id(&self, id: impl Into<CardId>, content: &impl IsA<Widget>, config: CardConfig) -> Result<CardId, BoardError> {
+        Self::suppress_dialog_header(content);
+        let id = self.add_card_with_id(id, content, config)?;
+        self.wire_dialog_card_signals(&id, content);
+        Ok(id)
+    }
+
+    /// The card's own title bar replaces the picker's: a widget
+    /// carrying a `show-header` property gets it switched off before
+    /// the card is added.
+    fn suppress_dialog_header(content: &impl IsA<Widget>) {
         if content.has_property(dialog_card_contract::SHOW_HEADER) {
             content.set_property(dialog_card_contract::SHOW_HEADER, false);
         }
-        let id = self.add_card(content, config);
+    }
+
+    /// Closes the card via `close_card` when the content emits
+    /// `activated`/`cancelled` - probing dynamically so any widget
+    /// can play (veto-capable through `card-close-request`).
+    fn wire_dialog_card_signals(&self, id: &CardId, content: &impl IsA<Widget>) {
         for signal in dialog_card_contract::SIGNALS {
             let Some((signal_id, detail)) = SignalId::parse_name(signal, content.type_(), true) else {
                 continue;
@@ -759,7 +787,6 @@ impl FloatingBoard {
                 }),
             );
         }
-        id
     }
 
     /// Performs the card's configured close action: removes it

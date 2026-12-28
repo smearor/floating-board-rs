@@ -15,6 +15,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   replaces the picker's, and `activated`/`cancelled` signals close the
   card via `close_card` (veto-capable through `card-close-request`,
   honoring `CardConfig::close_action`).
+- `FloatingBoard::add_dialog_card_with_id`: the `add_card_with_id`
+  counterpart - same dialog-card contract under a caller-chosen
+  semantic id, so consumers can reopen a known dialog or refer to it
+  in persisted layouts.
 - `CardConfig::folded_content`: folding a card can now swap the whole
   card (header included) for a consumer-supplied widget - a round icon
   button, a compact mini view, etc. The `floating-card-collapsed` class

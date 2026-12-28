@@ -13,6 +13,7 @@
 use floating_board::CardAnchor;
 use floating_board::CardColor;
 use floating_board::CardConfig;
+use floating_board::CardId;
 use floating_board::CardPalette;
 use floating_board::CardPosition;
 use floating_board::ChromeStyle;
@@ -45,6 +46,7 @@ use smearor_dialog::SmearorColorPicker;
 use smearor_dialog::SmearorFilePicker;
 use smearor_dialog::SmearorFontPicker;
 use std::cell::Cell;
+use std::cell::RefCell;
 use std::rc::Rc;
 use tracing::debug;
 use tracing_subscriber::EnvFilter;
@@ -259,19 +261,30 @@ fn build_ui(application: &Application) {
     pickers_box.append(&file_button);
 
     let (folder_button, folder_label) = picker_button("folder-open-symbolic", "Select Folder…");
+    // The browsed-folder memory: `current_folder` read when the card
+    // closes becomes the next open's `initial_folder` - cancel
+    // included. The stable `add_dialog_card_with_id` id lets a
+    // re-open replace a still-open card first.
+    let browsed_folder = Rc::new(RefCell::new(Option::<File>::None));
     folder_button.connect_clicked({
         let board = board.clone();
         let status = status.clone();
         let next_spawn = next_spawn.clone();
+        let browsed_folder = browsed_folder.clone();
         move |_| {
             let picker = SmearorFilePicker::new(FileChooserAction::SelectFolder);
             picker.set_show_count(true);
-            let pictures = user_special_dir(UserDirectory::Pictures).unwrap_or_else(home_dir);
-            picker.set_initial_folder(Some(&File::for_path(&pictures)));
+            let start = browsed_folder.borrow().clone().or_else(|| {
+                let pictures = user_special_dir(UserDirectory::Pictures).unwrap_or_else(home_dir);
+                Some(File::for_path(pictures))
+            });
+            picker.set_initial_folder(start.as_ref());
             picker.connect_activated({
                 let status = status.clone();
                 let folder_label = folder_label.clone();
+                let browsed_folder = browsed_folder.clone();
                 move |picker| {
+                    *browsed_folder.borrow_mut() = picker.current_folder();
                     let names: Vec<String> = picker
                         .files()
                         .iter()
@@ -290,9 +303,16 @@ fn build_ui(application: &Application) {
             });
             picker.connect_cancelled({
                 let status = status.clone();
-                move |_| status.set_label("Folder: cancelled")
+                let browsed_folder = browsed_folder.clone();
+                move |picker| {
+                    *browsed_folder.borrow_mut() = picker.current_folder();
+                    status.set_label("Folder: cancelled")
+                }
             });
-            board.add_dialog_card(&picker, dialog_card_config("FolderDialog", next_spawn()));
+            let _ = board.remove_card(&CardId::new("folder-dialog"));
+            if let Err(error) = board.add_dialog_card_with_id("folder-dialog", &picker, dialog_card_config("FolderDialog", next_spawn())) {
+                status.set_label(&format!("FolderDialog: {error}"));
+            }
         }
     });
     pickers_box.append(&folder_button);
