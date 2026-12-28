@@ -8,6 +8,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- `FloatingBoard::add_dialog_card`: hosts dialog content as a
+  non-modal card - the board-side counterpart to in-overlay dialogs.
+  The contract is probed dynamically: a `show-header` property (as on
+  the smearor-dialog pickers) is switched off so the card's title bar
+  replaces the picker's, and `activated`/`cancelled` signals close the
+  card via `close_card` (veto-capable through `card-close-request`,
+  honoring `CardConfig::close_action`).
 - `CardConfig::folded_content`: folding a card can now swap the whole
   card (header included) for a consumer-supplied widget - a round icon
   button, a compact mini view, etc. The `floating-card-collapsed` class

@@ -49,6 +49,7 @@ smearor-commons-drawing = { git = "https://github.com/smearor/smearor-commons.gi
 smearor-commons-fx = { git = "https://github.com/smearor/smearor-commons.git", features = ["gtk4"] }
 smearor-commons-layer = { git = "https://github.com/smearor/smearor-commons.git", features = ["gtk4-layer-shell"] }
 smearor-commons-timing = { git = "https://github.com/smearor/smearor-commons.git" }
+smearor-dialog = { git = "https://github.com/smearor/smearor-dialog.git", features = ["adwaita", "smearor-commons-color"] }
 toml = "1.2"
 tracing-chrome = "0.7"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }

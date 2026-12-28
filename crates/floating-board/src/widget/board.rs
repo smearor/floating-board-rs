@@ -53,6 +53,7 @@ use glib::Propagation;
 use glib::object::Cast;
 use glib::object::IsA;
 use glib::prelude::ObjectExt;
+use glib::subclass::SignalId;
 use gtk4::Accessible;
 use gtk4::Align;
 use gtk4::Buildable;
@@ -308,6 +309,22 @@ const LINK_CONSTRAINT_DEAD_ZONE: f64 = 0.3;
 /// Normal misalignment (rad) below which the angular servo damps
 /// residual spin instead of correcting - the joint rests aligned.
 const LINK_CONSTRAINT_ANG_DEAD_ZONE: f64 = 0.02;
+
+/// The embedded-dialog contract probed by
+/// [`FloatingBoard::add_dialog_card`]: a `show-header` property is
+/// switched off (the card's title bar replaces the picker's header),
+/// and `activated`/`cancelled` signals close the card. Probed
+/// dynamically via `has_property`/`SignalId::parse_name`, so any
+/// widget matching the contract can act as dialog card content -
+/// floating-board does not depend on the concrete dialog widgets.
+mod dialog_card_contract {
+    /// Property switching off the content widget's own header chrome
+    /// when it embeds into a card that provides a title bar.
+    pub const SHOW_HEADER: &str = "show-header";
+    /// Signals resolving (`"activated"`) respectively dismissing
+    /// (`"cancelled"`) the dialog - the card closes when it emits one.
+    pub const SIGNALS: [&str; 2] = ["activated", "cancelled"];
+}
 
 /// Wraps an angle into the shortest-arc range `(-PI, PI]` - used for
 /// the rigid link transform's rotation delta.
@@ -707,6 +724,42 @@ impl FloatingBoard {
         debug!(card = %id, "card added");
         self.emit_by_name::<()>(BoardSignal::CardAdded.name(), &[&card]);
         Ok(id)
+    }
+
+    /// Adds `content` as a *dialog card* - the board's host contract
+    /// for in-window dialogs (the smearor-dialog pickers, say).
+    ///
+    /// Two conventions are probed dynamically, so any widget can play:
+    /// a `show-header` property is switched off - the card's own title
+    /// bar replaces the picker's - and `activated`/`cancelled`
+    /// signals, when the widget emits them, close the card via
+    /// [`Self::close_card`] (veto-capable through `card-close-request`,
+    /// honoring `CardConfig::close_action`). The card's own chrome
+    /// (close button, minimize) doubles as the in-chrome cancel.
+    ///
+    /// Unlike a modal overlay dialog this is non-modal: the card
+    /// neither blocks nor dims its siblings.
+    pub fn add_dialog_card(&self, content: &impl IsA<Widget>, config: CardConfig) -> CardId {
+        if content.has_property(dialog_card_contract::SHOW_HEADER) {
+            content.set_property(dialog_card_contract::SHOW_HEADER, false);
+        }
+        let id = self.add_card(content, config);
+        for signal in dialog_card_contract::SIGNALS {
+            let Some((signal_id, detail)) = SignalId::parse_name(signal, content.type_(), true) else {
+                continue;
+            };
+            let board = self.clone();
+            let id = id.clone();
+            content.connect_closure_id(
+                signal_id,
+                detail,
+                false,
+                glib::closure_local!(move |_: Widget| {
+                    let _ = board.close_card(&id);
+                }),
+            );
+        }
+        id
     }
 
     /// Performs the card's configured close action: removes it

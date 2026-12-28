@@ -31,6 +31,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 
 [[package]]
+name = "adler32furious"
+version = "0.1.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5a7de6b57eacbfc41e2b56113b8ddc1e884ec7f65c10f8613d90923444f195bc"
+
+[[package]]
 name = "ahash"
 version = "0.8.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -274,7 +280,7 @@ checksum = "1e479a42d1e9018dfd6bc42c7c719078ec5a9f697a53520cbdf076569af6fcf9"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 3.0.10",
+ "syn 3.0.11",
 ]
 
 [[package]]
@@ -478,7 +484,7 @@ dependencies = [
  "heck",
  "proc-macro2",
  "quote",
- "syn 3.0.10",
+ "syn 3.0.11",
 ]
 
 [[package]]
@@ -662,7 +668,7 @@ checksum = "c6232dd377dcc64799954cbd3a9bb882e9cdc1308ccd87b1c098f1fb2eaf82a8"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 3.0.10",
+ "syn 3.0.11",
 ]
 
 [[package]]
@@ -775,9 +781,9 @@ dependencies = [
 
 [[package]]
 name = "field-offset"
-version = "0.3.7"
+version = "0.3.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3b0a5cff589680ff103df1735af675a35ebc6c8cf4e380414febcd1d08c7e26a"
+checksum = "ad8997c5852f91b33ca373ba3682ce7bb3f17e42f92b801a138cd9ecec0b596c"
 dependencies = [
  "memoffset",
 ]
@@ -790,12 +796,13 @@ checksum = "4bdf85a5bc8b49a7a104626cda0d7687a65acf630529b5486b88f92a0d1160c1"
 
 [[package]]
 name = "flate2"
-version = "1.1.11"
+version = "1.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "626d4928326b646e70f65ed36fc7cf9f206bdb68a0019ee7c6b4709da4e084c4"
+checksum = "975a0ab832310b6b56696e262b2e54af2f39ef6bdf51a5b82a2f559d5e3986c7"
 dependencies = [
  "crc32fast",
  "miniz_oxide 0.9.1",
+ "sirocco",
  "zlib-rs",
 ]
 
@@ -825,6 +832,7 @@ dependencies = [
  "smearor-commons-layout",
  "smearor-commons-physics",
  "smearor-commons-timing",
+ "smearor-dialog",
  "smearor-translucency",
  "smearor-wrot-rotation",
  "thiserror",
@@ -952,7 +960,7 @@ checksum = "9fb9654ba8355388abeb8dcb4fc62f511300867002afc858860463bdd9fe0c44"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 3.0.10",
+ "syn 3.0.11",
 ]
 
 [[package]]
@@ -1156,7 +1164,7 @@ dependencies = [
  "heck",
  "proc-macro2",
  "quote",
- "syn 3.0.10",
+ "syn 3.0.11",
 ]
 
 [[package]]
@@ -1287,7 +1295,7 @@ dependencies = [
  "proc-macro-crate",
  "proc-macro2",
  "quote",
- "syn 3.0.10",
+ "syn 3.0.11",
 ]
 
 [[package]]
@@ -1918,7 +1926,7 @@ dependencies = [
  "pest_meta",
  "proc-macro2",
  "quote",
- "syn 3.0.10",
+ "syn 3.0.11",
 ]
 
 [[package]]
@@ -1999,9 +2007,9 @@ dependencies = [
 
 [[package]]
 name = "proc-macro2"
-version = "1.0.112"
+version = "1.0.113"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "98498feb02bb59e43915480cf71e8e2f2fa2e787c29705f563aab7b4a7916263"
+checksum = "00f528c9ee4b908f08eb962dc889d0131b4f10de6eecd9e83c18fbaee1bef229"
 dependencies = [
  "unicode-ident",
 ]
@@ -2193,7 +2201,7 @@ checksum = "92ecd8964f8453721699a1ed72037b0db49ce2f5a5138486ee89bed6f67cdf3a"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 3.0.10",
+ "syn 3.0.11",
 ]
 
 [[package]]
@@ -2284,7 +2292,7 @@ dependencies = [
  "proc-macro2",
  "quote",
  "serde_derive_internals",
- "syn 3.0.10",
+ "syn 3.0.11",
 ]
 
 [[package]]
@@ -2326,7 +2334,7 @@ checksum = "b0ae7ca74a3d1f19b1f0505dd53c9be96d8f4b54175516764124da7422cfb85e"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 3.0.10",
+ "syn 3.0.11",
 ]
 
 [[package]]
@@ -2337,7 +2345,7 @@ checksum = "f852137cce035d6a4df67ccce505ff6b3e9fd3a10e3e52b24dc71e650bb1a9bd"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 3.0.10",
+ "syn 3.0.11",
 ]
 
 [[package]]
@@ -2408,6 +2416,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e3a9fe34e3e7a50316060351f37187a3f546bce95496156754b601a5fa71b76e"
 
 [[package]]
+name = "sirocco"
+version = "0.4.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fe0bb60b4d32f2b470fe03345e9595395ea33f6ae1e41d2b2d83a8d7efe03fab"
+dependencies = [
+ "adler32furious",
+ "crc32fast",
+]
+
+[[package]]
 name = "slab"
 version = "0.4.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2422,7 +2440,7 @@ checksum = "a45c9b37f353e2af7d6d19bee9af91fb0c46dec0cdf92fa014e882ee916cb56b"
 [[package]]
 name = "smearor-commons-animation"
 version = "0.1.0"
-source = "git+https://github.com/smearor/smearor-commons.git#0906a6441c23358f630aa85d539834a3198ee3c4"
+source = "git+https://github.com/smearor/smearor-commons.git#f272a8965aebfc9eb248925a8ca107c6252d26a7"
 dependencies = [
  "gtk4",
  "serde",
@@ -2433,7 +2451,7 @@ dependencies = [
 [[package]]
 name = "smearor-commons-buffer"
 version = "0.1.0"
-source = "git+https://github.com/smearor/smearor-commons.git#0906a6441c23358f630aa85d539834a3198ee3c4"
+source = "git+https://github.com/smearor/smearor-commons.git#f272a8965aebfc9eb248925a8ca107c6252d26a7"
 dependencies = [
  "gtk4",
  "serde",
@@ -2445,18 +2463,28 @@ dependencies = [
 [[package]]
 name = "smearor-commons-color"
 version = "0.1.0"
-source = "git+https://github.com/smearor/smearor-commons.git#0906a6441c23358f630aa85d539834a3198ee3c4"
+source = "git+https://github.com/smearor/smearor-commons.git#f272a8965aebfc9eb248925a8ca107c6252d26a7"
 dependencies = [
  "cairo-rs",
+ "glib",
  "gtk4",
  "serde",
  "thiserror",
 ]
 
 [[package]]
+name = "smearor-commons-contract"
+version = "0.1.0"
+source = "git+https://github.com/smearor/smearor-commons.git#f272a8965aebfc9eb248925a8ca107c6252d26a7"
+dependencies = [
+ "glib",
+ "thiserror",
+]
+
+[[package]]
 name = "smearor-commons-drawing"
 version = "0.1.0"
-source = "git+https://github.com/smearor/smearor-commons.git#0906a6441c23358f630aa85d539834a3198ee3c4"
+source = "git+https://github.com/smearor/smearor-commons.git#f272a8965aebfc9eb248925a8ca107c6252d26a7"
 dependencies = [
  "ab_glyph",
  "ahash",
@@ -2474,7 +2502,7 @@ dependencies = [
 [[package]]
 name = "smearor-commons-font"
 version = "0.1.0"
-source = "git+https://github.com/smearor/smearor-commons.git#0906a6441c23358f630aa85d539834a3198ee3c4"
+source = "git+https://github.com/smearor/smearor-commons.git#f272a8965aebfc9eb248925a8ca107c6252d26a7"
 dependencies = [
  "ab_glyph",
  "serde",
@@ -2484,7 +2512,7 @@ dependencies = [
 [[package]]
 name = "smearor-commons-fx"
 version = "0.1.0"
-source = "git+https://github.com/smearor/smearor-commons.git#0906a6441c23358f630aa85d539834a3198ee3c4"
+source = "git+https://github.com/smearor/smearor-commons.git#f272a8965aebfc9eb248925a8ca107c6252d26a7"
 dependencies = [
  "cairo-rs",
  "gtk4",
@@ -2501,11 +2529,12 @@ dependencies = [
 [[package]]
 name = "smearor-commons-geometry"
 version = "0.1.0"
-source = "git+https://github.com/smearor/smearor-commons.git#0906a6441c23358f630aa85d539834a3198ee3c4"
+source = "git+https://github.com/smearor/smearor-commons.git#f272a8965aebfc9eb248925a8ca107c6252d26a7"
 dependencies = [
  "ab_glyph",
  "async-graphql",
  "cairo-rs",
+ "glib",
  "gtk4",
  "schemars",
  "serde",
@@ -2514,7 +2543,7 @@ dependencies = [
 [[package]]
 name = "smearor-commons-i18n"
 version = "0.1.0"
-source = "git+https://github.com/smearor/smearor-commons.git#0906a6441c23358f630aa85d539834a3198ee3c4"
+source = "git+https://github.com/smearor/smearor-commons.git#f272a8965aebfc9eb248925a8ca107c6252d26a7"
 dependencies = [
  "fluent-bundle",
  "fluent-langneg",
@@ -2525,7 +2554,7 @@ dependencies = [
 [[package]]
 name = "smearor-commons-layer"
 version = "0.1.0"
-source = "git+https://github.com/smearor/smearor-commons.git#0906a6441c23358f630aa85d539834a3198ee3c4"
+source = "git+https://github.com/smearor/smearor-commons.git#f272a8965aebfc9eb248925a8ca107c6252d26a7"
 dependencies = [
  "gtk4-layer-shell",
  "serde",
@@ -2536,7 +2565,7 @@ dependencies = [
 [[package]]
 name = "smearor-commons-layout"
 version = "0.1.0"
-source = "git+https://github.com/smearor/smearor-commons.git#0906a6441c23358f630aa85d539834a3198ee3c4"
+source = "git+https://github.com/smearor/smearor-commons.git#f272a8965aebfc9eb248925a8ca107c6252d26a7"
 dependencies = [
  "async-graphql",
  "serde",
@@ -2548,7 +2577,7 @@ dependencies = [
 [[package]]
 name = "smearor-commons-noise"
 version = "0.1.0"
-source = "git+https://github.com/smearor/smearor-commons.git#0906a6441c23358f630aa85d539834a3198ee3c4"
+source = "git+https://github.com/smearor/smearor-commons.git#f272a8965aebfc9eb248925a8ca107c6252d26a7"
 dependencies = [
  "serde",
  "smearor-commons-geometry",
@@ -2557,7 +2586,7 @@ dependencies = [
 [[package]]
 name = "smearor-commons-physics"
 version = "0.1.0"
-source = "git+https://github.com/smearor/smearor-commons.git#0906a6441c23358f630aa85d539834a3198ee3c4"
+source = "git+https://github.com/smearor/smearor-commons.git#f272a8965aebfc9eb248925a8ca107c6252d26a7"
 dependencies = [
  "serde",
  "smearor-commons-geometry",
@@ -2567,18 +2596,33 @@ dependencies = [
 [[package]]
 name = "smearor-commons-timing"
 version = "0.1.0"
-source = "git+https://github.com/smearor/smearor-commons.git#0906a6441c23358f630aa85d539834a3198ee3c4"
+source = "git+https://github.com/smearor/smearor-commons.git#f272a8965aebfc9eb248925a8ca107c6252d26a7"
 dependencies = [
  "serde",
 ]
 
 [[package]]
+name = "smearor-dialog"
+version = "0.1.0"
+source = "git+https://github.com/smearor/smearor-dialog.git#fb54c951021c94311c891abaf422e0d225a8dde7"
+dependencies = [
+ "futures-channel",
+ "glib",
+ "gtk4",
+ "libadwaita",
+ "smearor-commons-color",
+ "smearor-commons-contract",
+ "smearor-commons-i18n",
+]
+
+[[package]]
 name = "smearor-rotation-model"
 version = "0.3.0"
-source = "git+https://github.com/smearor/smearor-wrot-rotation.git#84d341dddae53943fd1dec27b986da62232e688d"
+source = "git+https://github.com/smearor/smearor-wrot-rotation.git#d50a3f436eabb0d15ce6706e24c6ff0b0733aeb8"
 dependencies = [
  "glib",
  "serde",
+ "smearor-commons-contract",
  "smearor-commons-geometry",
  "smearor-commons-timing",
  "thiserror",
@@ -2587,7 +2631,7 @@ dependencies = [
 [[package]]
 name = "smearor-rotation-popover"
 version = "0.3.0"
-source = "git+https://github.com/smearor/smearor-wrot-rotation.git#84d341dddae53943fd1dec27b986da62232e688d"
+source = "git+https://github.com/smearor/smearor-wrot-rotation.git#d50a3f436eabb0d15ce6706e24c6ff0b0733aeb8"
 dependencies = [
  "glib",
  "gtk4",
@@ -2597,24 +2641,26 @@ dependencies = [
 [[package]]
 name = "smearor-translucency"
 version = "0.2.0"
-source = "git+https://github.com/smearor/smearor-translucency.git#eec947ce116630875d209ab89bd40ed433e0b518"
+source = "git+https://github.com/smearor/smearor-translucency.git#3bf554ce3b59781126256331333cb84efe79b80c"
 dependencies = [
  "glib",
  "gtk4",
  "smearor-commons-animation",
  "smearor-commons-color",
+ "smearor-commons-contract",
  "smearor-translucency-model",
 ]
 
 [[package]]
 name = "smearor-translucency-model"
 version = "0.2.0"
-source = "git+https://github.com/smearor/smearor-translucency.git#eec947ce116630875d209ab89bd40ed433e0b518"
+source = "git+https://github.com/smearor/smearor-translucency.git#3bf554ce3b59781126256331333cb84efe79b80c"
 dependencies = [
  "glib",
  "serde",
  "smearor-commons-animation",
  "smearor-commons-color",
+ "smearor-commons-contract",
  "smearor-commons-geometry",
  "smearor-commons-timing",
  "thiserror",
@@ -2623,15 +2669,17 @@ dependencies = [
 [[package]]
 name = "smearor-wrot-rotation"
 version = "0.3.0"
-source = "git+https://github.com/smearor/smearor-wrot-rotation.git#84d341dddae53943fd1dec27b986da62232e688d"
+source = "git+https://github.com/smearor/smearor-wrot-rotation.git#d50a3f436eabb0d15ce6706e24c6ff0b0733aeb8"
 dependencies = [
  "glib",
  "gtk4",
  "gtk4-layer-shell",
  "serde",
  "smearor-commons-animation",
+ "smearor-commons-contract",
  "smearor-commons-geometry",
  "smearor-commons-layer",
+ "smearor-commons-timing",
  "smearor-rotation-model",
  "smearor-rotation-popover",
  "tracing",
@@ -2708,9 +2756,9 @@ dependencies = [
 
 [[package]]
 name = "syn"
-version = "3.0.10"
+version = "3.0.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4ae9ccbea3a7b0b09443036490c8f34a8b1b760fd345e5c0dae0aac718faea79"
+checksum = "5a94fe7f87ab77057b1672484e386eb8645b0b9b59db4ee8caca9ee41997aef2"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -2785,7 +2833,7 @@ checksum = "a34eeede7ab47a68da2c8682932c532f95f05d48040854615b1abea0beb3f2a1"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 3.0.10",
+ "syn 3.0.11",
 ]
 
 [[package]]
@@ -2824,9 +2872,9 @@ dependencies = [
 
 [[package]]
 name = "tokio"
-version = "1.55.0"
+version = "1.55.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ecb21a858e7bdbe77dd1bc4a733743458aa1264d26f127ee7de297c57de2af1e"
+checksum = "a24fcb985fb3225094813ef0a31bf46ac93c9cae3c875f0930cf111b55c347ec"
 dependencies = [
  "pin-project-lite",
 ]
@@ -2901,7 +2949,7 @@ checksum = "a1bf18edb3c3149ac77584ae2b04ad490ff938f9acf35a61296cf105509fef64"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 3.0.10",
+ "syn 3.0.11",
 ]
 
 [[package]]
@@ -3073,7 +3121,7 @@ dependencies = [
  "bumpalo",
  "proc-macro2",
  "quote",
- "syn 3.0.10",
+ "syn 3.0.11",
  "wasm-bindgen-shared",
 ]
 

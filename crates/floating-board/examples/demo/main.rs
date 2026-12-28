@@ -30,19 +30,29 @@ use floating_board::TurnDirection;
 use floating_board::domain::CoupleOps;
 use floating_board::domain::LinkKind;
 use floating_board::domain::SlotSet;
+use glib::ControlFlow;
+use glib::MainContext;
 use gtk4::Align;
+use gtk4::Application;
 use gtk4::Button;
 use gtk4::CheckButton;
+use gtk4::CssProvider;
 use gtk4::DrawingArea;
 use gtk4::EventSequenceState;
+use gtk4::FileChooserAction;
 use gtk4::GestureDrag;
+use gtk4::Grid;
 use gtk4::Label;
+use gtk4::Notebook;
 use gtk4::Orientation;
+use gtk4::PositionType;
 use gtk4::Scale;
 use gtk4::SpinButton;
 use gtk4::Switch;
 use gtk4::ToggleButton;
+use gtk4::gdk::Display;
 use gtk4::glib::closure_local;
+use gtk4::pango::FontDescription;
 use gtk4::prelude::*;
 use gtk4_layer_shell::Edge;
 use gtk4_layer_shell::LayerShell;
@@ -66,6 +76,7 @@ use smearor_commons_drawing::gtk::drawing_target;
 use smearor_commons_geometry::Annulus;
 use smearor_commons_geometry::Arc;
 use smearor_commons_geometry::Circle;
+use smearor_commons_geometry::Distance;
 use smearor_commons_geometry::Fraction;
 use smearor_commons_geometry::Hexagon;
 use smearor_commons_geometry::Octagon;
@@ -90,6 +101,13 @@ use smearor_commons_layout::SeatLayout;
 use smearor_commons_layout::SiteSource;
 use smearor_commons_layout::TableSide;
 use smearor_commons_layout::VoronoiLayout;
+use smearor_dialog::SmearorColorDialogButton;
+use smearor_dialog::SmearorColorPicker;
+use smearor_dialog::SmearorFileDialog;
+use smearor_dialog::SmearorFilePicker;
+use smearor_dialog::SmearorFontDialogButton;
+use smearor_dialog::SmearorFontPicker;
+use smearor_dialog::SmearorOverlay;
 use std::cell::Cell;
 use std::cell::RefCell;
 use std::collections::BTreeSet;
@@ -368,7 +386,7 @@ fn refresh_auto_physics(board: &FloatingBoard, state: &mut AutoPhysics) {
     }
 }
 
-fn build_ui(application: &gtk4::Application, layer: Option<SmearorLayer>) {
+fn build_ui(application: &Application, layer: Option<SmearorLayer>) {
     // Mutable user roster: seat markers are draggable in seat mode, so
     // badges and the pass roster read this live state, not USERS.
     let users: Rc<RefCell<Vec<DemoUser>>> = Rc::new(RefCell::new(USERS.to_vec()));
@@ -411,9 +429,9 @@ fn build_ui(application: &gtk4::Application, layer: Option<SmearorLayer>) {
     let content = gtk4::Box::new(Orientation::Vertical, 0);
 
     // Demo-local styling: the round button the Settings card folds into.
-    let css = gtk4::CssProvider::new();
+    let css = CssProvider::new();
     css.load_from_string(".round-button { border-radius: 50%; min-width: 46px; min-height: 46px; padding: 0; }");
-    if let Some(display) = gtk4::gdk::Display::default() {
+    if let Some(display) = Display::default() {
         gtk4::style_context_add_provider_for_display(&display, &css, gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION);
     }
 
@@ -469,20 +487,20 @@ fn build_ui(application: &gtk4::Application, layer: Option<SmearorLayer>) {
     mode_toggle.set_tooltip_text(Some("On: passes hop to the next occupied seat - Off: passes step one table side"));
     let add_user_button = Button::with_label("+ user");
     let remove_user_button = Button::with_label("− user");
-    let gestures_toggle = gtk4::ToggleButton::with_label("View gestures");
+    let gestures_toggle = ToggleButton::with_label("View gestures");
     gestures_toggle.set_valign(Align::Center);
-    let buttons_toggle = gtk4::ToggleButton::with_label("View buttons");
+    let buttons_toggle = ToggleButton::with_label("View buttons");
     buttons_toggle.set_valign(Align::Center);
     buttons_toggle.set_active(true);
     buttons_toggle.set_tooltip_text(Some("Show the view-control card (sticky, bottom-right)"));
-    let seat_anchor_toggle = gtk4::ToggleButton::with_label("Seats @ view");
+    let seat_anchor_toggle = ToggleButton::with_label("Seats @ view");
     seat_anchor_toggle.set_valign(Align::Center);
     seat_anchor_toggle.set_active(true);
     seat_anchor_toggle.set_tooltip_text(Some("On: passes land at the visible edge - Off: seats anchor at the workspace extent"));
-    let prezi_toggle = gtk4::ToggleButton::with_label("Prezi goto");
+    let prezi_toggle = ToggleButton::with_label("Prezi goto");
     prezi_toggle.set_valign(Align::Center);
     prezi_toggle.set_tooltip_text(Some("On: goto pulls back to an overview first - Off: direct flight"));
-    let upright_toggle = gtk4::ToggleButton::with_label("Goto upright");
+    let upright_toggle = ToggleButton::with_label("Goto upright");
     upright_toggle.set_valign(Align::Center);
     upright_toggle.set_active(true);
     upright_toggle.set_tooltip_text(Some("On: the camera turns the card upright - Off: keep the view rotation"));
@@ -527,7 +545,7 @@ fn build_ui(application: &gtk4::Application, layer: Option<SmearorLayer>) {
         move |_, _| {
             let mut state = auto_physics.borrow_mut();
             if !state.enabled {
-                return gtk4::glib::ControlFlow::Continue;
+                return ControlFlow::Continue;
             }
             let bounds = board.workspace_bounds();
             let (speed, spin_seconds, kick_boost) = (state.speed, state.spin_seconds, state.kick_boost);
@@ -673,7 +691,7 @@ fn build_ui(application: &gtk4::Application, layer: Option<SmearorLayer>) {
     // into topic tabs - Cards spawns cards, User manages the seat
     // roster, Snapshot/Restore round-trips the whole board.
     let session_card = gtk4::Box::new(Orientation::Vertical, 4);
-    let session_tabs = gtk4::Notebook::new();
+    let session_tabs = Notebook::new();
     session_card.append(&session_tabs);
     let cards_page = tab_page();
     let shape_row = gtk4::Box::new(Orientation::Horizontal, 4);
@@ -729,7 +747,7 @@ fn build_ui(application: &gtk4::Application, layer: Option<SmearorLayer>) {
     // Layout: how cards travel and align, grouped into topic tabs -
     // each page explains its controls.
     let layout_card = gtk4::Box::new(Orientation::Vertical, 4);
-    let layout_tabs = gtk4::Notebook::new();
+    let layout_tabs = Notebook::new();
     layout_card.append(&layout_tabs);
     let navigation_page = tab_page();
     let navigation_row = gtk4::Box::new(Orientation::Horizontal, 4);
@@ -787,7 +805,7 @@ fn build_ui(application: &gtk4::Application, layer: Option<SmearorLayer>) {
     // Settings: view gestures, seats, navigation and physics,
     // grouped into topic tabs - each page explains its controls.
     let settings_card = gtk4::Box::new(Orientation::Vertical, 4);
-    let settings_tabs = gtk4::Notebook::new();
+    let settings_tabs = Notebook::new();
     settings_card.append(&settings_tabs);
     gestures_toggle.set_halign(Align::Start);
     let gestures_page = tab_page();
@@ -862,8 +880,6 @@ fn build_ui(application: &gtk4::Application, layer: Option<SmearorLayer>) {
             label.set_halign(Align::Start);
             grid.attach(&label, column as i32, 0, 1, 1);
         }
-        let color_dialog = gtk4::ColorDialog::new();
-        color_dialog.set_with_alpha(false);
         let spawn_buttons: [(CardShape, Button); 6] = [
             (CardShape::Rectangle, add_button.clone()),
             (CardShape::Circle, add_circle_button.clone()),
@@ -881,9 +897,12 @@ fn build_ui(application: &gtk4::Application, layer: Option<SmearorLayer>) {
             grid.attach(&name, 0, row, 1, 1);
 
             // Color: applies to the spawn button's swatch and every
-            // already-spawned card of the shape via `set_palette`.
-            let color_button = gtk4::ColorDialogButton::new(Some(color_dialog.clone()));
-            color_button.set_rgba(&gtk4::gdk::RGBA::new(cfg.color.r as f32, cfg.color.g as f32, cfg.color.b as f32, 1.0));
+            // already-spawned card of the shape via `set_palette`. The
+            // button presents a `SmearorDialog` inside the `SmearorOverlay`
+            // wrapping the settings card - the picker follows the card's
+            // rotation instead of opening a toplevel window.
+            let color_button = SmearorColorDialogButton::new();
+            color_button.set_color(&Color::<f32>::from(cfg.color));
             {
                 let spawns = spawns.clone();
                 let spawned = spawned.clone();
@@ -891,8 +910,7 @@ fn build_ui(application: &gtk4::Application, layer: Option<SmearorLayer>) {
                 let shape = *shape;
                 let spawn_button = spawn_button.clone();
                 color_button.connect_rgba_notify(move |button| {
-                    let rgba = button.rgba();
-                    let color = Color::<f64>::new(f64::from(rgba.red()), f64::from(rgba.green()), f64::from(rgba.blue()));
+                    let color: Color<f64> = button.color().into();
                     if let Some((_, cfg)) = spawns.borrow_mut().iter_mut().find(|(candidate, _)| *candidate == shape) {
                         cfg.color = color;
                     }
@@ -922,7 +940,7 @@ fn build_ui(application: &gtk4::Application, layer: Option<SmearorLayer>) {
             let mut kind_buttons: Vec<(LinkKind, ToggleButton)> = Vec::new();
             for (kind, label) in [
                 (LinkKind::Rigid, "Rigid"),
-                (LinkKind::elastic(smearor_commons_geometry::Distance::new(cfg.rest_length)), "Elastic"),
+                (LinkKind::elastic(Distance::new(cfg.rest_length)), "Elastic"),
                 (LinkKind::Hinge, "Hinge"),
                 (LinkKind::Slide, "Slide"),
             ] {
@@ -1004,12 +1022,140 @@ fn build_ui(application: &gtk4::Application, layer: Option<SmearorLayer>) {
         "Per-shape spawn config: accent color applies live to spawned\ncards; link kind + coupling parameters land on the next spawn.\nRest/Stiff/Damp tune the Elastic spring; Tear/Snap are radii in px.",
     ));
     settings_tabs.append_page(&shapes_page, Some(&Label::new(Some("Shapes"))));
-    // Folds into a single round burger-menu button.
+    // Dialogs: the two presentation modes of the smearor-dialog
+    // pickers. "in card" presents a modal `SmearorDialog` inside this
+    // card's `SmearorOverlay` (the backdrop dims the card content, and
+    // the dialog turns with the card); "as card" puts the bare picker
+    // onto the board via `add_dialog_card` - non-modal, the card's own
+    // title bar replaces the picker header, `activated`/`cancelled`
+    // close the card.
+    {
+        /// The card chrome every dialog card spawns with.
+        fn dialog_card_config(title: &str) -> CardConfig {
+            CardConfig {
+                title: Some(title.to_string()),
+                position: CardAnchor::Center,
+                chrome_style: ChromeStyle::Adwaita,
+                foldable: true,
+                ..Default::default()
+            }
+        }
+
+        let dialogs_page = tab_page();
+        let grid = Grid::new();
+        grid.set_column_spacing(8);
+        grid.set_row_spacing(6);
+        for (column, header) in ["Type", "in card (modal)", "as card (non-modal)"].iter().enumerate() {
+            let label = Label::new(Some(header));
+            label.add_css_class("dim-label");
+            label.set_halign(Align::Start);
+            grid.attach(&label, column as i32, 0, 1, 1);
+        }
+        for (row, name) in ["Color", "Font", "File", "Folder"].iter().enumerate() {
+            let label = Label::new(Some(name));
+            label.set_halign(Align::Start);
+            grid.attach(&label, 0, (row + 1) as i32, 1, 1);
+        }
+
+        // in card: color + font are drop-in dialog buttons; they
+        // present their `SmearorDialog` in the `SmearorOverlay`
+        // ancestor wrapping this card.
+        let color_button = SmearorColorDialogButton::new();
+        color_button.set_color(&Color::<f32>::new_rgba(0.3, 0.5, 0.9, 1.0));
+        grid.attach(&color_button, 1, 1, 1, 1);
+        let font_button = SmearorFontDialogButton::new();
+        grid.attach(&font_button, 1, 2, 1, 1);
+        // in card: file/folder take a widget parent - `present_within`
+        // finds this card's overlay.
+        let file_button = Button::with_label("Open…");
+        file_button.connect_clicked(|button| {
+            let dialog = SmearorFileDialog::new();
+            let button = button.clone();
+            MainContext::default().spawn_local(async move {
+                debug!(result = ?dialog.open_future(Some(&button)).await, "in-card file dialog");
+            });
+        });
+        grid.attach(&file_button, 1, 3, 1, 1);
+        let folder_button = Button::with_label("Select…");
+        folder_button.connect_clicked(|button| {
+            let dialog = SmearorFileDialog::new();
+            let button = button.clone();
+            MainContext::default().spawn_local(async move {
+                debug!(result = ?dialog.select_folder_future(Some(&button)).await, "in-card folder dialog");
+            });
+        });
+        grid.attach(&folder_button, 1, 4, 1, 1);
+
+        // as card: `add_dialog_card` embeds the bare picker
+        // (show-header off - the card titlebar replaces it) as a
+        // non-modal board card; `activated`/`cancelled` close it.
+        let color_button = Button::with_label("Pick…");
+        color_button.connect_clicked({
+            let board = board.clone();
+            move |_| {
+                let picker = SmearorColorPicker::with_color(&Color::<f32>::new_rgba(0.3, 0.5, 0.9, 1.0));
+                let id = board.add_dialog_card(&picker, dialog_card_config("ColorDialog"));
+                // `rgba` mirrors the live selection - the dialog card
+                // tints itself while the user picks.
+                let board = board.clone();
+                picker.connect_rgba_notify(move |picker| {
+                    if let Ok(card) = board.card(&id) {
+                        let mut palette = CardPalette::new();
+                        palette.insert(CardColor::Background, picker.color().into());
+                        card.set_palette(&palette);
+                    }
+                });
+            }
+        });
+        grid.attach(&color_button, 2, 1, 1, 1);
+        let font_button = Button::with_label("Pick…");
+        font_button.connect_clicked({
+            let board = board.clone();
+            move |_| {
+                let picker = SmearorFontPicker::new(&FontDescription::from_string("Sans 11"));
+                picker.connect_activated(|picker| debug!(font = %picker.font_desc(), "as-card font picked"));
+                board.add_dialog_card(&picker, dialog_card_config("FontDialog"));
+            }
+        });
+        grid.attach(&font_button, 2, 2, 1, 1);
+        let file_button = Button::with_label("Pick…");
+        file_button.connect_clicked({
+            let board = board.clone();
+            move |_| {
+                let picker = SmearorFilePicker::new(FileChooserAction::Open);
+                picker.connect_activated(|picker| debug!(files = ?picker.files(), "as-card files picked"));
+                board.add_dialog_card(&picker, dialog_card_config("FileDialog"));
+            }
+        });
+        grid.attach(&file_button, 2, 3, 1, 1);
+        let folder_button = Button::with_label("Pick…");
+        folder_button.connect_clicked({
+            let board = board.clone();
+            move |_| {
+                let picker = SmearorFilePicker::new(FileChooserAction::SelectFolder);
+                picker.connect_activated(|picker| debug!(files = ?picker.files(), "as-card folder picked"));
+                board.add_dialog_card(&picker, dialog_card_config("FolderDialog"));
+            }
+        });
+        grid.attach(&folder_button, 2, 4, 1, 1);
+
+        dialogs_page.append(&grid);
+        dialogs_page.append(&explain(
+            "in card: modal `SmearorDialog` inside this card's overlay\n(dims the card, turns with it). as card: the picker itself\nbecomes a non-modal card - select/cancel closes it.",
+        ));
+        settings_tabs.append_page(&dialogs_page, Some(&Label::new(Some("Dialogs"))));
+    }
+    // Folds into a single round burger-menu button. The card content sits
+    // in a `SmearorOverlay`, so the smearor-dialog pickers inside (the
+    // Shapes tab's color buttons) present their `SmearorDialog` covering
+    // this card - it scales and turns with the card.
     let settings_folded = Button::from_icon_name("open-menu-symbolic");
     settings_folded.add_css_class("round-button");
     settings_folded.set_tooltip_text(Some("Settings"));
+    let settings_overlay = SmearorOverlay::new();
+    settings_overlay.set_child(Some(settings_card.upcast_ref::<gtk4::Widget>()));
     let settings_id = board.add_card(
-        &settings_card,
+        &settings_overlay,
         CardConfig {
             title: Some("Settings".to_string()),
             position: CardAnchor::TopRight,
@@ -1088,10 +1234,10 @@ fn build_ui(application: &gtk4::Application, layer: Option<SmearorLayer>) {
     // Current value on top, labeled multiplier ticks underneath.
     speed_scale.set_draw_value(true);
     speed_scale.set_digits(2);
-    speed_scale.set_value_pos(gtk4::PositionType::Top);
-    speed_scale.add_mark(0.5, gtk4::PositionType::Bottom, Some("×0.5"));
+    speed_scale.set_value_pos(PositionType::Top);
+    speed_scale.add_mark(0.5, PositionType::Bottom, Some("×0.5"));
     for mark in 1..=6 {
-        speed_scale.add_mark(mark as f64, gtk4::PositionType::Bottom, Some(&format!("×{mark}")));
+        speed_scale.add_mark(mark as f64, PositionType::Bottom, Some(&format!("×{mark}")));
     }
     speed_scale.connect_value_changed({
         let board = board.clone();
