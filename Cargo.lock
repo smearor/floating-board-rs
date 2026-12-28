@@ -2604,7 +2604,7 @@ dependencies = [
 [[package]]
 name = "smearor-dialog"
 version = "0.1.0"
-source = "git+https://github.com/smearor/smearor-dialog.git#e1911bcb26193049b54c1c56f31dca55e6db5c52"
+source = "git+https://github.com/smearor/smearor-dialog.git#a2aaff941328ee03104e88422156bc9a121cdd78"
 dependencies = [
  "futures-channel",
  "glib",
