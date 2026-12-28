@@ -225,7 +225,11 @@ fn build_ui(application: &Application) {
                     let names: Vec<String> = picker
                         .files()
                         .iter()
-                        .map(|file| file.basename().map(|path| path.display().to_string()).unwrap_or_else(|| file.parse_name().to_string()))
+                        .map(|file| {
+                            file.basename()
+                                .map(|path| path.display().to_string())
+                                .unwrap_or_else(|| file.parse_name().to_string())
+                        })
                         .collect();
                     debug!(files = ?names, "file dialog card");
                     if let Some(first) = names.first() {
@@ -257,7 +261,11 @@ fn build_ui(application: &Application) {
                     let names: Vec<String> = picker
                         .files()
                         .iter()
-                        .map(|file| file.basename().map(|path| path.display().to_string()).unwrap_or_else(|| file.parse_name().to_string()))
+                        .map(|file| {
+                            file.basename()
+                                .map(|path| path.display().to_string())
+                                .unwrap_or_else(|| file.parse_name().to_string())
+                        })
                         .collect();
                     debug!(folders = ?names, "folder dialog card");
                     if let Some(first) = names.first() {

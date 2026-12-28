@@ -21,6 +21,7 @@ use floating_board::DragHandle;
 use gtk4::Align;
 use gtk4::Button;
 use gtk4::Entry;
+use gtk4::FileChooserAction;
 use gtk4::FlowBox;
 use gtk4::FlowBoxChild;
 use gtk4::Image;
@@ -30,6 +31,7 @@ use gtk4::Overlay;
 use gtk4::Scale;
 use gtk4::ScrolledWindow;
 use gtk4::ToggleButton;
+use gtk4::gio::File;
 use gtk4::prelude::*;
 use smearor_commons_color::Color;
 use smearor_commons_drawing::CairoTarget;
@@ -57,6 +59,7 @@ use smearor_commons_geometry::RotationRad;
 use smearor_commons_geometry::Semicircle;
 use smearor_commons_geometry::Size;
 use smearor_commons_geometry::Vec2;
+use smearor_dialog::SmearorFilePicker;
 use std::cell::Cell;
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -247,27 +250,40 @@ pub fn build_controls_card(scene: &Scene) {
     folder_button.connect_clicked({
         let scene = scene.clone();
         let name_entry = name_entry.clone();
-        move |button| {
-            let dialog = gtk4::FileDialog::new();
-            let window = button.root().and_then(|root| root.downcast::<gtk4::Window>().ok());
-            let scene = scene.clone();
-            let name_entry = name_entry.clone();
-            gtk4::glib::MainContext::default().spawn_local(async move {
-                let Ok(folder) = dialog.select_folder_future(window.as_ref()).await else {
-                    return;
-                };
-                let Some(path) = folder.path() else { return };
-                scene.pool.borrow_mut().load(path.clone());
-                // Prefetched textures belong to the old pool.
-                scene.prefetch.borrow_mut().clear();
-                debug!(folder = ?path, images = scene.pool.borrow().images.len(), "photo pool loaded");
-                scene.config.borrow_mut().image_folder = Some(path.clone());
-                // A fresh pick names the profile after the folder's
-                // basename.
-                if let Some(folder_name) = path.file_name().and_then(|name| name.to_str()) {
-                    name_entry.set_text(folder_name);
+        move |_| {
+            let picker = SmearorFilePicker::new(FileChooserAction::SelectFolder);
+            // The chooser restarts where the pool currently draws from.
+            if let Some(folder) = scene.config.borrow().image_folder.as_ref().map(File::for_path) {
+                picker.set_initial_folder(Some(&folder));
+            }
+            picker.connect_activated({
+                let scene = scene.clone();
+                let name_entry = name_entry.clone();
+                move |picker| {
+                    let Some(folder) = picker.file() else { return };
+                    let Some(path) = folder.path() else { return };
+                    scene.pool.borrow_mut().load(path.clone());
+                    // Prefetched textures belong to the old pool.
+                    scene.prefetch.borrow_mut().clear();
+                    debug!(folder = ?path, images = scene.pool.borrow().images.len(), "photo pool loaded");
+                    scene.config.borrow_mut().image_folder = Some(path.clone());
+                    // A fresh pick names the profile after the folder's
+                    // basename.
+                    if let Some(folder_name) = path.file_name().and_then(|name| name.to_str()) {
+                        name_entry.set_text(folder_name);
+                    }
                 }
             });
+            scene.board.add_dialog_card(
+                &picker,
+                CardConfig {
+                    title: Some("Photo folder".to_string()),
+                    position: CardAnchor::Center,
+                    chrome_style: ChromeStyle::Adwaita,
+                    foldable: true,
+                    ..Default::default()
+                },
+            );
         }
     });
     pick_row.append(&folder_button);
@@ -275,21 +291,38 @@ pub fn build_controls_card(scene: &Scene) {
     background_button.set_tooltip_text(Some("Choose the background image under the card layer"));
     background_button.connect_clicked({
         let scene = scene.clone();
-        move |button| {
-            let dialog = gtk4::FileDialog::new();
+        move |_| {
+            let picker = SmearorFilePicker::new(FileChooserAction::Open);
             let filter = gtk4::FileFilter::new();
+            filter.set_name(Some("Images"));
             filter.add_mime_type("image/*");
-            dialog.set_default_filter(Some(&filter));
-            let window = button.root().and_then(|root| root.downcast::<gtk4::Window>().ok());
-            let scene = scene.clone();
-            gtk4::glib::MainContext::default().spawn_local(async move {
-                let Ok(file) = dialog.open_future(window.as_ref()).await else {
-                    return;
-                };
-                let Some(path) = file.path() else { return };
-                scene.set_background(Some(&path));
-                scene.config.borrow_mut().background = Some(path);
+            let filters = gtk4::gio::ListStore::new::<gtk4::FileFilter>();
+            filters.append(&filter);
+            picker.set_filters(Some(filters.upcast_ref::<gtk4::gio::ListModel>()));
+            picker.set_default_filter(Some(&filter));
+            // The chooser restarts next to the current background image.
+            if let Some(folder) = scene.config.borrow().background.as_ref().and_then(|path| path.parent().map(File::for_path)) {
+                picker.set_initial_folder(Some(&folder));
+            }
+            picker.connect_activated({
+                let scene = scene.clone();
+                move |picker| {
+                    let Some(file) = picker.file() else { return };
+                    let Some(path) = file.path() else { return };
+                    scene.set_background(Some(&path));
+                    scene.config.borrow_mut().background = Some(path);
+                }
             });
+            scene.board.add_dialog_card(
+                &picker,
+                CardConfig {
+                    title: Some("Background".to_string()),
+                    position: CardAnchor::Center,
+                    chrome_style: ChromeStyle::Adwaita,
+                    foldable: true,
+                    ..Default::default()
+                },
+            );
         }
     });
     pick_row.append(&background_button);

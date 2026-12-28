@@ -2598,8 +2598,13 @@ impl FloatingBoard {
                 .filter_map(|member| {
                     let entry = cards.get(member)?;
                     let top_left = self.stack_top_left(entry);
-                    layer.remove(&entry.scaling);
-                    layer.put(&entry.scaling, top_left.x, top_left.y);
+                    // `insert_after` reorders within the same parent without
+                    // unrealizing: `remove`+`put` would unmap the subtree and
+                    // abort cancellable work in interactive content (e.g.
+                    // `GtkFileChooserWidget` drops in-flight folder loads on
+                    // unmap and surfaces "operation aborted" dialogs).
+                    entry.scaling.insert_after(&layer, layer.last_child().as_ref());
+                    layer.move_(&entry.scaling, top_left.x, top_left.y);
                     self.restack_satellites(entry, &layer);
                     Some(entry.card.clone())
                 })
@@ -4239,8 +4244,9 @@ impl FloatingBoard {
         ordered.sort_by_key(|entry| (entry.config.z_index.unwrap_or(i32::MAX), entry.sequence));
         for entry in ordered {
             let top_left = self.stack_top_left(entry);
-            layer.remove(&entry.scaling);
-            layer.put(&entry.scaling, top_left.x, top_left.y);
+            // See `raise_card`: reorder without unmapping the subtree.
+            entry.scaling.insert_after(&layer, layer.last_child().as_ref());
+            layer.move_(&entry.scaling, top_left.x, top_left.y);
             self.restack_satellites(entry, &layer);
         }
     }

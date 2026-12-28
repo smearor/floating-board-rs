@@ -201,8 +201,11 @@ impl FloatingBoard {
     pub(crate) fn restack_satellites(&self, entry: &CardEntry, layer: &CardLayer) {
         for satellite in entry.satellites.borrow().iter() {
             let position = Vec2::<Pixels>::from(layer.child_position(&satellite.scaling));
-            layer.remove(&satellite.scaling);
-            layer.put(&satellite.scaling, position.x, position.y);
+            // `insert_after` reorders without unrealizing - `remove`+`put`
+            // would unmap the subtree and abort cancellable work in
+            // interactive content (e.g. GtkFileChooserWidget folder loads).
+            satellite.scaling.insert_after(layer, layer.last_child().as_ref());
+            layer.move_(&satellite.scaling, position.x, position.y);
         }
     }
 
