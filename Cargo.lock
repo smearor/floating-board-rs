@@ -43,6 +43,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ee2b2e91eb5db869ce567ad25f44ac14e1e3d1017d9866214b4314c108909860"
 dependencies = [
  "cfg-if",
+ "getrandom 0.3.4",
  "getrandom 0.4.4",
  "once_cell",
  "serde",
@@ -2641,20 +2642,21 @@ dependencies = [
 [[package]]
 name = "smearor-translucency"
 version = "0.2.0"
-source = "git+https://github.com/smearor/smearor-translucency.git#9a776a0a44838248e462bdbc6abed4fa0263eff4"
+source = "git+https://github.com/smearor/smearor-translucency.git#6c35ea825ce28529a3261e14d21d9e60e1d51957"
 dependencies = [
  "glib",
  "gtk4",
  "smearor-commons-animation",
  "smearor-commons-color",
  "smearor-commons-contract",
+ "smearor-commons-timing",
  "smearor-translucency-model",
 ]
 
 [[package]]
 name = "smearor-translucency-model"
 version = "0.2.0"
-source = "git+https://github.com/smearor/smearor-translucency.git#9a776a0a44838248e462bdbc6abed4fa0263eff4"
+source = "git+https://github.com/smearor/smearor-translucency.git#6c35ea825ce28529a3261e14d21d9e60e1d51957"
 dependencies = [
  "glib",
  "serde",
@@ -2810,7 +2812,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.4.4",
+ "getrandom 0.3.4",
  "once_cell",
  "rustix",
  "windows-sys 0.61.2",
