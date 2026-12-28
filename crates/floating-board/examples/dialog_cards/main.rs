@@ -17,6 +17,10 @@ use floating_board::CardPalette;
 use floating_board::CardPosition;
 use floating_board::ChromeStyle;
 use floating_board::FloatingBoard;
+use glib::UserDirectory;
+use glib::home_dir;
+use glib::user_special_dir;
+use gtk4::Align;
 use gtk4::Application;
 use gtk4::ApplicationWindow;
 use gtk4::Button;
@@ -26,10 +30,14 @@ use gtk4::FileChooserAction;
 use gtk4::Image;
 use gtk4::Label;
 use gtk4::Orientation;
+use gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION;
 use gtk4::Separator;
+use gtk4::gdk::Display;
+use gtk4::gio::File;
 use gtk4::pango::EllipsizeMode;
 use gtk4::pango::FontDescription;
 use gtk4::prelude::*;
+use gtk4::style_context_add_provider_for_display;
 use smearor_commons_color::Color;
 use smearor_commons_geometry::Pixels;
 use smearor_commons_geometry::Vec2;
@@ -72,7 +80,7 @@ fn dialog_card_config(title: &str, spawn_index: u32) -> CardConfig {
 /// so the picker's result can replace it (file name, font name).
 fn picker_button(icon_name: &str, text: &str) -> (Button, Label) {
     let content = gtk4::Box::new(Orientation::Horizontal, 6);
-    content.set_halign(gtk4::Align::Center);
+    content.set_halign(Align::Center);
     content.append(&Image::from_icon_name(icon_name));
     let label = Label::new(Some(text));
     label.set_ellipsize(EllipsizeMode::End);
@@ -99,9 +107,9 @@ fn build_ui(application: &Application) {
     // `font_css` rewrites the application font.
     let color_css = CssProvider::new();
     let font_css = CssProvider::new();
-    if let Some(display) = gtk4::gdk::Display::default() {
-        gtk4::style_context_add_provider_for_display(&display, &color_css, gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION);
-        gtk4::style_context_add_provider_for_display(&display, &font_css, gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION);
+    if let Some(display) = Display::default() {
+        style_context_add_provider_for_display(&display, &color_css, STYLE_PROVIDER_PRIORITY_APPLICATION);
+        style_context_add_provider_for_display(&display, &font_css, STYLE_PROVIDER_PRIORITY_APPLICATION);
     }
 
     let content = gtk4::Box::new(Orientation::Vertical, 0);
@@ -218,6 +226,9 @@ fn build_ui(application: &Application) {
         let next_spawn = next_spawn.clone();
         move |_| {
             let picker = SmearorFilePicker::new(FileChooserAction::Open);
+            picker.set_show_count(true);
+            let pictures = user_special_dir(UserDirectory::Pictures).unwrap_or_else(home_dir);
+            picker.set_initial_folder(Some(&File::for_path(&pictures)));
             picker.connect_activated({
                 let status = status.clone();
                 let file_label = file_label.clone();
@@ -254,6 +265,9 @@ fn build_ui(application: &Application) {
         let next_spawn = next_spawn.clone();
         move |_| {
             let picker = SmearorFilePicker::new(FileChooserAction::SelectFolder);
+            picker.set_show_count(true);
+            let pictures = user_special_dir(UserDirectory::Pictures).unwrap_or_else(home_dir);
+            picker.set_initial_folder(Some(&File::for_path(&pictures)));
             picker.connect_activated({
                 let status = status.clone();
                 let folder_label = folder_label.clone();
