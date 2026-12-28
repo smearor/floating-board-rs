@@ -43,6 +43,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ee2b2e91eb5db869ce567ad25f44ac14e1e3d1017d9866214b4314c108909860"
 dependencies = [
  "cfg-if",
+ "getrandom 0.3.4",
  "getrandom 0.4.4",
  "once_cell",
  "serde",
@@ -2618,7 +2619,7 @@ dependencies = [
 [[package]]
 name = "smearor-rotation-model"
 version = "0.3.0"
-source = "git+https://github.com/smearor/smearor-wrot-rotation.git#d50a3f436eabb0d15ce6706e24c6ff0b0733aeb8"
+source = "git+https://github.com/smearor/smearor-wrot-rotation.git#34920abfe542bde18d5e2e46a0eb2c8070c66193"
 dependencies = [
  "glib",
  "serde",
@@ -2631,7 +2632,7 @@ dependencies = [
 [[package]]
 name = "smearor-rotation-popover"
 version = "0.3.0"
-source = "git+https://github.com/smearor/smearor-wrot-rotation.git#d50a3f436eabb0d15ce6706e24c6ff0b0733aeb8"
+source = "git+https://github.com/smearor/smearor-wrot-rotation.git#34920abfe542bde18d5e2e46a0eb2c8070c66193"
 dependencies = [
  "glib",
  "gtk4",
@@ -2669,7 +2670,7 @@ dependencies = [
 [[package]]
 name = "smearor-wrot-rotation"
 version = "0.3.0"
-source = "git+https://github.com/smearor/smearor-wrot-rotation.git#d50a3f436eabb0d15ce6706e24c6ff0b0733aeb8"
+source = "git+https://github.com/smearor/smearor-wrot-rotation.git#34920abfe542bde18d5e2e46a0eb2c8070c66193"
 dependencies = [
  "glib",
  "gtk4",
@@ -2810,7 +2811,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.4.4",
+ "getrandom 0.3.4",
  "once_cell",
  "rustix",
  "windows-sys 0.61.2",
