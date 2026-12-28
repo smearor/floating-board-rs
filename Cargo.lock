@@ -2440,7 +2440,7 @@ checksum = "a45c9b37f353e2af7d6d19bee9af91fb0c46dec0cdf92fa014e882ee916cb56b"
 [[package]]
 name = "smearor-commons-animation"
 version = "0.1.0"
-source = "git+https://github.com/smearor/smearor-commons.git#ef982ed322df14578621ca036c275c5570a75cfc"
+source = "git+https://github.com/smearor/smearor-commons.git#9ea09d80ab837dc261a3abc80da865e41c3cf00c"
 dependencies = [
  "gtk4",
  "serde",
@@ -2451,7 +2451,7 @@ dependencies = [
 [[package]]
 name = "smearor-commons-buffer"
 version = "0.1.0"
-source = "git+https://github.com/smearor/smearor-commons.git#ef982ed322df14578621ca036c275c5570a75cfc"
+source = "git+https://github.com/smearor/smearor-commons.git#9ea09d80ab837dc261a3abc80da865e41c3cf00c"
 dependencies = [
  "gtk4",
  "serde",
@@ -2463,7 +2463,7 @@ dependencies = [
 [[package]]
 name = "smearor-commons-color"
 version = "0.1.0"
-source = "git+https://github.com/smearor/smearor-commons.git#ef982ed322df14578621ca036c275c5570a75cfc"
+source = "git+https://github.com/smearor/smearor-commons.git#9ea09d80ab837dc261a3abc80da865e41c3cf00c"
 dependencies = [
  "cairo-rs",
  "glib",
@@ -2475,7 +2475,7 @@ dependencies = [
 [[package]]
 name = "smearor-commons-contract"
 version = "0.1.0"
-source = "git+https://github.com/smearor/smearor-commons.git#ef982ed322df14578621ca036c275c5570a75cfc"
+source = "git+https://github.com/smearor/smearor-commons.git#9ea09d80ab837dc261a3abc80da865e41c3cf00c"
 dependencies = [
  "glib",
  "thiserror",
@@ -2484,7 +2484,7 @@ dependencies = [
 [[package]]
 name = "smearor-commons-drawing"
 version = "0.1.0"
-source = "git+https://github.com/smearor/smearor-commons.git#ef982ed322df14578621ca036c275c5570a75cfc"
+source = "git+https://github.com/smearor/smearor-commons.git#9ea09d80ab837dc261a3abc80da865e41c3cf00c"
 dependencies = [
  "ab_glyph",
  "ahash",
@@ -2502,7 +2502,7 @@ dependencies = [
 [[package]]
 name = "smearor-commons-font"
 version = "0.1.0"
-source = "git+https://github.com/smearor/smearor-commons.git#ef982ed322df14578621ca036c275c5570a75cfc"
+source = "git+https://github.com/smearor/smearor-commons.git#9ea09d80ab837dc261a3abc80da865e41c3cf00c"
 dependencies = [
  "ab_glyph",
  "serde",
@@ -2512,7 +2512,7 @@ dependencies = [
 [[package]]
 name = "smearor-commons-fx"
 version = "0.1.0"
-source = "git+https://github.com/smearor/smearor-commons.git#ef982ed322df14578621ca036c275c5570a75cfc"
+source = "git+https://github.com/smearor/smearor-commons.git#9ea09d80ab837dc261a3abc80da865e41c3cf00c"
 dependencies = [
  "cairo-rs",
  "gtk4",
@@ -2529,7 +2529,7 @@ dependencies = [
 [[package]]
 name = "smearor-commons-geometry"
 version = "0.1.0"
-source = "git+https://github.com/smearor/smearor-commons.git#ef982ed322df14578621ca036c275c5570a75cfc"
+source = "git+https://github.com/smearor/smearor-commons.git#9ea09d80ab837dc261a3abc80da865e41c3cf00c"
 dependencies = [
  "ab_glyph",
  "async-graphql",
@@ -2543,7 +2543,7 @@ dependencies = [
 [[package]]
 name = "smearor-commons-i18n"
 version = "0.1.0"
-source = "git+https://github.com/smearor/smearor-commons.git#ef982ed322df14578621ca036c275c5570a75cfc"
+source = "git+https://github.com/smearor/smearor-commons.git#9ea09d80ab837dc261a3abc80da865e41c3cf00c"
 dependencies = [
  "fluent-bundle",
  "fluent-langneg",
@@ -2554,7 +2554,7 @@ dependencies = [
 [[package]]
 name = "smearor-commons-layer"
 version = "0.1.0"
-source = "git+https://github.com/smearor/smearor-commons.git#ef982ed322df14578621ca036c275c5570a75cfc"
+source = "git+https://github.com/smearor/smearor-commons.git#9ea09d80ab837dc261a3abc80da865e41c3cf00c"
 dependencies = [
  "gtk4-layer-shell",
  "serde",
@@ -2565,7 +2565,7 @@ dependencies = [
 [[package]]
 name = "smearor-commons-layout"
 version = "0.1.0"
-source = "git+https://github.com/smearor/smearor-commons.git#ef982ed322df14578621ca036c275c5570a75cfc"
+source = "git+https://github.com/smearor/smearor-commons.git#9ea09d80ab837dc261a3abc80da865e41c3cf00c"
 dependencies = [
  "async-graphql",
  "serde",
@@ -2577,7 +2577,7 @@ dependencies = [
 [[package]]
 name = "smearor-commons-noise"
 version = "0.1.0"
-source = "git+https://github.com/smearor/smearor-commons.git#ef982ed322df14578621ca036c275c5570a75cfc"
+source = "git+https://github.com/smearor/smearor-commons.git#9ea09d80ab837dc261a3abc80da865e41c3cf00c"
 dependencies = [
  "serde",
  "smearor-commons-geometry",
@@ -2586,7 +2586,7 @@ dependencies = [
 [[package]]
 name = "smearor-commons-physics"
 version = "0.1.0"
-source = "git+https://github.com/smearor/smearor-commons.git#ef982ed322df14578621ca036c275c5570a75cfc"
+source = "git+https://github.com/smearor/smearor-commons.git#9ea09d80ab837dc261a3abc80da865e41c3cf00c"
 dependencies = [
  "serde",
  "smearor-commons-geometry",
@@ -2596,7 +2596,7 @@ dependencies = [
 [[package]]
 name = "smearor-commons-timing"
 version = "0.1.0"
-source = "git+https://github.com/smearor/smearor-commons.git#ef982ed322df14578621ca036c275c5570a75cfc"
+source = "git+https://github.com/smearor/smearor-commons.git#9ea09d80ab837dc261a3abc80da865e41c3cf00c"
 dependencies = [
  "serde",
 ]
@@ -2604,7 +2604,7 @@ dependencies = [
 [[package]]
 name = "smearor-dialog"
 version = "0.1.0"
-source = "git+https://github.com/smearor/smearor-dialog.git#1321acadf9976c2eb4ed00f285ed2fe3e0f31470"
+source = "git+https://github.com/smearor/smearor-dialog.git#3c9b39cdfca5e5b95027c52a76f45d10ae3249fe"
 dependencies = [
  "futures-channel",
  "glib",
