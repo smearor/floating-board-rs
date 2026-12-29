@@ -117,6 +117,7 @@ pub use domain::SlotRef;
 pub use domain::SlotSet;
 pub use domain::SnapConfig;
 pub use domain::TurnDirection;
+pub use smearor_rotation_model::AllowedRotations;
 pub use view_rotation_backend::ViewRotationBackend;
 pub use widget::Card;
 pub use widget::CardAlignment;

@@ -4802,14 +4802,15 @@ impl FloatingBoard {
     /// `rotate_view`, `goto_*` flight targets and the settle of the
     /// two-finger rotate gesture snap to the nearest allowed position
     /// (circular distance; ties go to the earlier entry). The list is
-    /// arbitrary angles: `QuarterTurn::ALL.map(..)` for table sides,
-    /// `RotationRad::EIGHTH_TURN` multiples for a 45-degree raster, a
-    /// generated `(0..12).map(..)` for a five-minute clock dial.
+    /// arbitrary angles: `AllowedRotations::of::<QuarterTurn>()` for
+    /// table sides, `RotationRad::EIGHTH_TURN` multiples for a
+    /// 45-degree raster, a generated `(0..12).map(..)` for a
+    /// five-minute clock dial.
     /// `ViewRotationBackend` reports the same list as
     /// `AllowedRotations`/`RotationMode` on `io.smearor.Rotation1`.
     /// An empty `snap` restores free rotation.
-    pub fn set_view_rotation_snap(&self, snap: &[RotationRad]) {
-        *self.imp().view_rotation_snap.borrow_mut() = snap.iter().copied().collect();
+    pub fn set_view_rotation_snap(&self, snap: impl Into<AllowedRotations>) {
+        *self.imp().view_rotation_snap.borrow_mut() = snap.into();
         self.emit_view_changed();
     }
 

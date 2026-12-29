@@ -2643,7 +2643,7 @@ dependencies = [
 [[package]]
 name = "smearor-rotation-dbus"
 version = "0.3.0"
-source = "git+https://github.com/smearor/smearor-wrot-rotation.git#2bc03257b1cf56dfb82753d2acb1b1e760d87b3f"
+source = "git+https://github.com/smearor/smearor-wrot-rotation.git#ea1bd51a0586ac6cf7b43ad816a850277b80f974"
 dependencies = [
  "glib",
  "gtk4",
@@ -2659,7 +2659,7 @@ dependencies = [
 [[package]]
 name = "smearor-rotation-model"
 version = "0.3.0"
-source = "git+https://github.com/smearor/smearor-wrot-rotation.git#2bc03257b1cf56dfb82753d2acb1b1e760d87b3f"
+source = "git+https://github.com/smearor/smearor-wrot-rotation.git#ea1bd51a0586ac6cf7b43ad816a850277b80f974"
 dependencies = [
  "glib",
  "serde",
@@ -2672,7 +2672,7 @@ dependencies = [
 [[package]]
 name = "smearor-rotation-popover"
 version = "0.3.0"
-source = "git+https://github.com/smearor/smearor-wrot-rotation.git#2bc03257b1cf56dfb82753d2acb1b1e760d87b3f"
+source = "git+https://github.com/smearor/smearor-wrot-rotation.git#ea1bd51a0586ac6cf7b43ad816a850277b80f974"
 dependencies = [
  "glib",
  "gtk4",
@@ -2711,7 +2711,7 @@ dependencies = [
 [[package]]
 name = "smearor-wrot-rotation"
 version = "0.3.0"
-source = "git+https://github.com/smearor/smearor-wrot-rotation.git#2bc03257b1cf56dfb82753d2acb1b1e760d87b3f"
+source = "git+https://github.com/smearor/smearor-wrot-rotation.git#ea1bd51a0586ac6cf7b43ad816a850277b80f974"
 dependencies = [
  "glib",
  "gtk4",

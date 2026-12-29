@@ -126,6 +126,7 @@ mod tests {
     use smearor_commons_geometry::RotationRad;
     use smearor_commons_geometry::Vec2;
     use smearor_commons_layout::View;
+    use smearor_rotation_model::AllowedRotations;
     use smearor_rotation_model::RotationCapabilities;
     use smearor_rotation_model::RotationMode;
     use smearor_wrot_rotation::RotationBackend;
@@ -190,7 +191,7 @@ mod tests {
             assert_eq!(backend.rotation_mode(), RotationMode::Free);
             assert!(backend.allowed_rotations().as_slice().is_empty());
 
-            board.set_view_rotation_snap(&QuarterTurn::ALL.map(QuarterTurn::to_rotation_rad));
+            board.set_view_rotation_snap(AllowedRotations::of::<QuarterTurn>());
             assert_eq!(backend.rotation_mode(), RotationMode::Steps);
             assert_eq!(backend.allowed_rotations().to_degrees_vec(), vec![0.0, 90.0, 180.0, 270.0]);
 
@@ -215,12 +216,12 @@ mod tests {
             // family - a 30-degree raster (a five-minute clock dial)
             // snaps just the same.
             let clock: Vec<RotationRad> = (0..12).map(|hour| RotationRad::from_degrees(hour * 30)).collect();
-            board.set_view_rotation_snap(&clock);
+            board.set_view_rotation_snap(clock);
             backend.set_rotation(RotationRad::from_degrees(250.0));
             assert_eq!(board.view().rotation, RotationRad::from_degrees(240.0));
 
             // Clearing the vocabulary restores free rotation.
-            board.set_view_rotation_snap(&[]);
+            board.set_view_rotation_snap(AllowedRotations::default());
             assert_eq!(backend.rotation_mode(), RotationMode::Free);
             board.rotate_view(Vec2::ZERO, RotationRad::from_degrees(10.0));
             assert!(board.view().rotation.signed_delta_to(RotationRad::from_degrees(250.0)).abs() < RotationRad::from_degrees(0.0001));
