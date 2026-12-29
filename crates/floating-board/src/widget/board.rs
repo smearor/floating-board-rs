@@ -44,6 +44,8 @@ use crate::widget::imp::card_entry::CardEntry;
 use crate::widget::imp::fold_animation::FoldAnimation;
 use crate::widget::imp::quad_baseline::QuadBaseline;
 use crate::widget::imp::quad_baseline::QuadMemberBaseline;
+use crate::widget::imp::rotation_driver::RotationDriver;
+use crate::widget::imp::rotation_tween::RotationTween;
 use crate::widget::imp::snap_drag::SnapCandidate;
 use crate::widget::imp::snap_drag::SnapDrag;
 use crate::widget::imp::tracked_touch::TrackedTouch;
@@ -88,6 +90,8 @@ use gtk4::prelude::WidgetExtManual;
 use gtk4::subclass::prelude::ObjectSubclassIsExt;
 use smearor_commons_animation::EasingFunction;
 use smearor_commons_animation::Interpolate;
+use smearor_commons_animation::RotationAnimation;
+use smearor_commons_animation::RotationZoomAnimation;
 use smearor_commons_animation::Span;
 use smearor_commons_animation::ThreePhaseSpan;
 use smearor_commons_animation::TimedAnimation;
@@ -130,6 +134,7 @@ use smearor_commons_physics::Obb;
 use smearor_commons_physics::Velocity;
 use smearor_commons_physics::World;
 use smearor_commons_timing::FrameRate;
+use smearor_rotation_model::AnimationKind;
 use smearor_wrot_rotation::RotationControlHandler;
 use smearor_wrot_rotation::RotationWidget;
 use smearor_wrot_rotation::SmearorRotation;
@@ -662,8 +667,12 @@ impl FloatingBoard {
             fold_animation: RefCell::new(None),
             fold_morph_pending: Cell::new(false),
             fold_generation: Cell::new(GenerationCounter::default()),
+            rotation_animation: RefCell::new(None),
+            rotation_animation_generation: Cell::new(GenerationCounter::default()),
             fold_render_rotation: Cell::new(Radians::ZERO),
             fold_render_zoom: Cell::new(ViewScaleFactor::ONE),
+            tween_render_rotation: Cell::new(Radians::ZERO),
+            tween_render_zoom: Cell::new(ViewScaleFactor::ONE),
             render_rotation: Cell::new(Radians::ZERO),
             render_zoom: Cell::new(ViewScaleFactor::ONE),
             unfold_reveal_pending: Cell::new(false),
@@ -2483,6 +2492,10 @@ impl FloatingBoard {
         }
         let cards = self.imp().cards.borrow();
         if let Some(entry) = cards.get(id) {
+            // An instant write wins over a running tween - cancel it
+            // so the notify path below lands the model write-back
+            // and the `card-rotated` emission normally.
+            self.cancel_rotation_tween(entry);
             // The notify::rotation handler performs re-centering, clamping and
             // signal emission. The widget carries the rendered rotation -
             // card rotation plus the view's on-screen rotation (identity
@@ -2492,15 +2505,154 @@ impl FloatingBoard {
         }
     }
 
-    /// Sets the card rotation with the zoom-snap animation.
+    /// Sets the card rotation with the zoom-snap transition: the model
+    /// `rotation` lands on the target immediately - contract readers
+    /// and `card-rotated` see the final value at once - while the
+    /// rendered pose tweens into it. The `rotation_animation` slot
+    /// suppresses the `notify::rotation` model write-back and the
+    /// per-frame `card-rotated` for the duration, the same guard the
+    /// fold morph uses for its pose excursions; position/clamp work
+    /// still runs per frame via `on_card_rotated`.
     pub(crate) fn set_card_rotation_animated(&self, id: &CardId, rotation: Rotation) {
         if self.rotate_component(id, rotation.to_rotation_rad(), true) {
             return;
         }
         let cards = self.imp().cards.borrow();
         if let Some(entry) = cards.get(id) {
+            // The contract report loop (PropertiesChanged -> report ->
+            // forwarded Set) stays closed only when the setter no-ops
+            // on an unchanged value: an echoed `Rotation` must not
+            // re-arm the tween or re-emit `card-rotated`. The model
+            // already holding the target also means a running tween
+            // is headed there - leave it be.
+            if entry.rotation.get().signed_delta_to(rotation.to_rotation_rad()).abs() <= RotationRad::from_degrees(0.0001) {
+                return;
+            }
             let rendered = rotation.to_rotation_rad() + self.card_view(entry).rotation;
-            entry.rotation_widget.set_rotation_with_animation(rendered);
+            // While the fold morph drives the rendered pose the widget
+            // is off-limits: `notify` write-back is suppressed and the
+            // morph's own normalize lands the widget on
+            // `entry.rotation + view` at completion - so only the
+            // model lands here, instantly and untweened.
+            let folding = entry.fold_animation.try_borrow().map(|slot| slot.is_some()).unwrap_or(true);
+            if !entry.rotation_widget.animations_enabled() || entry.rotation_widget.frame_clock().is_none() || folding {
+                if folding {
+                    entry.rotation.set(rotation.to_rotation_rad());
+                    self.apply_position(entry);
+                    self.clamp_entry(entry);
+                    entry.card.emit_card_rotated();
+                    self.emit_geometry_changed();
+                } else {
+                    // No animation surface (settings or no frame
+                    // clock): the instant write path - notify syncs
+                    // the model.
+                    entry.rotation_widget.set_rotation(SmearorRotation::from(rendered));
+                }
+                return;
+            }
+            // A tween interrupted mid-flight stops at the current
+            // rendered pose and the new one takes off from there -
+            // read it before replacing the slot (the stale excursion
+            // cells keep composing that pose until the first tick
+            // overwrites them).
+            let start = entry.rotation_widget.rotation();
+            entry.rotation_animation.take();
+            entry.rotation_animation_generation.set(entry.rotation_animation_generation.get().incremented());
+
+            // Model + signals land now, at the final value. Rebasing
+            // the excursion cell keeps `render_transform` composing
+            // the pose the widget currently shows until the first
+            // tick overwrites it.
+            entry.rotation.set(rotation.to_rotation_rad());
+            entry
+                .tween_render_rotation
+                .set((start - (rotation.to_rotation_rad() + self.card_view(entry).rotation)).0);
+            self.apply_position(entry);
+            self.clamp_entry(entry);
+            entry.card.emit_card_rotated();
+            self.emit_geometry_changed();
+
+            let duration = Duration::from_millis(entry.rotation_widget.animation_speed());
+            let overshoot_amount = entry.rotation_widget.animation_overshoot();
+            let mut driver = match entry.rotation_widget.animation_kind() {
+                AnimationKind::Rotation => {
+                    RotationDriver::Plain(RotationAnimation::new(Span::new(start, rendered), duration, EasingFunction::Overshoot { overshoot_amount }))
+                }
+                AnimationKind::RotationZoom => RotationDriver::Zoom(RotationZoomAnimation::new(
+                    (
+                        Span::new(start, rendered),
+                        ThreePhaseSpan::new(
+                            ViewScaleFactor::ONE,
+                            entry.rotation_widget.animation_zoom(),
+                            ViewScaleFactor::ONE,
+                            Fraction::new(1.0 / 3.0),
+                            Fraction::new(2.0 / 3.0),
+                        ),
+                    ),
+                    duration,
+                    EasingFunction::Overshoot { overshoot_amount },
+                )),
+            };
+            driver.start();
+            entry.rotation_animation.replace(Some(RotationTween { driver }));
+            let generation = entry.rotation_animation_generation.get().incremented();
+            entry.rotation_animation_generation.set(generation);
+            let card_id = entry.card.id();
+            self.add_tick_callback(move |board, _frame_clock| {
+                let done = {
+                    let cards = board.imp().cards.borrow();
+                    let Some(entry) = cards.get(&card_id) else {
+                        return ControlFlow::Break;
+                    };
+                    if entry.rotation_animation_generation.get() != generation {
+                        return ControlFlow::Break;
+                    }
+                    {
+                        let mut slot = entry.rotation_animation.borrow_mut();
+                        let Some(state) = slot.as_mut() else {
+                            return ControlFlow::Break;
+                        };
+                        let Some((rotation, zoom)) = state.driver.value() else {
+                            return ControlFlow::Break;
+                        };
+                        // The eased pose lives in the excursion cells -
+                        // `sync_rendered_transform` composes model +
+                        // excursions onto the widgets, so every other
+                        // re-sync (allocation pass, view move)
+                        // reproduces the pose instead of stomping it.
+                        entry
+                            .tween_render_rotation
+                            .set((rotation - (entry.rotation.get() + board.card_view(entry).rotation)).0);
+                        entry.tween_render_zoom.set(zoom);
+                        board.sync_rendered_transform(entry);
+                        state.driver.is_complete()
+                    }
+                };
+                if done {
+                    let cards = board.imp().cards.borrow();
+                    if let Some(entry) = cards.get(&card_id)
+                        && entry.rotation_animation.take().is_some()
+                    {
+                        entry.tween_render_rotation.set(Radians::ZERO);
+                        entry.tween_render_zoom.set(ViewScaleFactor::ONE);
+                        board.sync_rendered_transform(entry);
+                        board.apply_position(entry);
+                    }
+                }
+                if done { ControlFlow::Break } else { ControlFlow::Continue }
+            });
+        }
+    }
+
+    /// Stops a running rotation tween: drops the slot, bumps the
+    /// generation so its tick callback retires, clears the excursion
+    /// cells and re-syncs the rendered pose to the logical state.
+    fn cancel_rotation_tween(&self, entry: &CardEntry) {
+        if entry.rotation_animation.take().is_some() {
+            entry.rotation_animation_generation.set(entry.rotation_animation_generation.get().incremented());
+            entry.tween_render_rotation.set(Radians::ZERO);
+            entry.tween_render_zoom.set(ViewScaleFactor::ONE);
+            self.sync_rendered_transform(entry);
         }
     }
 
@@ -2743,6 +2895,10 @@ impl FloatingBoard {
     /// overlapping morph starts while the card still stands unfolded.
     /// The last frame hands over to `Card::apply_folded_presentation`.
     pub(crate) fn begin_fold_animation(&self, entry: &CardEntry, to_folded: bool, start_size: Vec2<Pixels>, end_size: Vec2<Pixels>) {
+        // The fold morph takes over the rendered pose - a running
+        // rotation tween must stop driving the excursion cells (its
+        // model target stays; the morph normalizes to it at the end).
+        self.cancel_rotation_tween(entry);
         // A fold interrupted mid-flight normalizes to the old
         // animation's target before the new one starts.
         if let Some(previous) = entry.fold_animation.take() {
@@ -3386,22 +3542,42 @@ impl FloatingBoard {
     /// `notify::rotation` on the card's `RotatedLayout`: re-centers the card
     /// (the rotated bounding box changes size), clamps and emits signals.
     fn on_card_rotated(&self, id: &CardId) {
-        let (card, folding) = {
+        let (card, excursion) = {
             let cards = self.imp().cards.borrow();
             let Some(entry) = cards.get(id) else {
                 return;
             };
-            // While the fold morph drives the rotation widget the
-            // rendered angle is a transient pose excursion, not a
-            // logical rotation - writing it back would fold the
-            // excursion into the model. `try_borrow`: the notify fires
-            // synchronously out of the fold tick's own `set_rotation`,
-            // while that state is mutably borrowed.
+            // While the fold morph or a board-driven rotation tween
+            // drives the rotation widget the rendered angle is a
+            // transient pose excursion, not a logical rotation -
+            // writing it back would fold the excursion into the
+            // model, and emitting `card-rotated` would publish
+            // intermediate frames as contract values.
             let folding = entry.fold_animation.try_borrow().map(|slot| slot.is_some()).unwrap_or(true);
+            // `try_borrow_mut` distinguishes the two notify sources:
+            // the tween tick holds the slot mutably while posing, so
+            // a failed borrow means this notify IS the excursion -
+            // suppress the write-back. A borrowable occupied slot
+            // means an outside write raced the tween (layout restore,
+            // quad/drag transforms, an instant `set_rotation`) - last
+            // writer wins: cancel the tween and let the write
+            // through as a normal model write.
+            let tweening = match entry.rotation_animation.try_borrow_mut() {
+                Err(_) => true,
+                Ok(mut slot) => {
+                    if slot.take().is_some() {
+                        entry.rotation_animation_generation.set(entry.rotation_animation_generation.get().incremented());
+                        entry.tween_render_rotation.set(Radians::ZERO);
+                        entry.tween_render_zoom.set(ViewScaleFactor::ONE);
+                    }
+                    false
+                }
+            };
+            let excursion = folding || tweening;
             // The widget carries card rotation + view rotation; the model
             // keeps the workspace part. Synced before position/clamp work
             // reads it.
-            if !folding {
+            if !excursion {
                 entry.rotation.set(entry.rotation_widget.rotation() - self.card_view(entry).rotation);
             }
             // smearor-wrot-rotation queues allocation rather than resize, so
@@ -3414,9 +3590,9 @@ impl FloatingBoard {
             entry.scaling.queue_resize();
             self.apply_position(entry);
             self.clamp_entry(entry);
-            (entry.card.clone(), folding)
+            (entry.card.clone(), excursion)
         };
-        if !folding {
+        if !excursion {
             card.emit_card_rotated();
         }
         self.emit_geometry_changed();
@@ -6533,8 +6709,8 @@ impl FloatingBoard {
     /// excursions run.
     fn render_transform(&self, entry: &CardEntry) -> (RotationRad, f64) {
         (
-            RotationRad::from(entry.fold_render_rotation.get() + entry.render_rotation.get()),
-            entry.fold_render_zoom.get().as_f64() * entry.render_zoom.get().as_f64(),
+            RotationRad::from(entry.fold_render_rotation.get() + entry.tween_render_rotation.get() + entry.render_rotation.get()),
+            entry.fold_render_zoom.get().as_f64() * entry.tween_render_zoom.get().as_f64() * entry.render_zoom.get().as_f64(),
         )
     }
 

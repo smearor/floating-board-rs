@@ -55,6 +55,12 @@ impl RotationBackend for CardRotationBackend {
             .unwrap_or(RotationRad::ZERO)
     }
 
+    /// Contract writes run the animated board path: the model
+    /// `rotation` lands on the target immediately - a `Get`/`GetAll`
+    /// right after `Set` reads the target back and `card-rotated`
+    /// fires once - while the rendered pose tweens into it as a pure
+    /// render excursion (the model write-back is suppressed for the
+    /// duration), so no in-flight frames ever reach the property.
     fn set_rotation(&self, rotation: RotationRad) {
         if let Some(card) = self.board.upgrade().and_then(|board| board.card(&self.card_id).ok()) {
             card.set_rotation_with_animation(Rotation::from(rotation));
@@ -82,7 +88,6 @@ mod tests {
     use crate::gtk_test::gtk_test;
     use crate::widget::CardConfig;
     use gtk4::Label;
-    use gtk4::Settings;
     use smearor_commons_geometry::RotationRad;
     use smearor_rotation_model::RotationCapabilities;
     use smearor_wrot_rotation::RotationBackend;
@@ -95,11 +100,6 @@ mod tests {
     #[test]
     fn card_backend_drives_the_card_rotation() {
         gtk_test(|| {
-            // No frame clock on the test widget - the animated path
-            // would never land; the immediate path sets the same value.
-            if let Some(settings) = Settings::default() {
-                settings.set_gtk_enable_animations(false);
-            }
             let board = FloatingBoard::new(&Label::new(None));
             let id = board.add_card(&Label::new(None), CardConfig::default());
             let backend = CardRotationBackend::new(&board, &id);

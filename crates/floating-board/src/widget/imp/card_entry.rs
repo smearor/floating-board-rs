@@ -10,6 +10,7 @@ use crate::widget::card::Card;
 use crate::widget::card_config::CardConfig;
 use crate::widget::imp::fold_animation::FoldAnimation;
 use crate::widget::imp::quad_baseline::QuadBaseline;
+use crate::widget::imp::rotation_tween::RotationTween;
 use crate::widget::imp::satellite_entry::SatelliteEntry;
 use crate::widget::imp::tracked_touch::TrackedTouch;
 use crate::widget::scaling::ScalingWidget;
@@ -159,6 +160,25 @@ pub(crate) struct CardEntry {
     /// Zoom excursion the running fold morph applied - same purpose
     /// as `fold_render_rotation`.
     pub fold_render_zoom: Cell<GeometryScaleFactor>,
+    /// The running board-driven rotation tween
+    /// (`set_card_rotation_animated`): the model `rotation` already
+    /// holds the target while this slot is occupied - it suppresses
+    /// the `notify::rotation` write-back and `card-rotated` like the
+    /// fold morph's guard, so the eased pose stays a render
+    /// excursion.
+    pub rotation_animation: RefCell<Option<RotationTween>>,
+    /// Generation of the running rotation tween - starting or
+    /// cancelling a tween bumps it and stale tick callbacks stop
+    /// themselves (same pattern as `fold_generation`).
+    pub rotation_animation_generation: Cell<GenerationCounter>,
+    /// Rotation excursion the running rotation tween applied on the
+    /// last tick - kept outside the `rotation_animation` RefCell so
+    /// `render_transform` composes it without borrowing; same role
+    /// as `fold_render_rotation` for the fold morph.
+    pub tween_render_rotation: Cell<Radians>,
+    /// Zoom excursion the running rotation tween applied - same
+    /// purpose as `tween_render_rotation`.
+    pub tween_render_zoom: Cell<GeometryScaleFactor>,
     /// Render excursion asserted through
     /// `FloatingBoard::set_card_render_transform` - the consumer-side
     /// animation channel (spawn fades, pulses). Composed like

@@ -6,6 +6,8 @@ pub(crate) mod card_layout;
 pub(crate) mod floating_board_layout;
 pub(crate) mod fold_animation;
 pub(crate) mod quad_baseline;
+pub(crate) mod rotation_driver;
+pub(crate) mod rotation_tween;
 pub(crate) mod satellite_entry;
 pub(crate) mod scaling;
 pub(crate) mod shape_clip;

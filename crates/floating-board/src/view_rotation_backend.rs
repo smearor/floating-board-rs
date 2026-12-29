@@ -47,8 +47,14 @@ impl RotationBackend for ViewRotationBackend {
         self.board.upgrade().map(|board| board.view().rotation).unwrap_or(RotationRad::ZERO)
     }
 
+    /// Echoed writes must no-op: the report/forward loop
+    /// (`PropertiesChanged` -> report -> forwarded `Set`) stays closed
+    /// only when an unchanged value produces no signal - `set_view`
+    /// and `set_view_gestures` emit `view-changed` unconditionally.
     fn set_rotation(&self, rotation: RotationRad) {
-        if let Some(board) = self.board.upgrade() {
+        if let Some(board) = self.board.upgrade()
+            && board.view().rotation.signed_delta_to(rotation).abs() > RotationRad::from_degrees(0.0001)
+        {
             board.set_view(View { rotation, ..board.view() });
         }
     }
@@ -58,7 +64,9 @@ impl RotationBackend for ViewRotationBackend {
     }
 
     fn set_gesture_rotation(&self, enabled: bool) {
-        if let Some(board) = self.board.upgrade() {
+        if let Some(board) = self.board.upgrade()
+            && board.view_gestures() != enabled
+        {
             board.set_view_gestures(enabled);
         }
     }
@@ -118,6 +126,13 @@ mod tests {
             let names = Rc::new(RefCell::new(Vec::new()));
             let record = names.clone();
             let _unwatch = backend.watch(Box::new(move |name| record.borrow_mut().push(name))).expect("watch arms");
+
+            // Echoed writes no-op - the report/forward loop stays
+            // closed (no `view-changed` on an unchanged value).
+            backend.set_rotation(RotationRad::HALF_TURN);
+            backend.set_gesture_rotation(true);
+            assert!(names.borrow().is_empty());
+
             board.rotate_view(Vec2::ZERO, RotationRad::QUARTER_TURN);
             assert_eq!(names.borrow().as_slice(), &[property_name::ROTATION, property_name::GESTURE_ROTATION_ENABLED]);
             assert_eq!(backend.rotation(), RotationRad::QUARTER_TURN + RotationRad::HALF_TURN);
