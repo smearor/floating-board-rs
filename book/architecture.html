@@ -36,10 +36,10 @@
             const path_to_root = "";
             const default_light_theme = "coal";
             const default_dark_theme = "coal";
-            window.path_to_searchindex_js = "searchindex-f580a42d.js";
+            window.path_to_searchindex_js = "searchindex-19cc40f5.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="toc-e98b4b20.js"></script>
+        <script src="toc-84f6c40b.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -179,21 +179,22 @@
                 <div id="mdbook-content" class="content">
                     <main>
                         <h1 id="architecture"><a class="header" href="#architecture">Architecture</a></h1>
-<p><code>floating-board</code> is split into two layers: a pure domain core and a thin GTK
-widget layer that maps GTK mechanics (gestures, layout, transforms) onto
-domain operations.</p>
+<p>The workspace is split into two crates: <code>floating-board-model</code>, the pure
+domain core, and <code>floating-board</code>, the thin GTK widget layer that maps GTK
+mechanics (gestures, layout, transforms) onto domain operations —
+re-exported as <code>floating_board::domain</code>.</p>
 <pre class="mermaid">graph TD
     classDef consumer fill: #00a1e4, stroke: #ffffff, stroke-width: 2px, color: #ffffff
     classDef widget fill: #1e1e1e, stroke: #00a1e4, stroke-width: 2px, color: #ffffff
     classDef domain fill: #89fc00, stroke: #333333, stroke-width: 2px, color: #000000
 
     Consumer["Consumer application&lt;br/&gt;&lt;small&gt;floating_board::FloatingBoard + domain types in/out&lt;/small&gt;"]:::consumer --&gt; Widget
-    subgraph Widget["src/widget/ - ObjectSubclass glue (gestures, layout, CSS)"]
+    subgraph Widget["floating-board::widget - ObjectSubclass glue (gestures, layout, CSS)"]
         FB["FloatingBoard &amp;gt; Overlay &amp;lbrace; content, Fixed &amp;lbrace; card stacks &amp;rbrace; &amp;rbrace;"]
     end
     Widget --&gt; Domain
-    subgraph Domain["src/domain/ - pure Rust, no gtk4"]
-        DT["NewTypes, Enums, geometry math,&lt;br/&gt;BoardLayout serde"]
+    subgraph Domain["floating-board-model - pure Rust, no gtk4"]
+        DT["NewTypes, Enums, geometry math,&lt;br/&gt;CoupleGraph, BoardLayout serde"]
     end
 </pre>
 
@@ -307,8 +308,8 @@ instead of applying. Tracked touches that get claimed by another gesture or
 produce no event for <code>1.5 s</code> are swept out, so lost <code>TouchEnd</code> events cannot
 linger as phantom points. smearor-wrot-rotation’s built-in rotate gesture is
 disabled; <code>rotatable</code>/<code>scalable</code>/<code>draggable</code> gate which transform degrees of
-freedom apply.
-| 1-finger touch on empty area | — | falls through to content | pick-based, no controller needed |</p>
+freedom apply — and <code>CoupleOps</code> decides per degree of freedom whether the
+member or its whole group moves.</p>
 <h3 id="drag-deltas-in-board-space"><a class="header" href="#drag-deltas-in-board-space">Drag deltas in board space</a></h3>
 <p><code>GestureDrag</code> reports offsets in the coordinate space of the drag source —
 which lives <em>inside</em> the rotated/scaled transform stack and <em>moves</em> with the
@@ -375,9 +376,28 @@ sequence at a time.</p>
 </pre>
 
 <p>All mutations flow through the board; signals (<code>card-moved</code>, <code>card-rotated</code>,
-<code>card-scaled</code>, <code>card-raised</code>, <code>card-folded</code> on the card; <code>card-added</code>,
-<code>card-removed</code>, <code>geometry-changed</code> on the board) are emitted after state
-updates so consumers can debounce persistence on a single channel.</p>
+<code>card-scaled</code>, <code>card-raised</code>, <code>card-folded</code>, <code>card-seat-changed</code>,
+<code>card-bumped</code>, <code>card-settled</code>, <code>card-coupled</code>, <code>card-decoupled</code> on the card;
+<code>card-added</code>, <code>card-removed</code>, <code>card-close-request</code>,
+<code>card-visibility-changed</code>, <code>geometry-changed</code>, <code>group-formed</code>,
+<code>group-merged</code>, <code>group-split</code>, <code>group-lock-changed</code> on the board) are
+emitted after state updates so consumers can debounce persistence on a
+single channel.</p>
+<h2 id="subsystems"><a class="header" href="#subsystems">Subsystems</a></h2>
+<p>Two optional layers sit beside the gesture path, both advisory rather than
+authoritative:</p>
+<ul>
+<li><strong>Coupling</strong> — the <code>CoupleGraph</code> (pure domain state) owns slots, links
+and the groups they form. The board resolves slot geometry, applies the
+rigid link transform and maps <code>GroupEvent</code>s onto the <code>group-*</code> signals.
+Dragging near free slots engages the magnetic snap (ghost preview on a
+pick-transparent overlay); pulling hard tears links free. See
+<a href="coupling.html">Coupling</a>.</li>
+<li><strong>Simulation</strong> — <code>smearor-commons-physics</code>’ <code>World</code> mirrors one <code>Body</code>
+per card plus a wall ring. Poses still live in the card entries; the sim
+reconciles against them every tick and only <code>Dynamic</code> bodies write back.
+See <a href="physics.html">Physics</a>.</li>
+</ul>
 
                     </main>
 

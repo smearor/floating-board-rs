@@ -36,10 +36,10 @@
             const path_to_root = "../";
             const default_light_theme = "coal";
             const default_dark_theme = "coal";
-            window.path_to_searchindex_js = "../searchindex-f580a42d.js";
+            window.path_to_searchindex_js = "../searchindex-19cc40f5.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="../toc-e98b4b20.js"></script>
+        <script src="../toc-84f6c40b.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -219,6 +219,14 @@ is preferred, but closeness to the seat wins.</li>
 <p>Sticky cards are released to the table before the pass lands; other
 sticky cards count as obstacles only under <code>SeatAnchor::View</code> — see
 <a href="seats.html#where-the-edges-live">Seats</a>.</p>
+<h2 id="groups-pass-as-one"><a class="header" href="#groups-pass-as-one">Groups pass as one</a></h2>
+<p>With <code>couple_ops.pass_scope</code> at its <code>Group</code> default, passing a
+<a href="../coupling.html">coupled</a> card sends its whole group — every member
+glides by the same delta and turns around the target center, keeping
+the formation intact, and the reached seat is assigned to each.
+<code>Member</code> scope glides the passed card alone and leaves its group
+behind — the link survives in the graph (no auto-decouple), so the
+separation reads as a stretched coupling rather than a breakup.</p>
 
                     </main>
 

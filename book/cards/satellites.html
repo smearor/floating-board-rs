@@ -36,10 +36,10 @@
             const path_to_root = "../";
             const default_light_theme = "coal";
             const default_dark_theme = "coal";
-            window.path_to_searchindex_js = "../searchindex-f580a42d.js";
+            window.path_to_searchindex_js = "../searchindex-19cc40f5.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="../toc-e98b4b20.js"></script>
+        <script src="../toc-84f6c40b.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -236,6 +236,11 @@ only places it.</li>
 <p><code>ChromeSlot::satellite(element)</code> in the <code>chrome</code> slot list joins the
 same set — chrome-declared and <code>CardSatellites</code>-declared satellites are
 resolved together, in one orbit order.</p>
+<p><code>SatelliteConfig::with_condition(SlotCondition)</code> gates a satellite on
+the card’s group state — unlike conditioned chrome, which only hides,
+an unsatisfied satellite drops out of the resolved layout entirely and
+the remaining set repacks around its absence (see
+<a href="../coupling/groups.html">Links &amp; Groups</a>).</p>
 <h2 id="layouts"><a class="header" href="#layouts">Layouts</a></h2>
 <p><strong><code>Radial(RadialConfig)</code></strong> puts satellites on an orbit around the card:</p>
 <ul>
@@ -271,6 +276,11 @@ and which way its widget faces:</p>
 <code>examples/pie_menu.rs</code> keeps left/right meaning while the menu spins);
 <code>Sidebar</code> placements are always card-local, so the mode only affects
 widget orientation there.</p>
+<p>The mode is runtime-switchable:
+<code>board.set_card_satellite_rotation_mode(&amp;id, mode)</code> /
+<code>card.set_satellite_rotation_mode(mode)</code> re-resolves the set live —
+useful when a card’s satellites should change their anchoring with
+context (a menu opened for a different viewer).</p>
 <h2 id="opening-closing-and-folding"><a class="header" href="#opening-closing-and-folding">Opening, closing and folding</a></h2>
 <p><code>CardSatellites::open</code> + <code>board.set_satellites_open(&amp;id, bool)</code> /
 <code>satellites_open(&amp;id)</code> animate the set in and out — the radial-menu
@@ -283,7 +293,7 @@ stays mounted while folded precisely for that reason (see
 <a href="shapes.html#chrome-on-shaped-cards">Shapes</a>). The alternative is
 <code>unfold_on_click</code> on <code>folded_content</code>, as the clock in
 <code>examples/satellites.rs</code> does.</p>
-<p>Try it: <code>cargo run --example satellites</code> — a <code>Radial·Anchored</code> memo
+<p>Try it: <code>cargo run -p floating-board --example satellites</code> — a <code>Radial·Anchored</code> memo
 card (pinned chrome + flexible color dots), a <code>Circle</code> clock with
 custom satellites and fold animation, and an open/close toggle.</p>
 

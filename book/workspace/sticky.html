@@ -36,10 +36,10 @@
             const path_to_root = "../";
             const default_light_theme = "coal";
             const default_dark_theme = "coal";
-            window.path_to_searchindex_js = "../searchindex-f580a42d.js";
+            window.path_to_searchindex_js = "../searchindex-19cc40f5.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="../toc-e98b4b20.js"></script>
+        <script src="../toc-84f6c40b.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -208,12 +208,16 @@ clamps, against the widget rect rather than the workspace.</li>
 <ul>
 <li><code>apply_layout</code> skips them — strategies arrange table content, not
 chrome.</li>
+<li>They claim no territory — <code>card_territory</code>/<code>card_zone</code>/
+<code>adjacent_cards</code> treat sticky cards as absent.</li>
 <li>They count as obstacles for seat passes only under
 <code>SeatAnchor::View</code> (where seats live on screen anyway).</li>
 <li>Passing a sticky card to a seat <strong>releases the pin first</strong> — a card
 handed to another user always lands on the table.</li>
 <li>A <code>goto_card</code> onto a sticky card flies to the workspace region
 behind it; <code>GotoRotation</code> is ignored.</li>
+<li>Sticky cards cannot couple with workspace cards — <code>couple</code> fails as
+<code>CoupleError::MixedSticky</code>, because the two pose spaces differ.</li>
 </ul>
 
                     </main>

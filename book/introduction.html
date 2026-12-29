@@ -36,10 +36,10 @@
             const path_to_root = "";
             const default_light_theme = "coal";
             const default_dark_theme = "coal";
-            window.path_to_searchindex_js = "searchindex-f580a42d.js";
+            window.path_to_searchindex_js = "searchindex-19cc40f5.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="toc-e98b4b20.js"></script>
+        <script src="toc-84f6c40b.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -220,12 +220,18 @@ table at the same time.</li>
 </thead>
 <tbody>
 <tr><td>Move</td><td>One-finger drag via header, handle or the whole card</td></tr>
-<tr><td>Rotate</td><td>Two-finger rotation (snaps to 90° steps) via <code>smearor-wrot-rotation</code></td></tr>
+<tr><td>Rotate</td><td>Two-finger rotation snapping to shape-dependent steps (90°/60°/45°) via <code>smearor-wrot-rotation</code></td></tr>
 <tr><td>Scale</td><td>Two-finger pinch zoom with per-card scale limits</td></tr>
 <tr><td>Boundary clamping</td><td><code>min_visible</code> pixels of every card stay inside the board</td></tr>
 <tr><td>z-order</td><td>Touching a card raises it; initial order via <code>z_index</code></td></tr>
 <tr><td>Persistence</td><td><code>BoardLayout</code> snapshot/restore (TOML/JSON), serde behind a feature flag</td></tr>
-<tr><td>Card chrome</td><td>Optional title, fold-to-header, close button, headerless mode</td></tr>
+<tr><td>Card chrome</td><td>Optional title, fold-to-header, close button, headerless mode, header widgets, satellites</td></tr>
+<tr><td>Card shapes</td><td>Rectangle, Circle, Semicircle, Hexagon, Octagon, Annulus — with shaped chrome</td></tr>
+<tr><td>Coupling</td><td>Cards snap together into groups via edge/rim slots; rigid, hinge, elastic and slide links</td></tr>
+<tr><td>Dialog cards</td><td>Cards hosting <code>smearor-dialog</code> dialogs, closed through the dialog’s own signals</td></tr>
+<tr><td>Territories</td><td>Voronoi regions over live card positions for routing empty-space input</td></tr>
+<tr><td>Physics</td><td>Optional velocity/fling simulation with shaped colliders and spring joints</td></tr>
+<tr><td>Tabletop</td><td>Seats, card passing, per-seat rotation and layout strategies</td></tr>
 <tr><td>Multi-touch</td><td>Independent gesture sequences per card</td></tr>
 </tbody>
 </table>
@@ -243,12 +249,12 @@ let controls = board.add_card(
 <p>Continue to <a href="usage.html">Usage</a> for the full walkthrough, or read about the
 <a href="domain_model.html">Domain Model</a> and <a href="architecture.html">Architecture</a> first.</p>
 <h2 id="running-the-demo"><a class="header" href="#running-the-demo">Running the Demo</a></h2>
-<pre><code class="language-bash">cargo run --example demo
+<pre><code class="language-bash">cargo run -p floating-board --example demo
 </code></pre>
-<p>The demo shows a drawing area as background content plus four cards with
-different interaction profiles (header drag, handle drag, whole-card drag,
-foldable/closable chrome, 90° rotation), a toolbar for adding cards and
-snapshot/restore, and a live status line fed by the board’s signals.</p>
+<p>The demo showcases most of the board: sticky Session/Layout/Settings chrome
+cards with notebook tabs, a shape spawner with couple slots, <code>smearor-dialog</code>
+pickers, physics toggles and a Voronoi arrange — see
+<a href="usage.html#demo">Usage → Demo</a> for the full tour.</p>
 
                     </main>
 

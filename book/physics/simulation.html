@@ -36,10 +36,10 @@
             const path_to_root = "../";
             const default_light_theme = "coal";
             const default_dark_theme = "coal";
-            window.path_to_searchindex_js = "../searchindex-f580a42d.js";
+            window.path_to_searchindex_js = "../searchindex-19cc40f5.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="../toc-e98b4b20.js"></script>
+        <script src="../toc-84f6c40b.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -228,6 +228,21 @@ fling it.</p>
 <p>A <code>Dynamic</code> card then glides under material damping, collides, and
 freezes once it drops under the world rest threshold — <code>card-settled</code>
 fires exactly on that edge.</p>
+<p><code>board.set_card_velocity(&amp;id, velocity, spin)</code> feeds a velocity into
+the channel without a drag — unlike position writes, which teleport
+the body and zero its velocity. Pass <code>None</code> to release a channel;
+both release independently. The card must stay <code>Dynamic</code> for the
+channel to take effect: while a pose owner holds the card the stored
+velocity is dormant and resumes once the owner lets go. Without the
+sim enabled the value is stored but never consumed.</p>
+<h2 id="links-as-joints"><a class="header" href="#links-as-joints">Links as joints</a></h2>
+<p>Non-<code>Rigid</code> <a href="../coupling/groups.html#linkkind">couple links</a> hand their
+constraint to the sim: <code>Elastic</code> becomes a spring <code>Joint</code>, <code>Hinge</code> a
+pivot, <code>Slide</code> a rail along the slot normal — synced per tick and
+retuned on scale drift. <code>Rigid</code> stays a velocity servo so the link
+keeps its follow budget and tear semantics. With the sim off,
+non-<code>Rigid</code> links degrade to compliant <code>Rigid</code> behavior — the spring
+feel needs the solver.</p>
 <h2 id="simconfig"><a class="header" href="#simconfig"><code>SimConfig</code></a></h2>
 <p><code>board.sim_config()</code> / <code>set_sim_config(&amp;config)</code> replaces the whole
 configuration, applied live: unchanged configs are a no-op, <code>enabled</code>

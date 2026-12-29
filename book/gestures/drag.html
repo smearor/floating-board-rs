@@ -36,10 +36,10 @@
             const path_to_root = "../";
             const default_light_theme = "coal";
             const default_dark_theme = "coal";
-            window.path_to_searchindex_js = "../searchindex-f580a42d.js";
+            window.path_to_searchindex_js = "../searchindex-19cc40f5.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="../toc-e98b4b20.js"></script>
+        <script src="../toc-84f6c40b.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -218,6 +218,13 @@ simultaneously.</p>
 re-clamps into the bounds — see
 <a href="../geometry/clamping.html">Bounds &amp; Clamping</a> — and <code>card-moved</code> plus
 <code>geometry-changed</code> fire.</p>
+<h2 id="snap-and-tear-off"><a class="header" href="#snap-and-tear-off">Snap and tear-off</a></h2>
+<p>A drag is also how cards couple: pulling a card with free slots past
+another card’s free slots engages the magnetic snap — slot markers
+and a ghost pose preview the dock, releasing inside the radius
+commits the link. Dragging a <em>coupled</em> card past the tear-off
+threshold rips it free instead of moving its group. The full
+mechanics live in <a href="../coupling/snap.html">Snap &amp; Tear-off</a>.</p>
 
                     </main>
 

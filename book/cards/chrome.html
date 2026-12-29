@@ -36,10 +36,10 @@
             const path_to_root = "../";
             const default_light_theme = "coal";
             const default_dark_theme = "coal";
-            window.path_to_searchindex_js = "../searchindex-f580a42d.js";
+            window.path_to_searchindex_js = "../searchindex-19cc40f5.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="../toc-e98b4b20.js"></script>
+        <script src="../toc-84f6c40b.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -216,7 +216,22 @@ stays listed and comes back with
 open and close the same panels repeatedly.</li>
 </ul>
 <p><code>board.close_card(&amp;id)</code> runs the configured action programmatically;
-<code>is_card_visible</code> reports the state.</p>
+<code>is_card_visible</code> reports the state. Every close — button, <code>close()</code>,
+<code>close_card</code>, a dialog card’s <code>cancelled</code> signal — passes the
+<strong><code>card-close-request</code> veto</strong>: a board handler returning <code>true</code>
+refuses the close and the card stays untouched.</p>
+<p><code>set_card_closable(&amp;id, bool)</code> toggles the affordance at runtime —
+the live counterpart of <code>closable</code>, which only builds the button at
+mount. An existing button flips visibility; a card mounted
+<code>closable: false</code> gets its button built lazily at the header’s end.
+Cards without a header strip keep the affordance only when a
+<code>ChromeElement::Close</code> slot was mounted; closing programmatically is
+unaffected either way.</p>
+<p><code>CardConfig::closes_with</code> chains a card’s lifecycle to an owner
+card: removing or hiding the owner cascades to its owned cards,
+depth-first — a dialog card can never outlive the panel it belongs
+to. Cascaded changes are administrative: they bypass the owned card’s
+<code>close_action</code> and the close veto. Ownership cycles are harmless.</p>
 <h2 id="chrome-slots-and-placements"><a class="header" href="#chrome-slots-and-placements">Chrome slots and placements</a></h2>
 <p>The <code>foldable</code>/<code>closable</code> convenience flags are sugar over the real
 model: <code>chrome</code> takes an explicit <code>Vec&lt;ChromeSlot&gt;</code> — a <code>ChromeElement</code>
@@ -238,7 +253,7 @@ plus a <code>ChromePlacement</code> that says <em>where</em> it mounts.</p>
 <code>Circle</code>/<code>Annulus</code>, straight strip on <code>Semicircle</code>/<code>Hexagon</code>/<code>Octagon</code>)
 and <code>Satellite</code>. See <a href="shapes.html#chrome-on-shaped-cards">Shapes</a> for the
 band layout and mirroring rules.</p>
-<p>Two subtleties:</p>
+<p>Three subtleties:</p>
 <ul>
 <li><code>chrome: None</code> does <strong>not</strong> mean “no chrome” — it falls back to the
 legacy slot list derived from the flags (always <code>Title</code>, plus
@@ -247,7 +262,17 @@ card is <code>chrome: Some(vec![])</code>; pair it with <code>drag_handle: Whole
 <li><code>chrome_style</code> selects the renderer: <code>ChromeStyle::Builtin</code> (stock
 GTK4/CSS) or <code>ChromeStyle::Adwaita</code> (<code>adw::HeaderBar</code>, behind the
 <code>adwaita</code> feature).</li>
+<li><code>ChromeSlot::condition</code> takes a <code>SlotCondition</code> — the mounted
+element toggles <code>visible</code> as the card’s group state changes. A
+decouple button conditioned <code>in_group</code> hides itself when the card
+stands alone — see <a href="../coupling/groups.html">Links &amp; Groups</a>.</li>
 </ul>
+<h2 id="header-widgets"><a class="header" href="#header-widgets">Header widgets</a></h2>
+<p><code>header_start</code> / <code>header_end</code> mount consumer widgets at the header
+strip’s leading and trailing edges — opaque to the board, for
+app-specific controls the fixed <code>ChromeElement</code> set cannot express.
+Rectangular chrome styles only (<code>Builtin</code>, <code>Adwaita</code>); arc chrome
+ignores them.</p>
 <h2 id="satellites"><a class="header" href="#satellites">Satellites</a></h2>
 <p><code>satellites: Option&lt;CardSatellites&gt;</code> mounts small floating buttons
 around the card — the same <code>ChromeElement</code>s, freed from the strip,
@@ -265,11 +290,16 @@ use smearor_commons_color::Color;
 let mut palette = CardPalette::new();
 palette.insert(CardColor::Background, Color::&lt;f64&gt;::new(0.1, 0.12, 0.18));
 palette.insert(CardColor::Foreground, Color::&lt;f64&gt;::new(0.9, 0.9, 0.9));
-palette.insert(CardColor::Header,      Color::&lt;f64&gt;::new(0.16, 0.2, 0.3));</code></pre>
+palette.insert(CardColor::Header,      Color::&lt;f64&gt;::new(0.16, 0.2, 0.3));
+palette.insert(CardColor::HeaderForeground, Color::&lt;f64&gt;::new(0.9, 0.9, 0.9));</code></pre>
 <p>Slots: <code>Background</code> (card surface), <code>Foreground</code> (title, buttons, grip
-strokes), <code>Header</code> (header strip). Unfilled slots keep the themed
-colors — a palette may fill any subset. Per-seat card colors are the
-idiomatic use: each player’s cards carry their marker color.</p>
+strokes), <code>Header</code> (header strip), <code>HeaderForeground</code> (header text and
+icons — including <code>header_start</code>/<code>header_end</code> widgets; pair it with a
+consumer-tinted <code>Header</code>, saturated backgrounds need a deliberate
+contrast). Unfilled slots keep the themed colors — a palette may fill
+any subset. <code>card.set_palette(&amp;palette)</code> recolors a mounted card live.
+Per-seat card colors are the idiomatic use: each player’s cards carry
+their marker color.</p>
 <h2 id="layout-related-flags"><a class="header" href="#layout-related-flags">Layout-related flags</a></h2>
 <div class="table-wrapper">
 <table>
@@ -282,6 +312,9 @@ idiomatic use: each player’s cards carry their marker color.</p>
 <tr><td><code>content</code></td><td><code>CardContent</code> allocation mode — <code>Inscribed</code> (default), <code>Fill</code>, <code>Clipped</code>, <code>Cover</code></td></tr>
 <tr><td><code>hole_ratio</code></td><td><code>Annulus</code> only: inner radius as a fraction of the outer (default 0.5)</td></tr>
 <tr><td><code>arc_span</code> / <code>arc_bottom_span</code></td><td>angular width of the top/bottom arc bands on curved cards (default a quarter turn)</td></tr>
+<tr><td><code>anchor_margin</code> / <code>anchor_offset</code></td><td>edge margin (default 24 px) plus a free nudge applied to the resolved anchor position</td></tr>
+<tr><td><code>stack_gap</code></td><td><code>Some(gap)</code> lines the card up behind cards mounted at the same anchor before it</td></tr>
+<tr><td><code>closes_with</code></td><td>owner <code>CardId</code> — removing or hiding the owner cascades to this card</td></tr>
 <tr><td><code>content_padding</code></td><td>inset between card border and content (default 10 px; <code>Inscribed</code> only — immersive modes allocate to the silhouette)</td></tr>
 <tr><td><code>max_width</code> / <code>max_height</code></td><td>hard cap on measured card size</td></tr>
 <tr><td><code>z_index</code></td><td>initial stacking order; <code>None</code> appends on top</td></tr>

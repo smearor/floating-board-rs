@@ -36,10 +36,10 @@
             const path_to_root = "../";
             const default_light_theme = "coal";
             const default_dark_theme = "coal";
-            window.path_to_searchindex_js = "../searchindex-f580a42d.js";
+            window.path_to_searchindex_js = "../searchindex-19cc40f5.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="../toc-e98b4b20.js"></script>
+        <script src="../toc-84f6c40b.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -226,6 +226,16 @@ lost <code>TouchEnd</code> events cannot linger as phantom points.</li>
 <p><code>smearor-wrot-rotation</code>’s built-in rotate gesture is disabled on the
 board — the quad fit already covers rotation and keeps all three
 DOFs consistent.</p>
+<h2 id="group-scoped-fits"><a class="header" href="#group-scoped-fits">Group-scoped fits</a></h2>
+<p>On a <a href="../coupling.html">coupled</a> card the fit fans out per
+<code>CoupleOps</code>: every <code>Group</code>-scoped dimension applies the same
+similarity to the linked members, orbiting them around the fitted
+centroid — move to <code>move_scope</code>, angle to <code>rotate_scope</code>, ratio to
+<code>scale_scope</code>. A two-finger turn on one hexagon spins its whole
+cluster; <code>scale_scope</code> defaults to <code>Member</code>, so pinching a member
+still resizes it alone. Members pinned into the fit are pose-owned
+for the sim, so a running physics follows their poses instead of
+fighting them.</p>
 
                     </main>
 

@@ -36,10 +36,10 @@
             const path_to_root = "../";
             const default_light_theme = "coal";
             const default_dark_theme = "coal";
-            window.path_to_searchindex_js = "../searchindex-f580a42d.js";
+            window.path_to_searchindex_js = "../searchindex-19cc40f5.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="../toc-e98b4b20.js"></script>
+        <script src="../toc-84f6c40b.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -223,6 +223,11 @@ half outside the board while the sim runs — the wall bounces them back
 into bounds. <code>WorkspaceSize::Infinite</code> has no bounds, hence no walls.</p>
 <p>The ring rebuilds lazily whenever the bounds or <code>set_sim_config</code>
 invalidates <code>sim_wall_bounds</code>.</p>
+<h2 id="the-debug-overlay"><a class="header" href="#the-debug-overlay">The debug overlay</a></h2>
+<p><code>board.set_debug_colliders(true)</code> strokes every sim body’s collider
+outline over the card layer — the exact shape the solver tests,
+repainted every tick, so a measure or position drift is visible
+instead of guessed at.</p>
 
                     </main>
 
