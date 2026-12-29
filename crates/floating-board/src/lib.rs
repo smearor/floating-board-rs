@@ -45,6 +45,10 @@ pub use floating_board_model as domain;
 mod backend_state;
 #[cfg(feature = "translucency-adapter")]
 mod board_surface_backend;
+mod card_rotation_backend;
+#[cfg(test)]
+mod gtk_test;
+mod view_rotation_backend;
 pub mod widget;
 
 mod l10n;
@@ -58,6 +62,7 @@ pub use libadwaita as adw;
 
 #[cfg(feature = "translucency-adapter")]
 pub use board_surface_backend::BoardSurfaceBackend;
+pub use card_rotation_backend::CardRotationBackend;
 pub use domain::BoardError;
 pub use domain::BoardLayout;
 pub use domain::BoundsMode;
@@ -112,6 +117,7 @@ pub use domain::SlotRef;
 pub use domain::SlotSet;
 pub use domain::SnapConfig;
 pub use domain::TurnDirection;
+pub use view_rotation_backend::ViewRotationBackend;
 pub use widget::Card;
 pub use widget::CardAlignment;
 pub use widget::CardCloseAction;

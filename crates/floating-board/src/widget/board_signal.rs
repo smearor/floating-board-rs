@@ -6,6 +6,7 @@ use glib::object::ObjectExt;
 use glib::prelude::ToValue;
 use glib::subclass::Signal;
 use glib::types::StaticType;
+use std::ops::ControlFlow;
 
 /// The signals `FloatingBoard` emits, as a type-safe alternative to
 /// stringly-typed signal names. Used by `signals()` in the widget
@@ -36,6 +37,12 @@ pub(crate) enum BoardSignal {
     /// partitioned a group - with that component's master `Card` (its
     /// group master, or the card itself for a singleton).
     GroupSplit,
+    /// Emitted when the camera or the view-gesture flag changed -
+    /// `set_view`/`pan_view`/`zoom_view`/`rotate_view`/`reset_view`,
+    /// the `goto_card` flight ticks and `set_view_gestures` all funnel
+    /// through it. `geometry-changed` fires alongside it; this one is
+    /// the narrower watch point for view-only consumers.
+    ViewChanged,
 }
 
 /// Every signal of the board, for `ObjectImpl::signals()`.
@@ -49,6 +56,7 @@ pub(crate) const BOARD_SIGNALS: &[BoardSignal] = &[
     BoardSignal::GroupMerged,
     BoardSignal::GroupLockChanged,
     BoardSignal::GroupSplit,
+    BoardSignal::ViewChanged,
 ];
 
 impl BoardSignal {
@@ -64,6 +72,7 @@ impl BoardSignal {
             Self::GroupMerged => "group-merged",
             Self::GroupLockChanged => "group-lock-changed",
             Self::GroupSplit => "group-split",
+            Self::ViewChanged => "view-changed",
         }
     }
 
@@ -71,7 +80,7 @@ impl BoardSignal {
     /// card lifecycle signals carry the affected `Card`.
     pub(crate) fn signal(self) -> Signal {
         match self {
-            Self::GeometryChanged => Signal::builder(self.name()).build(),
+            Self::GeometryChanged | Self::ViewChanged => Signal::builder(self.name()).build(),
             // The veto signal: handlers return `true` to refuse the
             // close. The accumulator folds every handler's answer
             // with OR - any veto stops emission and the close.
@@ -81,9 +90,9 @@ impl BoardSignal {
                 .accumulator(|_hint, acc, value| {
                     let vetoed = acc.get::<bool>().unwrap_or_default() || value.get::<bool>().unwrap_or_default();
                     if vetoed {
-                        std::ops::ControlFlow::Break(true.to_value())
+                        ControlFlow::Break(true.to_value())
                     } else {
-                        std::ops::ControlFlow::Continue(false.to_value())
+                        ControlFlow::Continue(false.to_value())
                     }
                 })
                 .build(),
@@ -160,5 +169,12 @@ impl FloatingBoard {
     /// Emitted when any card's position, rotation, scale or z-order changed.
     pub fn connect_geometry_changed(&self, f: impl Fn(&FloatingBoard) + 'static) -> SignalHandlerId {
         self.connect_closure(BoardSignal::GeometryChanged.name(), false, closure_local!(move |this: FloatingBoard| f(&this)))
+    }
+
+    /// Emitted when the camera or the view-gesture flag changed -
+    /// the narrower watch point for view-only consumers (every
+    /// emission pairs with `geometry-changed`, not vice versa).
+    pub fn connect_view_changed(&self, f: impl Fn(&FloatingBoard) + 'static) -> SignalHandlerId {
+        self.connect_closure(BoardSignal::ViewChanged.name(), false, closure_local!(move |this: FloatingBoard| f(&this)))
     }
 }

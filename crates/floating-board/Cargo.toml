@@ -31,6 +31,7 @@ smearor-commons-fx = { git = "https://github.com/smearor/smearor-commons.git", f
 smearor-commons-layout = { git = "https://github.com/smearor/smearor-commons.git" }
 smearor-commons-physics = { git = "https://github.com/smearor/smearor-commons.git" }
 smearor-commons-timing = { git = "https://github.com/smearor/smearor-commons.git" }
+smearor-rotation-model = { git = "https://github.com/smearor/smearor-wrot-rotation.git" }
 smearor-translucency = { git = "https://github.com/smearor/smearor-translucency.git", optional = true }
 smearor-wrot-rotation = { git = "https://github.com/smearor/smearor-wrot-rotation.git" }
 thiserror = "2"

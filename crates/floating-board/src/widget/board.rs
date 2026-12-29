@@ -4528,6 +4528,12 @@ impl FloatingBoard {
         self.emit_by_name::<()>(BoardSignal::GeometryChanged.name(), &[]);
     }
 
+    /// Emits `view-changed` on the board - camera and view-gesture
+    /// flag changes funnel here.
+    pub(crate) fn emit_view_changed(&self) {
+        self.emit_by_name::<()>(BoardSignal::ViewChanged.name(), &[]);
+    }
+
     pub(crate) fn card_layer(&self) -> Option<CardLayer> {
         self.imp().card_layer.get().cloned()
     }
@@ -4598,6 +4604,7 @@ impl FloatingBoard {
     /// Enables or disables the empty-space view gestures.
     pub fn set_view_gestures(&self, enabled: bool) {
         self.imp().view_gestures.set(enabled);
+        self.emit_view_changed();
     }
 
     /// Whether the corner view controls (zoom in, zoom out, reset)
@@ -5094,6 +5101,7 @@ impl FloatingBoard {
             self.clamp_all();
         }
         self.emit_geometry_changed();
+        self.emit_view_changed();
     }
 
     /// Re-composes the transform stack for the current view: rendered
