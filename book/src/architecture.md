@@ -1,8 +1,9 @@
 # Architecture
 
-`floating-board` is split into two layers: a pure domain core and a thin GTK
-widget layer that maps GTK mechanics (gestures, layout, transforms) onto
-domain operations.
+The workspace is split into two crates: `floating-board-model`, the pure
+domain core, and `floating-board`, the thin GTK widget layer that maps GTK
+mechanics (gestures, layout, transforms) onto domain operations —
+re-exported as `floating_board::domain`.
 
 ```mermaid
 graph TD
@@ -11,12 +12,12 @@ graph TD
     classDef domain fill: #89fc00, stroke: #333333, stroke-width: 2px, color: #000000
 
     Consumer["Consumer application<br/><small>floating_board::FloatingBoard + domain types in/out</small>"]:::consumer --> Widget
-    subgraph Widget["src/widget/ - ObjectSubclass glue (gestures, layout, CSS)"]
+    subgraph Widget["floating-board::widget - ObjectSubclass glue (gestures, layout, CSS)"]
         FB["FloatingBoard &gt; Overlay &lbrace; content, Fixed &lbrace; card stacks &rbrace; &rbrace;"]
     end
     Widget --> Domain
-    subgraph Domain["src/domain/ - pure Rust, no gtk4"]
-        DT["NewTypes, Enums, geometry math,<br/>BoardLayout serde"]
+    subgraph Domain["floating-board-model - pure Rust, no gtk4"]
+        DT["NewTypes, Enums, geometry math,<br/>CoupleGraph, BoardLayout serde"]
     end
 ```
 
@@ -133,8 +134,8 @@ instead of applying. Tracked touches that get claimed by another gesture or
 produce no event for `1.5 s` are swept out, so lost `TouchEnd` events cannot
 linger as phantom points. smearor-wrot-rotation's built-in rotate gesture is
 disabled; `rotatable`/`scalable`/`draggable` gate which transform degrees of
-freedom apply.
-| 1-finger touch on empty area | — | falls through to content | pick-based, no controller needed |
+freedom apply — and `CoupleOps` decides per degree of freedom whether the
+member or its whole group moves.
 
 ### Drag deltas in board space
 
@@ -218,6 +219,26 @@ sequenceDiagram
 ```
 
 All mutations flow through the board; signals (`card-moved`, `card-rotated`,
-`card-scaled`, `card-raised`, `card-folded` on the card; `card-added`,
-`card-removed`, `geometry-changed` on the board) are emitted after state
-updates so consumers can debounce persistence on a single channel.
+`card-scaled`, `card-raised`, `card-folded`, `card-seat-changed`,
+`card-bumped`, `card-settled`, `card-coupled`, `card-decoupled` on the card;
+`card-added`, `card-removed`, `card-close-request`,
+`card-visibility-changed`, `geometry-changed`, `group-formed`,
+`group-merged`, `group-split`, `group-lock-changed` on the board) are
+emitted after state updates so consumers can debounce persistence on a
+single channel.
+
+## Subsystems
+
+Two optional layers sit beside the gesture path, both advisory rather than
+authoritative:
+
+- **Coupling** — the `CoupleGraph` (pure domain state) owns slots, links
+  and the groups they form. The board resolves slot geometry, applies the
+  rigid link transform and maps `GroupEvent`s onto the `group-*` signals.
+  Dragging near free slots engages the magnetic snap (ghost preview on a
+  pick-transparent overlay); pulling hard tears links free. See
+  [Coupling](coupling.md).
+- **Simulation** — `smearor-commons-physics`' `World` mirrors one `Body`
+  per card plus a wall ring. Poses still live in the card entries; the sim
+  reconciles against them every tick and only `Dynamic` bodies write back.
+  See [Physics](physics.md).

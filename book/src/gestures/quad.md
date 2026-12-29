@@ -52,3 +52,15 @@ degenerate cases:
 `smearor-wrot-rotation`'s built-in rotate gesture is disabled on the
 board — the quad fit already covers rotation and keeps all three
 DOFs consistent.
+
+## Group-scoped fits
+
+On a [coupled](../coupling.md) card the fit fans out per
+`CoupleOps`: every `Group`-scoped dimension applies the same
+similarity to the linked members, orbiting them around the fitted
+centroid — move to `move_scope`, angle to `rotate_scope`, ratio to
+`scale_scope`. A two-finger turn on one hexagon spins its whole
+cluster; `scale_scope` defaults to `Member`, so pinching a member
+still resizes it alone. Members pinned into the fit are pose-owned
+for the sim, so a running physics follows their poses instead of
+fighting them.

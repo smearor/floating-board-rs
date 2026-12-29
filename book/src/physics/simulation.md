@@ -50,6 +50,24 @@ A `Dynamic` card then glides under material damping, collides, and
 freezes once it drops under the world rest threshold — `card-settled`
 fires exactly on that edge.
 
+`board.set_card_velocity(&id, velocity, spin)` feeds a velocity into
+the channel without a drag — unlike position writes, which teleport
+the body and zero its velocity. Pass `None` to release a channel;
+both release independently. The card must stay `Dynamic` for the
+channel to take effect: while a pose owner holds the card the stored
+velocity is dormant and resumes once the owner lets go. Without the
+sim enabled the value is stored but never consumed.
+
+## Links as joints
+
+Non-`Rigid` [couple links](../coupling/groups.md#linkkind) hand their
+constraint to the sim: `Elastic` becomes a spring `Joint`, `Hinge` a
+pivot, `Slide` a rail along the slot normal — synced per tick and
+retuned on scale drift. `Rigid` stays a velocity servo so the link
+keeps its follow budget and tear semantics. With the sim off,
+non-`Rigid` links degrade to compliant `Rigid` behavior — the spring
+feel needs the solver.
+
 ## `SimConfig`
 
 `board.sim_config()` / `set_sim_config(&config)` replaces the whole

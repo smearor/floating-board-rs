@@ -48,3 +48,12 @@ On drag end (and in `Contained` mode during the drag) the card
 re-clamps into the bounds — see
 [Bounds & Clamping](../geometry/clamping.md) — and `card-moved` plus
 `geometry-changed` fire.
+
+## Snap and tear-off
+
+A drag is also how cards couple: pulling a card with free slots past
+another card's free slots engages the magnetic snap — slot markers
+and a ghost pose preview the dock, releasing inside the radius
+commits the link. Dragging a *coupled* card past the tear-off
+threshold rips it free instead of moving its group. The full
+mechanics live in [Snap & Tear-off](../coupling/snap.md).

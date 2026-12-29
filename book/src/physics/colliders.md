@@ -46,3 +46,10 @@ into bounds. `WorkspaceSize::Infinite` has no bounds, hence no walls.
 
 The ring rebuilds lazily whenever the bounds or `set_sim_config`
 invalidates `sim_wall_bounds`.
+
+## The debug overlay
+
+`board.set_debug_colliders(true)` strokes every sim body's collider
+outline over the card layer — the exact shape the solver tests,
+repainted every tick, so a measure or position drift is visible
+instead of guessed at.

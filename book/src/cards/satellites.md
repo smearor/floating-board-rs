@@ -59,6 +59,12 @@ Two kinds mix freely:
 same set — chrome-declared and `CardSatellites`-declared satellites are
 resolved together, in one orbit order.
 
+`SatelliteConfig::with_condition(SlotCondition)` gates a satellite on
+the card's group state — unlike conditioned chrome, which only hides,
+an unsatisfied satellite drops out of the resolved layout entirely and
+the remaining set repacks around its absence (see
+[Links & Groups](../coupling/groups.md)).
+
 ## Layouts
 
 **`Radial(RadialConfig)`** puts satellites on an orbit around the card:
@@ -93,6 +99,12 @@ and which way its widget faces:
 `Sidebar` placements are always card-local, so the mode only affects
 widget orientation there.
 
+The mode is runtime-switchable:
+`board.set_card_satellite_rotation_mode(&id, mode)` /
+`card.set_satellite_rotation_mode(mode)` re-resolves the set live —
+useful when a card's satellites should change their anchoring with
+context (a menu opened for a different viewer).
+
 ## Opening, closing and folding
 
 `CardSatellites::open` + `board.set_satellites_open(&id, bool)` /
@@ -108,6 +120,6 @@ stays mounted while folded precisely for that reason (see
 `unfold_on_click` on `folded_content`, as the clock in
 `examples/satellites.rs` does.
 
-Try it: `cargo run --example satellites` — a `Radial·Anchored` memo
+Try it: `cargo run -p floating-board --example satellites` — a `Radial·Anchored` memo
 card (pinned chrome + flexible color dots), a `Circle` clock with
 custom satellites and fold animation, and an open/close toggle.

@@ -121,9 +121,9 @@ buttons for the fold/close paths; on curved shapes a folded card hides
 its bands, so a `Minimize` *satellite* stays visible as the unfold
 affordance.
 
-Try them: `cargo run --example annulus` (four `CardContent` modes × bar
-variants on rings), `cargo run --example pie_menu` (an `Annulus` pie
+Try them: `cargo run -p floating-board --example annulus` (four `CardContent` modes × bar
+variants on rings), `cargo run -p floating-board --example pie_menu` (an `Annulus` pie
 menu with hover, click-through hole and rotation satellites),
-`cargo run --example arc_chrome` (arc bands and `Cover` on `Circle`),
-`cargo run --example semicircle` (dome cards including a `Cover`
+`cargo run -p floating-board --example arc_chrome` (arc bands and `Cover` on `Circle`),
+`cargo run -p floating-board --example semicircle` (dome cards including a `Cover`
 protractor).

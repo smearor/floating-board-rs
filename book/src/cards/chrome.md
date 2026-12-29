@@ -39,7 +39,24 @@ CardConfig {
   open and close the same panels repeatedly.
 
 `board.close_card(&id)` runs the configured action programmatically;
-`is_card_visible` reports the state.
+`is_card_visible` reports the state. Every close — button, `close()`,
+`close_card`, a dialog card's `cancelled` signal — passes the
+**`card-close-request` veto**: a board handler returning `true`
+refuses the close and the card stays untouched.
+
+`set_card_closable(&id, bool)` toggles the affordance at runtime —
+the live counterpart of `closable`, which only builds the button at
+mount. An existing button flips visibility; a card mounted
+`closable: false` gets its button built lazily at the header's end.
+Cards without a header strip keep the affordance only when a
+`ChromeElement::Close` slot was mounted; closing programmatically is
+unaffected either way.
+
+`CardConfig::closes_with` chains a card's lifecycle to an owner
+card: removing or hiding the owner cascades to its owned cards,
+depth-first — a dialog card can never outlive the panel it belongs
+to. Cascaded changes are administrative: they bypass the owned card's
+`close_action` and the close veto. Ownership cycles are harmless.
 
 ## Chrome slots and placements
 
@@ -68,7 +85,7 @@ Elements: `DragHandle`, `Title`, `Minimize`, `Close`,
 and `Satellite`. See [Shapes](shapes.md#chrome-on-shaped-cards) for the
 band layout and mirroring rules.
 
-Two subtleties:
+Three subtleties:
 
 - `chrome: None` does **not** mean "no chrome" — it falls back to the
   legacy slot list derived from the flags (always `Title`, plus
@@ -77,6 +94,18 @@ Two subtleties:
 - `chrome_style` selects the renderer: `ChromeStyle::Builtin` (stock
   GTK4/CSS) or `ChromeStyle::Adwaita` (`adw::HeaderBar`, behind the
   `adwaita` feature).
+- `ChromeSlot::condition` takes a `SlotCondition` — the mounted
+  element toggles `visible` as the card's group state changes. A
+  decouple button conditioned `in_group` hides itself when the card
+  stands alone — see [Links & Groups](../coupling/groups.md).
+
+## Header widgets
+
+`header_start` / `header_end` mount consumer widgets at the header
+strip's leading and trailing edges — opaque to the board, for
+app-specific controls the fixed `ChromeElement` set cannot express.
+Rectangular chrome styles only (`Builtin`, `Adwaita`); arc chrome
+ignores them.
 
 ## Satellites
 
@@ -101,12 +130,17 @@ let mut palette = CardPalette::new();
 palette.insert(CardColor::Background, Color::<f64>::new(0.1, 0.12, 0.18));
 palette.insert(CardColor::Foreground, Color::<f64>::new(0.9, 0.9, 0.9));
 palette.insert(CardColor::Header,      Color::<f64>::new(0.16, 0.2, 0.3));
+palette.insert(CardColor::HeaderForeground, Color::<f64>::new(0.9, 0.9, 0.9));
 ```
 
 Slots: `Background` (card surface), `Foreground` (title, buttons, grip
-strokes), `Header` (header strip). Unfilled slots keep the themed
-colors — a palette may fill any subset. Per-seat card colors are the
-idiomatic use: each player's cards carry their marker color.
+strokes), `Header` (header strip), `HeaderForeground` (header text and
+icons — including `header_start`/`header_end` widgets; pair it with a
+consumer-tinted `Header`, saturated backgrounds need a deliberate
+contrast). Unfilled slots keep the themed colors — a palette may fill
+any subset. `card.set_palette(&palette)` recolors a mounted card live.
+Per-seat card colors are the idiomatic use: each player's cards carry
+their marker color.
 
 ## Layout-related flags
 
@@ -117,6 +151,9 @@ idiomatic use: each player's cards carry their marker color.
 | `content` | `CardContent` allocation mode — `Inscribed` (default), `Fill`, `Clipped`, `Cover` |
 | `hole_ratio` | `Annulus` only: inner radius as a fraction of the outer (default 0.5) |
 | `arc_span` / `arc_bottom_span` | angular width of the top/bottom arc bands on curved cards (default a quarter turn) |
+| `anchor_margin` / `anchor_offset` | edge margin (default 24 px) plus a free nudge applied to the resolved anchor position |
+| `stack_gap` | `Some(gap)` lines the card up behind cards mounted at the same anchor before it |
+| `closes_with` | owner `CardId` — removing or hiding the owner cascades to this card |
 | `content_padding` | inset between card border and content (default 10 px; `Inscribed` only — immersive modes allocate to the silhouette) |
 | `max_width` / `max_height` | hard cap on measured card size |
 | `z_index` | initial stacking order; `None` appends on top |

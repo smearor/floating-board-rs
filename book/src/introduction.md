@@ -41,12 +41,18 @@ must be orientable for every user. `floating-board` makes this practical:
 | Feature | Description |
 |---------|-------------|
 | Move | One-finger drag via header, handle or the whole card |
-| Rotate | Two-finger rotation (snaps to 90° steps) via `smearor-wrot-rotation` |
+| Rotate | Two-finger rotation snapping to shape-dependent steps (90°/60°/45°) via `smearor-wrot-rotation` |
 | Scale | Two-finger pinch zoom with per-card scale limits |
 | Boundary clamping | `min_visible` pixels of every card stay inside the board |
 | z-order | Touching a card raises it; initial order via `z_index` |
 | Persistence | `BoardLayout` snapshot/restore (TOML/JSON), serde behind a feature flag |
-| Card chrome | Optional title, fold-to-header, close button, headerless mode |
+| Card chrome | Optional title, fold-to-header, close button, headerless mode, header widgets, satellites |
+| Card shapes | Rectangle, Circle, Semicircle, Hexagon, Octagon, Annulus — with shaped chrome |
+| Coupling | Cards snap together into groups via edge/rim slots; rigid, hinge, elastic and slide links |
+| Dialog cards | Cards hosting `smearor-dialog` dialogs, closed through the dialog's own signals |
+| Territories | Voronoi regions over live card positions for routing empty-space input |
+| Physics | Optional velocity/fling simulation with shaped colliders and spring joints |
+| Tabletop | Seats, card passing, per-seat rotation and layout strategies |
 | Multi-touch | Independent gesture sequences per card |
 
 ## Getting Started
@@ -72,10 +78,10 @@ Continue to [Usage](usage.md) for the full walkthrough, or read about the
 ## Running the Demo
 
 ```bash
-cargo run --example demo
+cargo run -p floating-board --example demo
 ```
 
-The demo shows a drawing area as background content plus four cards with
-different interaction profiles (header drag, handle drag, whole-card drag,
-foldable/closable chrome, 90° rotation), a toolbar for adding cards and
-snapshot/restore, and a live status line fed by the board's signals.
+The demo showcases most of the board: sticky Session/Layout/Settings chrome
+cards with notebook tabs, a shape spawner with couple slots, `smearor-dialog`
+pickers, physics toggles and a Voronoi arrange — see
+[Usage → Demo](usage.md#demo) for the full tour.

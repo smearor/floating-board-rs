@@ -11,7 +11,7 @@ Each card renders through a nested transform stack on the
 - **`ScalingWidget`** — outer transform, applies the card's
   `ScaleFactor` around the center via `ScalingLayout`.
 - **`RotationWidget`** (`smearor-wrot-rotation`) — inner transform,
-  applies `SmearorRotation` around the center via `RotatedLayout`.
+  applies `Rotation` around the center via `RotatedLayout`.
 - **`Card`** — the `gtk4::Box` with header and content.
 
 Both transforms are applied as `gsk::Transform` at allocation time —

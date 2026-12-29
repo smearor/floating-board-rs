@@ -45,6 +45,11 @@ flowchart LR
 - **[Animations](cards/animations.md)**: the shared `animation_speed_ms`
   budget — fold/unfold morphs (`Instant`/`Crossfade`/`Shrink`/`Spin`),
   `CardFoldTiming` against satellite transitions, and one-shot FX.
+- **[Dialog Cards](cards/dialogs.md)**: the host contract for
+  in-window dialogs — `show-header` suppression, `activated`/
+  `cancelled` closing and non-modal placement.
+- **[Coupling](coupling.md)**: slots, links and groups — cards
+  that dock edge to edge and move as one.
 
 ## The card API at a glance
 
@@ -52,14 +57,18 @@ flowchart LR
 |---|---|
 | Identity | `id()`, `title()`, `board()` |
 | Geometry | `geometry()`, `set_geometry()`, `position()`, `set_position()`, `rotation()`, `set_rotation()`, `scale()`, `set_scale()` |
-| Animation | `set_rotation_with_animation()`, `glide_to()` |
-| Chrome | `fold()`, `set_folded()`, `folded()`, `close()`, `raise()`, `reset()` |
-| Tabletop | `seat()`, `set_seat()`, `sticky()`, `set_sticky()` |
-| Diagnostics | `rendered_bounds()`, `placed_position()`, `ancestor_chain()`, `footprint()`, `content()` |
+| Animation | `set_rotation_with_animation()`, `rotate_to_next_snap()`, `rotate_to_zero()`, `glide_to()` |
+| Chrome | `fold()`, `set_folded()`, `folded()`, `close()`, `closable()`, `set_closable()`, `raise()`, `reset()`, `set_palette()` |
+| Tabletop | `seat()`, `set_seat()`, `sticky()`, `set_sticky()`, `pass_to_next_user()` |
+| Coupling | `in_group()`, `is_group_master()`, `is_group_locked()`, `group()` |
+| Satellites | `set_satellite_rotation_mode()` |
+| Simulation | `set_velocity()` |
+| Diagnostics | `rendered_bounds()`, `placed_position()`, `ancestor_chain()`, `footprint()`, `content()`, `set_render_transform()`, `set_masked_content()` |
 
 Signals: `card-moved`, `card-rotated`, `card-scaled`, `card-raised`,
 `card-folded`, `card-seat-changed`, plus the sim-driven `card-bumped`
 and `card-settled` and the coupling pair `card-coupled`/`card-decoupled`.
 See [Usage](usage.md#signals) for the full table,
-[Gestures](gestures.md) for how user input turns into geometry and
-[Physics](physics.md) for the collision/rest events.
+[Gestures](gestures.md) for how user input turns into geometry,
+[Physics](physics.md) for the collision/rest events and
+[Coupling](coupling.md) for docking cards into groups.

@@ -35,9 +35,13 @@ Sticky cards are deliberately excluded from table semantics:
 
 - `apply_layout` skips them — strategies arrange table content, not
   chrome.
+- They claim no territory — `card_territory`/`card_zone`/
+  `adjacent_cards` treat sticky cards as absent.
 - They count as obstacles for seat passes only under
   `SeatAnchor::View` (where seats live on screen anyway).
 - Passing a sticky card to a seat **releases the pin first** — a card
   handed to another user always lands on the table.
 - A `goto_card` onto a sticky card flies to the workspace region
   behind it; `GotoRotation` is ignored.
+- Sticky cards cannot couple with workspace cards — `couple` fails as
+  `CoupleError::MixedSticky`, because the two pose spaces differ.

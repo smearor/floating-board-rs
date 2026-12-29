@@ -73,7 +73,8 @@ let controls_id = board.add_card_with_id(
 | `resizable` | `bool` | `false` | Show a bottom-right resize grip that scales around the center |
 | `rotate_grip` | `bool` | `false` | Show a bottom-left rotate grip that quarter-turns in the swipe direction |
 | `foldable` | `bool` | `false` | Show a fold button; folds the card to its header |
-| `closable` | `bool` | `false` | Show a close button; removes the card (`card-removed`) |
+| `closable` | `bool` | `false` | Show a close button (runtime-toggleable via `set_card_closable`) |
+| `close_action` | `CardCloseAction` | `Remove` | `Remove` destroys the card; `Hide` collapses it in place (`card-visibility-changed`) |
 | `headerless` | `bool` | `false` | Collapse the header to a slim grip |
 | `drag_handle` | `DragHandle` | `Header` | `Header`, `WholeCard` or `Handle` (grip icon) |
 | `shape` | `CardShape` | `Rectangle` | `Rectangle`, `Circle`, `Semicircle`, `Hexagon`, `Octagon`, `Annulus` — see [Shapes](cards/shapes.md) |
@@ -82,18 +83,27 @@ let controls_id = board.add_card_with_id(
 | `arc_span` / `arc_bottom_span` | `Option<Degrees>` | `90°` | Width of the top/bottom arc bands on curved cards |
 | `chrome` | `Option<Vec<ChromeSlot>>` | legacy | Explicit `ChromeElement` + `ChromePlacement` list; `Some(vec![])` = chrome-free |
 | `chrome_style` | `ChromeStyle` | `Builtin` | `Builtin` or `Adwaita` (feature `adwaita`) |
-| `satellites` | `Option<CardSatellites>` | `None` | Floating chrome buttons around the card (`Radial`/`Anchored`) |
+| `satellites` | `Option<CardSatellites>` | `None` | Floating chrome buttons around the card (`Radial`/`Sidebar`) |
+| `header_start` / `header_end` | `Option<Widget>` | `None` | Consumer widgets mounted at the header strip's leading/trailing edge |
+| `slots` | `SlotSet` | `None` | Couple slots: `None`, `ShapeDefaults` or `Custom` — see [Coupling](coupling.md) |
+| `couple_ops` | `CoupleOps` | group = entity | Which operations act on a member and which on its group — see [Links & Groups](coupling/groups.md) |
 | `scale_limits` | `ScaleBounds` | `0.5 – 2.0` | Inclusive pinch zoom limits |
 | `min_visible` | `MinVisible` | `40.0` | Pixels that must stay inside the bounds (`Loose` mode) |
 | `bounds_mode` | `BoundsMode` | `Loose` | `Loose` clamps on drag end; `Contained` keeps the whole footprint inside, live |
 | `anchor_margin` | `Pixels` | `24.0` | Margin edge/corner anchors keep to the board edge |
-| `palette` | `Option<CardPalette>` | `None` | Per-card color scheme (`CardColor::Background`, `Foreground`, `Header`) |
+| `anchor_offset` | `Vec2<Pixels>` | `(0, 0)` | Nudge applied to the resolved anchor position (also on `Explicit`) |
+| `stack_gap` | `Option<Pixels>` | `None` | Line the card up behind cards mounted at the same anchor before it |
+| `closes_with` | `Option<CardId>` | `None` | Owner card: removing or hiding it cascades to this card |
+| `palette` | `Option<CardPalette>` | `None` | Per-card color scheme (`CardColor::Background`, `Foreground`, `Header`, `HeaderForeground`) |
 | `content_padding` | `Pixels` | `10.0` | Space between the card border and the content widget |
-| `max_width` / `max_height` | `Option<i32>` | `None` | Hard cap on the measured size — keeps the card stable when content changes size |
+| `max_width` / `max_height` | `Option<Pixels>` | `None` | Hard cap on the measured size — keeps the card stable when content changes size |
 | `animation_speed_ms` | `u64` | `500` | Duration of rotation and layout animations |
 | `seat` | `Option<Seat>` | `None` | Tabletop seat the card is assigned to — independent of its visual rotation |
 | `sticky` | `bool` | `false` | Pin the card to the screen: it keeps position, rotation and zoom while the view moves |
 | `folded_content` | `Option<Widget>` | `None` | Custom widget shown while folded instead of the header strip (round button, compact view) |
+| `unfold_on_click` | `bool` | `false` | A click on the folded card unfolds it |
+| `fold_animation` / `unfold_animation` | `CardFoldAnimation` / `Option<_>` | `Instant` / mirror | Fold morph — `Instant`, `Crossfade`, `Shrink`, `Spin` ([Animations](cards/animations.md)) |
+| `fold_timing` / `unfold_timing` | `CardFoldTiming` / `Option<_>` | `Sequential` / `Overlap(0)` | Morph timing against the satellite close/reveal |
 | `z_index` | `Option<i32>` | `None` | Initial stacking order; `None` appends on top |
 
 `CardConfig::default()` yields a fully interactive card anchored at the board
@@ -109,8 +119,10 @@ let all = board.cards();                // Vec<Card>
 let geometry = card.geometry();
 card.set_position(CardPosition::new(480.0, 300.0));
 card.set_scale(ScaleFactor::new(1.5));
-card.set_rotation(SmearorRotation::Deg180);                // immediate
-card.set_rotation_with_animation(SmearorRotation::Deg180); // zoom-snap transition
+card.set_rotation(Rotation::from_degrees(180.0));                // immediate
+card.set_rotation_with_animation(Rotation::from_degrees(180.0)); // zoom-snap transition
+card.rotate_to_next_snap(RotationDirection::Clockwise);          // one snap step (shape's symmetry)
+card.rotate_to_zero();                                           // back to upright
 card.set_geometry(&CardGeometry { position, rotation, scale });
 
 // Ordering and chrome.
@@ -142,8 +154,22 @@ collapsed.connect_clicked(move |_| card.set_folded(false));
 // the dynamic safe-area of the board.
 let region: gtk4::cairo::Region = card.footprint();
 
+// Lifecycle — close runs the configured CardCloseAction (vetoable via
+// card-close-request), remove_card destroys unconditionally and
+// cascades to owned cards (closes_with):
+card.close();
+board.close_card(&controls_id)?;
+board.set_card_closable(&controls_id, false)?;   // hide the affordance at runtime
 board.remove_card(&controls_id)?;
 ```
+
+### Dialog cards
+
+`add_dialog_card` / `add_dialog_card_with_id` host in-window dialogs —
+the smearor-dialog pickers — as ordinary, non-modal cards: a
+`show-header` property on the widget is switched off, `activated`/
+`cancelled` signals close the card through the regular
+`card-close-request` veto. See [Dialog Cards](cards/dialogs.md).
 
 ## Layouts and Seats
 
@@ -222,6 +248,42 @@ the queue there reaches farther from the seat than a second row would
 — the edge lane is preferred.
 `BoardError::NoNextSeat` is returned when the roster holds no seat
 other than the card's current one.
+
+## Coupling
+
+Cards dock onto each other: a card declares **slots** on its
+silhouette (`CardConfig::slots`), two slots form a **link**, and
+linked cards build **groups** that move, rotate and pass as one.
+Dragging a card with free slots past another card's free slots
+engages the magnetic snap; dragging a coupled card hard enough tears
+it free again.
+
+```rust,ignore
+board.add_card(&tile, CardConfig {
+    shape: CardShape::Hexagon,
+    slots: SlotSet::ShapeDefaults,    // the shape's canonical slots
+    ..Default::default()
+});
+
+let link = board.couple(&a, SlotIndex::new(1), &b, SlotIndex::new(4))?;
+let group = board.card_group(&a);     // Option<CardGroupId>
+board.decouple(link)?;
+```
+
+`CoupleOps` (`CardConfig::couple_ops`) decides which operations act
+on the member and which on the group; `SlotCondition` gates chrome
+and satellites on group state. The full model — placements,
+polarities, `LinkKind`s, master/lock, snap tuning — lives in
+[Coupling](coupling.md).
+
+## Territories
+
+Empty space belongs to a card too: the board partitions the
+workspace into a Voronoi diagram over the live card positions.
+`card_territory(point)` routes empty-space input (context menus,
+drops) to the responsible card, `card_zone(&id)` returns a card's
+cell polygon and `adjacent_cards(&id)` the bordering cards — see
+[Territories](geometry/territory.md).
 
 ## Workspace and View
 
@@ -317,7 +379,7 @@ table. It still clamps against the widget rect, and its gestures work
 in screen coordinates.
 
 ```rust,ignore
-board.add_card("sticky-hud", &content, CardConfig {
+board.add_card_with_id("sticky-hud", &content, CardConfig {
     position: CardAnchor::Explicit(CardPosition::new(Vec2::<Pixels>::new(900.0, 60.0))),
     sticky: true,
     ..Default::default()
@@ -390,6 +452,39 @@ sticky = false
 seat = { side = "bottom" }
 ```
 
+Couple links and groups persist too (`links`/`groups`,
+serde-defaulted): restore replays each link through `couple` —
+failures warn and skip — then restores `master`/`locked` per group.
+See [Links & Groups](coupling/groups.md#persistence).
+
+## Surface input region
+
+For click-through surfaces (a translucent overlay window that passes
+input to what is below except where cards sit), the board computes
+the region itself:
+
+```rust,ignore
+// Pure computation — card footprints translated into surface space,
+// unioned with the CSD titlebar and caller-provided extras:
+let region = board.cards_input_region(&window, extra_widgets);
+
+// Or apply it straight onto the surface:
+board.sync_cards_input_region(&window, extra_widgets);
+```
+
+The board restores the full input region on every allocation
+(defending against `RotationWidget`'s own region narrowing) — a
+consumer computing custom regions must take over with
+`board.set_input_region_managed(true)` so its region survives the
+next layout pass.
+
+With the `translucency-adapter` feature this is pre-wired:
+`BoardSurfaceBackend::install(&translucency, &board, &window, extras)`
+implements `smearor-translucency`'s `SurfaceBackend` — `ClickThrough`
+narrows the input region to the card footprints plus chrome on every
+frame, and `ChildBackground{Color,Opacity}` styles the card chrome
+classes instead of a blanket descendant rule.
+
 ## Signals
 
 Every signal has a typed `connect_*` helper — `connect_closure` with
@@ -431,6 +526,7 @@ all return a `glib::SignalHandlerId` for later disconnection.
 | `card-coupled` | `Card` | `couple` linked a slot on this card (both endpoints) |
 | `card-decoupled` | `Card` | `decouple`/`remove_card` released a link on this card |
 | `card-added` / `card-removed` | `FloatingBoard` | card lifecycle (carries the `Card`) |
+| `card-close-request` | `FloatingBoard` | a close is about to run — a handler returning `true` vetoes it (carries the `Card`) |
 | `card-visibility-changed` | `FloatingBoard` | `set_card_visible` toggles or `CardCloseAction::Hide` hides the card (carries the `Card`) |
 | `geometry-changed` | `FloatingBoard` | aggregate: any geometry mutation |
 | `group-formed` | `FloatingBoard` | `couple` created a group (carries the master's `Card`) |
@@ -459,31 +555,39 @@ The crate ships a default stylesheet registered with
 | `.floating-board-slots` | snap overlay — `color` is the slot-marker/ghost accent while a couple drag is in flight |
 
 The few crate-owned strings (untitled fallback, fold/close tooltips) are
-localized via Fluent (`i18n/{en,de}/main.ftl`, selected by `LANGUAGE`/`LANG`).
+localized via Fluent through `smearor-commons-i18n`
+(`i18n/{en,de}/main.ftl`, selected by `LANGUAGE`/`LANG`).
 All card content is consumer-owned and unaffected.
 
 ## Demo
 
 ```bash
-cargo run --example demo
+cargo run -p floating-board --example demo
 ```
 
-Shows four cards on a drawing area inside the board's content area —
-the toolbar and status line sit outside, so cards can never cover them.
-The controls card is foldable/closable (`Header` drag), the info card is
-rotated 90° (`Handle` drag, `min_visible = 60`), the display card is
-headerless (`WholeCard` drag) and the parameters card folds.
+Shows a full tabletop scene: a drawing area as board content plus a
+set of cards exercising the whole API. Three sticky chrome cards —
+"Session", "Layout" and "Settings" — fold into round burger buttons
+and carry the demo's own controls in topic tabs: users and
+snapshot/restore (Session), pass/goto/rotate/arrange/seat modes
+(Layout), view gestures, view buttons, seat anchoring and the physics
+toggles — sim enabled, walls, throw, group hull, collider overlay
+(Settings). The interactive cards cover the interaction profiles:
+"controls" (header drag, foldable/closable), "info" (handle drag,
+snapped rotation, per-card palette), "display" (headerless,
+whole-card drag), "parameters" (foldable, `max_width`) and "chrome"
+(explicit `chrome` slots, custom satellites, interactive content).
+A picker row opens smearor-dialog pickers as dialog cards; the shape
+spawner adds cards of every `CardShape` — with couple slots mounted
+and a per-shape link kind the Settings/Shapes tab edits, so cards
+snap into groups that patrol as one.
 
-Four demo users sit at seats around the table edge — colored markers on
-the background, a matching seat badge on each card. The toolbar adds
-cards at runtime, exercises `layout_snapshot`/`restore_layout` and
-drives the layouting API: "Arrange" flows the visible cards into a
-non-overlapping row, "Pass card →" sends the controls card to the next
-user — hopping the occupied seats when the "Seats" switch is on
-(`rotate_to_next_occupied_seat`), stepping table sides when off. In
-seat mode the markers themselves are draggable along the table edge.
+Demo users sit at seats around the table edge — colored markers on
+the background, a matching seat badge on each card; in seat mode the
+markers themselves drag along the edge. Passes hop the occupied seats
+(`rotate_to_next_occupied_seat`) or step table sides; "Arrange"
+drives `FlowLayout`/`SeatLayout` variants including a Voronoi spread.
 "View gestures"/"View buttons"/"Seats @ view" toggle the camera and
-seat anchoring live; "Goto card" and each dynamic card's "Goto" fly
-the camera onto a card — "Prezi goto" selects the transit flight,
-"Goto upright" turns the card readable.
+seat anchoring live; "Goto" flies the camera — "Prezi goto" selects
+the transit flight, "Goto upright" turns the card readable.
 A status line shows signals live.

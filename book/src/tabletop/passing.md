@@ -53,3 +53,13 @@ slips into the free spot nearest its seat:
 Sticky cards are released to the table before the pass lands; other
 sticky cards count as obstacles only under `SeatAnchor::View` — see
 [Seats](seats.md#where-the-edges-live).
+
+## Groups pass as one
+
+With `couple_ops.pass_scope` at its `Group` default, passing a
+[coupled](../coupling.md) card sends its whole group — every member
+glides by the same delta and turns around the target center, keeping
+the formation intact, and the reached seat is assigned to each.
+`Member` scope glides the passed card alone and leaves its group
+behind — the link survives in the graph (no auto-decouple), so the
+separation reads as a stretched coupling rather than a breakup.

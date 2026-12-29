@@ -44,3 +44,6 @@ Three invariants hold the model together:
 - **[Bounds & Clamping](geometry/clamping.md)**: `min_visible`,
   `BoundsMode::Loose` vs `Contained`, rotated footprints and the
   pure `clamp_offset` function.
+- **[Territories](geometry/territory.md)**: the Voronoi partition
+  over live card positions — `card_territory`, `card_zone` and
+  `adjacent_cards` route empty-space input to the responsible card.
