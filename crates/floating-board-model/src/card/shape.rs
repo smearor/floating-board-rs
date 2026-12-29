@@ -19,6 +19,7 @@ use smearor_commons_geometry::RotationRad;
 use smearor_commons_geometry::Semicircle;
 use smearor_commons_geometry::SixthTurn;
 use smearor_commons_geometry::Size;
+use smearor_commons_geometry::Turn;
 use smearor_commons_geometry::Vec2;
 
 /// The geometric outline a card renders and hit-tests with.

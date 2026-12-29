@@ -134,6 +134,7 @@ use smearor_commons_physics::Obb;
 use smearor_commons_physics::Velocity;
 use smearor_commons_physics::World;
 use smearor_commons_timing::FrameRate;
+use smearor_rotation_model::AllowedRotations;
 use smearor_rotation_model::AnimationKind;
 use smearor_wrot_rotation::RotationControlHandler;
 use smearor_wrot_rotation::RotationWidget;
@@ -4754,9 +4755,14 @@ impl FloatingBoard {
     /// region maps onto the widget and at which on-screen rotation.
     /// Re-renders and re-clamps every card. Once set, the view is
     /// pinned - resizes keep it ([`Self::reset_view`] releases the pin).
+    /// `view.rotation` snaps to [`Self::view_rotation_snap`] when a
+    /// snap vocabulary is configured.
     pub fn set_view(&self, view: View<Pixels>) {
         self.cancel_view_flight();
-        self.pin_view(view);
+        self.pin_view(View {
+            rotation: self.snap_view_rotation(view.rotation),
+            ..view
+        });
     }
 
     /// Returns to the default view covering the workspace extent, which
@@ -4781,6 +4787,36 @@ impl FloatingBoard {
     pub fn set_view_gestures(&self, enabled: bool) {
         self.imp().view_gestures.set(enabled);
         self.emit_view_changed();
+    }
+
+    /// The rotation positions the camera snaps to - arbitrary angles;
+    /// default empty (free rotation, the historical behavior). The
+    /// same [`AllowedRotations`] the `ViewRotationBackend` reports on
+    /// `io.smearor.Rotation1`.
+    pub fn view_rotation_snap(&self) -> AllowedRotations {
+        self.imp().view_rotation_snap.borrow().clone()
+    }
+
+    /// Opt-in camera snap vocabulary: when `snap` is non-empty the
+    /// view rotation rests only on the listed positions - `set_view`,
+    /// `rotate_view`, `goto_*` flight targets and the settle of the
+    /// two-finger rotate gesture snap to the nearest allowed position
+    /// (circular distance; ties go to the earlier entry). The list is
+    /// arbitrary angles: `QuarterTurn::ALL.map(..)` for table sides,
+    /// `RotationRad::EIGHTH_TURN` multiples for a 45-degree raster, a
+    /// generated `(0..12).map(..)` for a five-minute clock dial.
+    /// `ViewRotationBackend` reports the same list as
+    /// `AllowedRotations`/`RotationMode` on `io.smearor.Rotation1`.
+    /// An empty `snap` restores free rotation.
+    pub fn set_view_rotation_snap(&self, snap: &[RotationRad]) {
+        *self.imp().view_rotation_snap.borrow_mut() = snap.iter().copied().collect();
+        self.emit_view_changed();
+    }
+
+    /// `rotation` snapped to the nearest [`Self::view_rotation_snap`]
+    /// position - `rotation` unchanged for an empty vocabulary.
+    pub(crate) fn snap_view_rotation(&self, rotation: RotationRad) -> RotationRad {
+        self.imp().view_rotation_snap.borrow().nearest(rotation).unwrap_or(rotation)
     }
 
     /// Whether the corner view controls (zoom in, zoom out, reset)
@@ -4815,9 +4851,15 @@ impl FloatingBoard {
 
     /// Rotates the camera by `delta` around the workspace `pivot`,
     /// which keeps its widget position. Pins an explicit view like
-    /// [`Self::pan_view`].
+    /// [`Self::pan_view`]. The resulting rotation snaps to
+    /// [`Self::view_rotation_snap`] when a snap vocabulary is
+    /// configured - the two-finger gesture bypasses this method so
+    /// the twist tracks freely and only its settle snaps.
     pub fn rotate_view(&self, pivot: Vec2<Pixels>, delta: RotationRad) {
-        self.mutate_view(|view| view.rotate_around(pivot, delta));
+        self.mutate_view(|view| {
+            view.rotate_around(pivot, delta);
+            view.rotation = self.snap_view_rotation(view.rotation);
+        });
     }
 
     /// Flies the camera onto a card: the target view centers the
@@ -4944,8 +4986,14 @@ impl FloatingBoard {
     }
 
     /// Moves the camera `from` its current view to `target` along the
-    /// chosen `transition`. Takes over any running flight first.
+    /// chosen `transition`. Takes over any running flight first. The
+    /// target's rotation snaps to `view_rotation_snap` when a snap
+    /// vocabulary is configured, so flights land on allowed positions.
     fn fly_view_to(&self, from: View<Pixels>, target: View<Pixels>, transition: GotoTransition, duration: Duration) {
+        let target = View {
+            rotation: self.snap_view_rotation(target.rotation),
+            ..target
+        };
         let generation = self.imp().view_flight.get().incremented();
         self.imp().view_flight.set(generation);
         match transition {
@@ -5087,6 +5135,12 @@ impl FloatingBoard {
                 board.on_view_rotate_changed(gesture, delta);
             }
         });
+        let board_weak = self.downgrade();
+        rotate.connect_end(move |gesture, _sequence| {
+            if let Some(board) = board_weak.upgrade() {
+                board.on_view_rotate_end(gesture);
+            }
+        });
         overlay.add_controller(rotate);
     }
 
@@ -5208,7 +5262,20 @@ impl FloatingBoard {
         }
         let Some((center_x, center_y)) = gesture.bounding_box_center() else { return };
         let pivot = self.view().to_workspace(Vec2::<Pixels>::new(center_x, center_y), self.widget_bounds());
-        self.rotate_view(pivot, step);
+        // `mutate_view`, not `rotate_view`: the twist tracks the
+        // fingers freely; `on_view_rotate_end` snaps the settle.
+        self.mutate_view(|view| view.rotate_around(pivot, step));
+    }
+
+    /// Settles the twist on the nearest `view_rotation_snap` position
+    /// when a snap vocabulary is configured - an unchanged angle costs
+    /// no re-pin.
+    fn on_view_rotate_end(&self, _gesture: &GestureRotate) {
+        let view = self.view();
+        let snapped = self.snap_view_rotation(view.rotation);
+        if snapped != view.rotation {
+            self.pin_view(View { rotation: snapped, ..view });
+        }
     }
 
     /// The workspace extent mode: `FollowWidget` (default - the

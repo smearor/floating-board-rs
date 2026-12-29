@@ -41,6 +41,7 @@ use smearor_commons_physics::JointId;
 use smearor_commons_physics::World;
 use smearor_commons_timing::FrameLimiter;
 use smearor_commons_timing::FrameRate;
+use smearor_rotation_model::AllowedRotations;
 use std::cell::Cell;
 use std::cell::OnceCell;
 use std::cell::RefCell;
@@ -76,6 +77,11 @@ pub struct FloatingBoardImpl {
     /// two-finger rotate) while set - default `false`, see
     /// `FloatingBoard::set_view_gestures`.
     pub view_gestures: Cell<bool>,
+    /// The rotation positions the camera snaps to - arbitrary angles,
+    /// not tied to any turn family (table sides, clock rasters, dial
+    /// positions). Default empty (free rotation, the historical
+    /// behavior), see `FloatingBoard::set_view_rotation_snap`.
+    pub view_rotation_snap: RefCell<AllowedRotations>,
     /// The corner view-control button box is visible while set -
     /// default `false`, see `FloatingBoard::set_view_buttons`.
     pub view_buttons: Cell<bool>,
@@ -158,6 +164,7 @@ impl Default for FloatingBoardImpl {
             view: RefCell::new(None),
             view_flight: Cell::new(GenerationCounter::default()),
             view_gestures: Cell::new(false),
+            view_rotation_snap: RefCell::new(AllowedRotations::default()),
             view_buttons: Cell::new(false),
             view_controls: OnceCell::new(),
             view_pan_offset: Cell::new(Vec2::ZERO),
