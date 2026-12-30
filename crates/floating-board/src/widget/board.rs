@@ -3458,6 +3458,41 @@ impl FloatingBoard {
     /// Rotated footprint rasterized from the card's natural size, scale and
     /// rotation, centered on its board position.
     fn entry_footprint(&self, entry: &CardEntry) -> Region {
+        self.rendered_entry_footprint(entry).unwrap_or_else(|| self.model_entry_footprint(entry))
+    }
+
+    /// Footprint of the transform stack as it is actually rendered: the
+    /// scaling widget's live position on the card layer, its rendered
+    /// scale and its rendered rotation. The input region must track the
+    /// rendered quad - `entry.position`/`entry.scale` can run ahead of
+    /// `apply_position`/`sync_rendered_transform`, and an idle frame
+    /// clock would freeze a stale model-derived region on the surface
+    /// while the cards visibly sit elsewhere. `ScalingLayout` centers
+    /// the natural-size child inside the stack's allocation, so the
+    /// footprint centers on the allocation center.
+    fn rendered_entry_footprint(&self, entry: &CardEntry) -> Option<Region> {
+        let layer = self.card_layer()?;
+        let allocated = entry.scaling.allocated_size().to_f64().with_unit::<Pixels>();
+        if allocated.x <= 0.0 || allocated.y <= 0.0 {
+            return None;
+        }
+        let (_, natural) = entry.card.measure_size();
+        let size = natural.to_f64().with_unit::<Pixels>() * entry.scaling.scale();
+        if size.x <= 0.0 || size.y <= 0.0 {
+            return None;
+        }
+        let center = Vec2::<Pixels>::from(layer.child_position(&entry.scaling)) + allocated / 2.0;
+        let footprint = Rect::<Pixels>::centered(center, size);
+        footprint
+            .rotated_region(entry.rotation_widget.rotation())
+            .map_err(|error| warn!(%error, "failed to build card footprint region"))
+            .ok()
+    }
+
+    /// Model-projected footprint for the frames before the transform
+    /// stack has a live allocation - [`Self::rendered_entry_footprint`]
+    /// takes over once `entry.scaling` is realized.
+    fn model_entry_footprint(&self, entry: &CardEntry) -> Region {
         let (_, natural) = entry.card.measure_size();
         let (excursion, zoom) = self.render_transform(entry);
         let scale = entry.scale.get().value() * zoom * self.card_view_zoom(entry);
@@ -3511,6 +3546,7 @@ impl FloatingBoard {
             return;
         }
         let mut resolved = false;
+        let mut changed = false;
         {
             let cards = self.imp().cards.borrow();
             for entry in cards.values() {
@@ -3532,10 +3568,26 @@ impl FloatingBoard {
                 // would otherwise stay at (0,0). The view zoom can also
                 // change with the allocation (a `Fixed` workspace fits to
                 // the widget), so the rendered transform is re-synced.
-                self.sync_rendered_transform(entry);
+                changed |= self.sync_rendered_transform(entry);
             }
         }
         self.clamp_all();
+        // Every write in the loop above (scale, rotation, `move_`)
+        // invalidates `stack_top_left`'s inputs - the scaling widget's
+        // new allocation only exists next pass - so a changed pass must
+        // request one more. `queue_resize`/`queue_allocate` issued from
+        // inside the allocate cycle get dropped, so the request goes
+        // through a one-shot idle - otherwise the frame clock can go
+        // idle mid-settle and freeze the divergence until the next
+        // pointer event forces a frame (the board visibly jumping).
+        if changed {
+            let board = self.downgrade();
+            glib::idle_add_local_once(move || {
+                if let Some(board) = board.upgrade() {
+                    board.queue_resize();
+                }
+            });
+        }
         if resolved {
             self.emit_geometry_changed();
         }
@@ -5393,21 +5445,27 @@ impl FloatingBoard {
     /// Re-composes the transform stack for the current view: rendered
     /// rotation = card rotation + view rotation, rendered scale =
     /// card scale x view zoom, position = `to_widget(center)`.
-    /// `notify::rotation` syncs the model rotation back.
-    fn sync_rendered_transform(&self, entry: &CardEntry) {
+    /// `notify::rotation` syncs the model rotation back. Returns
+    /// `true` when it wrote anything (scale, rotation or position) -
+    /// callers needing convergence bookkeeping use the flag to request
+    /// the follow-up pass the new allocation requires.
+    fn sync_rendered_transform(&self, entry: &CardEntry) -> bool {
         // The fold morph's excursions compose on top of the logical
         // transform - syncing without them would erase the pose every
         // allocation pass (the morph triggers one per frame).
+        let mut changed = false;
         let (excursion, zoom) = self.render_transform(entry);
         let rendered_rotation = entry.rotation.get() + excursion + self.card_view(entry).rotation;
         if rendered_rotation.signed_delta_to(entry.rotation_widget.rotation()).abs() > RotationRad::from_degrees(0.0001) {
             entry.rotation_widget.set_rotation(SmearorRotation::from(rendered_rotation));
+            changed = true;
         }
         let rendered_scale = entry.scale.get().value() * zoom * self.card_view_zoom(entry);
         if (entry.scaling.scale() - rendered_scale).abs() > 1e-6 {
             entry.scaling.set_scale(rendered_scale);
+            changed = true;
         }
-        self.apply_position(entry);
+        self.apply_position(entry) || changed
     }
 
     /// Card footprint in workspace coordinates: the displayed
@@ -5518,18 +5576,20 @@ impl FloatingBoard {
     /// Positions the transform stack so its rendered center matches the
     /// view-mapped `entry.position` (`gtk4::Fixed` positions by
     /// top-left). No-ops when the stack already sits at the target
-    /// spot, avoiding needless relayouts.
-    fn apply_position(&self, entry: &CardEntry) {
+    /// spot, avoiding needless relayouts. Returns `true` when it moved.
+    fn apply_position(&self, entry: &CardEntry) -> bool {
         let Some(layer) = self.card_layer() else {
-            return;
+            return false;
         };
         let target = self.stack_top_left(entry);
         let current = Vec2::<Pixels>::from(layer.child_position(&entry.scaling));
         let delta = current - target;
-        if delta.x.abs() > 0.5 || delta.y.abs() > 0.5 {
+        let moved = delta.x.abs() > 0.5 || delta.y.abs() > 0.5;
+        if moved {
             layer.move_(&entry.scaling, target.x, target.y);
         }
         self.sync_satellites(entry);
+        moved
     }
 
     /// The rect a card's footprint may occupy: the workspace extent -
