@@ -833,6 +833,7 @@ dependencies = [
  "smearor-commons-physics",
  "smearor-commons-timing",
  "smearor-dialog",
+ "smearor-rotation-controls",
  "smearor-rotation-dbus",
  "smearor-rotation-model",
  "smearor-translucency",
@@ -2641,9 +2642,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "smearor-rotation-controls"
+version = "0.3.0"
+source = "git+https://github.com/smearor/smearor-wrot-rotation.git#14e3b33eb4013119f7801baea6cb0461a69150ab"
+dependencies = [
+ "glib",
+ "gtk4",
+ "serde",
+ "smearor-commons-color",
+ "smearor-commons-drawing",
+ "smearor-commons-geometry",
+ "smearor-commons-layout",
+ "smearor-rotation-model",
+ "smearor-wrot-rotation",
+ "tracing",
+]
+
+[[package]]
 name = "smearor-rotation-dbus"
 version = "0.3.0"
-source = "git+https://github.com/smearor/smearor-wrot-rotation.git#2ce9040a0de00fef58cd0444afc0d7f597b30933"
+source = "git+https://github.com/smearor/smearor-wrot-rotation.git#14e3b33eb4013119f7801baea6cb0461a69150ab"
 dependencies = [
  "glib",
  "gtk4",
@@ -2659,7 +2677,7 @@ dependencies = [
 [[package]]
 name = "smearor-rotation-model"
 version = "0.3.0"
-source = "git+https://github.com/smearor/smearor-wrot-rotation.git#2ce9040a0de00fef58cd0444afc0d7f597b30933"
+source = "git+https://github.com/smearor/smearor-wrot-rotation.git#14e3b33eb4013119f7801baea6cb0461a69150ab"
 dependencies = [
  "glib",
  "serde",
@@ -2672,7 +2690,7 @@ dependencies = [
 [[package]]
 name = "smearor-rotation-popover"
 version = "0.3.0"
-source = "git+https://github.com/smearor/smearor-wrot-rotation.git#2ce9040a0de00fef58cd0444afc0d7f597b30933"
+source = "git+https://github.com/smearor/smearor-wrot-rotation.git#14e3b33eb4013119f7801baea6cb0461a69150ab"
 dependencies = [
  "glib",
  "gtk4",
@@ -2711,7 +2729,7 @@ dependencies = [
 [[package]]
 name = "smearor-wrot-rotation"
 version = "0.3.0"
-source = "git+https://github.com/smearor/smearor-wrot-rotation.git#2ce9040a0de00fef58cd0444afc0d7f597b30933"
+source = "git+https://github.com/smearor/smearor-wrot-rotation.git#14e3b33eb4013119f7801baea6cb0461a69150ab"
 dependencies = [
  "glib",
  "gtk4",
