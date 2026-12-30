@@ -45,14 +45,18 @@ use smearor_commons_drawing::FillCircle;
 use smearor_commons_drawing::StrokePolyline;
 use smearor_commons_drawing::gtk::drawing_target;
 use smearor_commons_geometry::Circle;
+use smearor_commons_geometry::EighthTurn;
 use smearor_commons_geometry::Pixels;
 use smearor_commons_geometry::Polyline;
+use smearor_commons_geometry::QuarterTurn;
 use smearor_commons_geometry::Rect;
 use smearor_commons_geometry::Vec2;
 use smearor_rotation_controls::CounterRotation;
 use smearor_rotation_controls::RotationDial;
 use smearor_rotation_dbus::EnvironmentOverrides;
 use smearor_rotation_dbus::RotationService;
+use smearor_rotation_model::AllowedRotations;
+use smearor_rotation_model::RotationMode;
 use smearor_wrot_rotation::RotationBackend;
 use smearor_wrot_rotation::property_name;
 use std::cell::RefCell;
@@ -198,6 +202,103 @@ fn counter_button(dial: &Rc<RotationDial>, twins: &Rc<RefCell<Vec<gtk4::Button>>
     button
 }
 
+/// The mode icon - `aspect-ratio-free` while the camera turns
+/// freely, `view-pin` while positions are pinned.
+fn mode_icon(mode: RotationMode) -> &'static str {
+    match mode {
+        RotationMode::Free => "aspect-ratio-free-symbolic",
+        RotationMode::Steps => "view-pin-symbolic",
+        RotationMode::None => "action-unavailable-symbolic",
+    }
+}
+
+/// An icon button toggling the reported `RotationMode` between
+/// `free` and `steps` - an explicit override, so `steps` stays
+/// reported (and writes rejected) even with an empty snap
+/// vocabulary.
+fn mode_button(board: &FloatingBoard) -> gtk4::Button {
+    let button = gtk4::Button::from_icon_name(mode_icon(board.view_rotation_mode()));
+    button.set_tooltip_text(Some("Rotation mode: free"));
+    button.connect_clicked({
+        let board = board.clone();
+        move |button| {
+            let next = match board.view_rotation_mode() {
+                RotationMode::Free => RotationMode::Steps,
+                _ => RotationMode::Free,
+            };
+            board.set_view_rotation_mode(Some(next));
+            button.set_icon_name(mode_icon(next));
+            button.set_tooltip_text(Some(&format!("Rotation mode: {}", next)));
+        }
+    });
+    button
+}
+
+/// The vocabulary icon by position count - unrestricted, the
+/// four-cell grid of quarter turns, the finer app-grid of eighths.
+fn allowed_icon(positions: usize) -> &'static str {
+    match positions {
+        0 => "aspect-ratio-free-symbolic",
+        4 => "view-grid-symbolic",
+        _ => "view-app-grid-symbolic",
+    }
+}
+
+/// The vocabulary name shown in the button's tooltip.
+fn allowed_label(positions: usize) -> &'static str {
+    match positions {
+        0 => "free",
+        4 => "quarter turns",
+        _ => "eighth turns",
+    }
+}
+
+/// An icon button cycling the reported `AllowedRotations` through
+/// `empty -> quarter turns -> eighth turns`, writing the board's
+/// `view_rotation_snap` - the same list the snap reads.
+fn allowed_button(board: &FloatingBoard) -> gtk4::Button {
+    let button = gtk4::Button::from_icon_name(allowed_icon(board.view_rotation_snap().as_slice().len()));
+    button.set_tooltip_text(Some("Allowed rotations: free"));
+    button.connect_clicked({
+        let board = board.clone();
+        move |button| {
+            let vocabulary: AllowedRotations = match board.view_rotation_snap().as_slice().len() {
+                0 => AllowedRotations::of::<QuarterTurn>(),
+                4 => AllowedRotations::of::<EighthTurn>(),
+                _ => AllowedRotations::default(),
+            };
+            board.set_view_rotation_snap(vocabulary);
+            let positions = board.view_rotation_snap().as_slice().len();
+            button.set_icon_name(allowed_icon(positions));
+            button.set_tooltip_text(Some(&format!("Allowed rotations: {}", allowed_label(positions))));
+        }
+    });
+    button
+}
+
+/// An icon button toggling the reported `PreferredRotations`
+/// between empty and the quarter-turn targets - the star pair
+/// marks soft snap targets.
+fn preferred_button(board: &FloatingBoard) -> gtk4::Button {
+    let button = gtk4::Button::from_icon_name("non-starred-symbolic");
+    button.set_tooltip_text(Some("Preferred rotations: none"));
+    button.connect_clicked({
+        let board = board.clone();
+        move |button| {
+            let targets = if board.view_rotation_preferred().as_slice().is_empty() {
+                AllowedRotations::of::<QuarterTurn>()
+            } else {
+                AllowedRotations::default()
+            };
+            board.set_view_rotation_preferred(targets);
+            let preferred = !board.view_rotation_preferred().as_slice().is_empty();
+            button.set_icon_name(if preferred { "starred-symbolic" } else { "non-starred-symbolic" });
+            button.set_tooltip_text(Some(&format!("Preferred rotations: {}", if preferred { "quarter turns" } else { "none" })));
+        }
+    });
+    button
+}
+
 /// The board, the dial card, the `Rotation1` wiring and the Adwaita
 /// chrome: a `HeaderBar` carrying the center action, the gesture
 /// toggle and the rotation readout.
@@ -224,6 +325,14 @@ fn build_ui(application: &adw::Application) {
     let counter_twins: Rc<RefCell<Vec<gtk4::Button>>> = Rc::new(RefCell::new(Vec::new()));
     let titlebar_counter = counter_button(&dial, &counter_twins);
     let satellite_counter = counter_button(&dial, &counter_twins);
+
+    // The reported contract state - `RotationMode`, `AllowedRotations`
+    // and `PreferredRotations` - gets one cycling icon button each:
+    // `view-changed` forwards them through the backend watch to the
+    // D-Bus properties, so the process manager's controls re-sync.
+    let titlebar_mode = mode_button(&board);
+    let titlebar_allowed = allowed_button(&board);
+    let titlebar_preferred = preferred_button(&board);
 
     // `GestureRotation` gets two synchronized controls - an icon
     // toggle on the card's satellite strip and one in the headerbar.
@@ -343,6 +452,9 @@ fn build_ui(application: &adw::Application) {
     let header = adw::HeaderBar::new();
     header.pack_end(&readout);
     header.pack_end(&titlebar_center);
+    header.pack_end(&titlebar_preferred);
+    header.pack_end(&titlebar_allowed);
+    header.pack_end(&titlebar_mode);
     header.pack_end(&titlebar_counter);
     header.pack_end(&titlebar_gesture);
     toolbar.add_top_bar(&header);

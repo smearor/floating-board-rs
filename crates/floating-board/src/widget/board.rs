@@ -136,6 +136,7 @@ use smearor_commons_physics::World;
 use smearor_commons_timing::FrameRate;
 use smearor_rotation_model::AllowedRotations;
 use smearor_rotation_model::AnimationKind;
+use smearor_rotation_model::RotationMode;
 use smearor_wrot_rotation::RotationControlHandler;
 use smearor_wrot_rotation::RotationWidget;
 use smearor_wrot_rotation::SmearorRotation;
@@ -4815,9 +4816,50 @@ impl FloatingBoard {
     }
 
     /// `rotation` snapped to the nearest [`Self::view_rotation_snap`]
-    /// position - `rotation` unchanged for an empty vocabulary.
+    /// position - `rotation` unchanged unless the effective
+    /// [`Self::view_rotation_mode`] is `steps` with a non-empty
+    /// vocabulary.
     pub(crate) fn snap_view_rotation(&self, rotation: RotationRad) -> RotationRad {
+        if self.view_rotation_mode() != RotationMode::Steps {
+            return rotation;
+        }
         self.imp().view_rotation_snap.borrow().nearest(rotation).unwrap_or(rotation)
+    }
+
+    /// The `RotationMode` reported through `ViewRotationBackend` -
+    /// the explicit override when one was set, otherwise derived
+    /// from the snap vocabulary: non-empty -> `steps`, empty ->
+    /// `free`.
+    pub fn view_rotation_mode(&self) -> RotationMode {
+        self.imp().view_rotation_mode.get().unwrap_or_else(|| {
+            if self.imp().view_rotation_snap.borrow().is_empty() {
+                RotationMode::Free
+            } else {
+                RotationMode::Steps
+            }
+        })
+    }
+
+    /// Reports an explicit `RotationMode` instead of deriving it from
+    /// the snap vocabulary - `None` restores the derivation. An
+    /// explicit `free` keeps reporting `AllowedRotations` but takes
+    /// no snap, `none` rejects contract rotation writes.
+    pub fn set_view_rotation_mode(&self, mode: Option<RotationMode>) {
+        self.imp().view_rotation_mode.set(mode);
+        self.emit_view_changed();
+    }
+
+    /// The `PreferredRotations` the backend reports - soft snap
+    /// targets free-rotation consumers (the rotation dial magnet)
+    /// attract to; default empty.
+    pub fn view_rotation_preferred(&self) -> AllowedRotations {
+        self.imp().view_rotation_preferred.borrow().clone()
+    }
+
+    /// Sets the reported `PreferredRotations` list.
+    pub fn set_view_rotation_preferred(&self, preferred: impl Into<AllowedRotations>) {
+        *self.imp().view_rotation_preferred.borrow_mut() = preferred.into();
+        self.emit_view_changed();
     }
 
     /// Whether the corner view controls (zoom in, zoom out, reset)

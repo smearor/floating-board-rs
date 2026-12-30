@@ -42,6 +42,7 @@ use smearor_commons_physics::World;
 use smearor_commons_timing::FrameLimiter;
 use smearor_commons_timing::FrameRate;
 use smearor_rotation_model::AllowedRotations;
+use smearor_rotation_model::RotationMode;
 use std::cell::Cell;
 use std::cell::OnceCell;
 use std::cell::RefCell;
@@ -82,6 +83,14 @@ pub struct FloatingBoardImpl {
     /// positions). Default empty (free rotation, the historical
     /// behavior), see `FloatingBoard::set_view_rotation_snap`.
     pub view_rotation_snap: RefCell<AllowedRotations>,
+    /// Explicit `RotationMode` override - `None` derives the mode
+    /// from `view_rotation_snap` (non-empty -> `steps`, empty ->
+    /// `free`), see `FloatingBoard::set_view_rotation_mode`.
+    pub view_rotation_mode: Cell<Option<RotationMode>>,
+    /// `PreferredRotations` the backend reports - soft snap targets
+    /// for free-rotation consumers, see
+    /// `FloatingBoard::set_view_rotation_preferred`.
+    pub view_rotation_preferred: RefCell<AllowedRotations>,
     /// The corner view-control button box is visible while set -
     /// default `false`, see `FloatingBoard::set_view_buttons`.
     pub view_buttons: Cell<bool>,
@@ -165,6 +174,8 @@ impl Default for FloatingBoardImpl {
             view_flight: Cell::new(GenerationCounter::default()),
             view_gestures: Cell::new(false),
             view_rotation_snap: RefCell::new(AllowedRotations::default()),
+            view_rotation_mode: Cell::new(None),
+            view_rotation_preferred: RefCell::new(AllowedRotations::default()),
             view_buttons: Cell::new(false),
             view_controls: OnceCell::new(),
             view_pan_offset: Cell::new(Vec2::ZERO),

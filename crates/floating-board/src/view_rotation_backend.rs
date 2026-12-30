@@ -53,11 +53,15 @@ impl RotationBackend for ViewRotationBackend {
     /// (`PropertiesChanged` -> report -> forwarded `Set`) stays closed
     /// only when an unchanged value produces no signal - `set_view`
     /// and `set_view_gestures` emit `view-changed` unconditionally.
-    /// The write snaps to the board's `view_rotation_snap` vocabulary
-    /// (a no-op snap while free) - `set_view` applies the same snap,
-    /// so the guard compares the settled value.
+    /// `none` mode rejects writes; `steps` snaps to the board's
+    /// `view_rotation_snap` vocabulary (a no-op snap while free) -
+    /// `set_view` applies the same snap, so the guard compares the
+    /// settled value.
     fn set_rotation(&self, rotation: RotationRad) {
         if let Some(board) = self.board.upgrade() {
+            if board.view_rotation_mode() == RotationMode::None {
+                return;
+            }
             let rotation = board.snap_view_rotation(rotation);
             if board.view().rotation.signed_delta_to(rotation).abs() > RotationRad::from_degrees(0.0001) {
                 board.set_view(View { rotation, ..board.view() });
@@ -77,16 +81,12 @@ impl RotationBackend for ViewRotationBackend {
         }
     }
 
-    /// `RotationMode` - `steps` while the board carries a
-    /// `view_rotation_snap` vocabulary, `free` otherwise (the default).
+    /// `RotationMode` - the board's `view_rotation_mode`: the
+    /// explicit override when set, else `steps` while the board
+    /// carries a `view_rotation_snap` vocabulary, `free` otherwise
+    /// (the default).
     fn rotation_mode(&self) -> RotationMode {
-        self.board.upgrade().map_or(RotationMode::Free, |board| {
-            if board.view_rotation_snap().is_empty() {
-                RotationMode::Free
-            } else {
-                RotationMode::Steps
-            }
-        })
+        self.board.upgrade().map_or(RotationMode::Free, |board| board.view_rotation_mode())
     }
 
     /// `AllowedRotations` - the board's `view_rotation_snap` list; the
@@ -95,15 +95,21 @@ impl RotationBackend for ViewRotationBackend {
         self.board.upgrade().map(|board| board.view_rotation_snap()).unwrap_or_default()
     }
 
+    /// `PreferredRotations` - the board's `view_rotation_preferred`
+    /// list of soft snap targets.
+    fn preferred_rotations(&self) -> AllowedRotations {
+        self.board.upgrade().map(|board| board.view_rotation_preferred()).unwrap_or_default()
+    }
+
     fn capabilities(&self) -> RotationCapabilities {
         RotationCapabilities::ROTATION.union(RotationCapabilities::GESTURE_ROTATION)
     }
 
-    /// `view-changed` covers camera, gesture-flag and snap-vocabulary
-    /// changes; the callback fires the four pspecs (the forwarding
-    /// re-reads the values, so an unchanged property costs nothing
-    /// beyond the debounced signal). The handler disconnects when the
-    /// returned closure runs.
+    /// `view-changed` covers camera, gesture-flag, snap-vocabulary,
+    /// mode and preferred-list changes; the callback fires the five
+    /// pspecs (the forwarding re-reads the values, so an unchanged
+    /// property costs nothing beyond the debounced signal). The
+    /// handler disconnects when the returned closure runs.
     fn watch(&self, callback: WatchCallback) -> Option<Box<dyn FnOnce()>> {
         let board = self.board.upgrade()?;
         let handler = board.connect_view_changed(move |_| {
@@ -111,6 +117,7 @@ impl RotationBackend for ViewRotationBackend {
             callback(property_name::GESTURE_ROTATION_ENABLED);
             callback(property_name::ROTATION_MODE);
             callback(property_name::ALLOWED_ROTATIONS);
+            callback(property_name::PREFERRED_ROTATIONS);
         });
         Some(Box::new(move || board.disconnect(handler)))
     }
@@ -171,7 +178,8 @@ mod tests {
                     property_name::ROTATION,
                     property_name::GESTURE_ROTATION_ENABLED,
                     property_name::ROTATION_MODE,
-                    property_name::ALLOWED_ROTATIONS
+                    property_name::ALLOWED_ROTATIONS,
+                    property_name::PREFERRED_ROTATIONS
                 ]
             );
             assert_eq!(backend.rotation(), RotationRad::QUARTER_TURN + RotationRad::HALF_TURN);
