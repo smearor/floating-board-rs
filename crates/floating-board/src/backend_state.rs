@@ -14,6 +14,7 @@ use gtk4::gdk::FrameClock;
 use gtk4::gdk::RGBA;
 use gtk4::prelude::*;
 use smearor_translucency::SmearorTranslucency;
+use std::cell::Cell;
 use std::cell::RefCell;
 use std::fmt::Debug;
 use std::fmt::Formatter;
@@ -43,6 +44,14 @@ pub(super) struct BackendState {
     provider: RefCell<Option<CssProvider>>,
     /// The display `provider` was installed on, for removal.
     provider_display: RefCell<Option<Display>>,
+    /// The `Hidden` pick sink - the app's visibility funnel
+    /// (`SetVisibility`-style command dispatch). `None` leaves the
+    /// widget's built-in `set_visible` apply in charge.
+    hidden_sink: RefCell<Option<HiddenSink>>,
+    /// `true` while [`BoardSurfaceBackend::sync_hidden`] writes the
+    /// pspec back from the funnel's own state - skips the sink so the
+    /// sync does not re-dispatch the command it mirrors.
+    syncing_hidden: Cell<bool>,
 }
 
 impl BackendState {
@@ -57,6 +66,8 @@ impl BackendState {
             clock: RefCell::new(None),
             provider: RefCell::new(None),
             provider_display: RefCell::new(None),
+            hidden_sink: RefCell::new(None),
+            syncing_hidden: Cell::new(false),
         }
     }
 
@@ -79,6 +90,44 @@ impl BackendState {
                 widget.set_click_through_region(&gtk4::cairo::Region::create());
             }
         }
+    }
+
+    /// Installs the `Hidden` pick sink (see
+    /// [`BoardSurfaceBackend::set_hidden_sink`]).
+    pub(super) fn set_hidden_sink(&self, sink: impl Fn(bool) + 'static) {
+        self.hidden_sink.replace(Some(Box::new(sink) as HiddenSink));
+    }
+
+    /// Applies the `Hidden` flag: the installed sink gets the pick -
+    /// the app's funnel unmaps the surface through board state. Also
+    /// claimed while [`BoardSurfaceBackend::sync_hidden`] writes the
+    /// pspec back, so the sync does not re-dispatch the command it
+    /// mirrors. `false` without a sink - the widget's built-in
+    /// `set_visible` apply runs then.
+    pub(super) fn apply_hidden(&self, hidden: bool) -> bool {
+        if self.syncing_hidden.get() {
+            return true;
+        }
+        let sink = self.hidden_sink.borrow();
+        let Some(sink) = sink.as_ref() else {
+            return false;
+        };
+        sink(hidden);
+        true
+    }
+
+    /// Writes the `Hidden` pspec back after the app's own visibility
+    /// state moved (an MCP/dbus `SetVisibility`, a persisted pick):
+    /// the pspec and its `PropertiesChanged` report stay the
+    /// contract's truth, but under the guard the apply skips the
+    /// sink: a snapshot-driven sync does not re-dispatch the command
+    /// it mirrors.
+    pub(super) fn sync_hidden(&self, hidden: bool) {
+        self.syncing_hidden.set(true);
+        if let Some(widget) = self.widget.upgrade() {
+            widget.set_hidden(hidden);
+        }
+        self.syncing_hidden.set(false);
     }
 
     /// Repaints the card chrome at `opacity`/`color` through a
@@ -162,6 +211,10 @@ impl BackendState {
         }
     }
 }
+
+/// The `Hidden` pick sink [`BackendState::hidden_sink`] carries - the
+/// app's visibility funnel (`SetVisibility`-style command dispatch).
+type HiddenSink = Box<dyn Fn(bool)>;
 
 impl Debug for BackendState {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {

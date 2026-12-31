@@ -32,6 +32,10 @@ use std::rc::Rc;
 ///   that repaints the card chrome classes (`.floating-card`,
 ///   `.floating-card-face`, `.floating-card-header`, satellite chrome)
 ///   instead of the widget's blanket descendant rule.
+/// - `Hidden` (`apply_hidden`): with [`Self::set_hidden_sink`] the
+///   pick lands in the app's own visibility funnel - daemon boards
+///   keep their `SetVisibility`-style state the single truth instead
+///   of letting the widget unmap the window directly.
 ///
 /// Install via [`BoardSurfaceBackend::install`]; the widget keeps the
 /// backend alive for its own lifetime.
@@ -58,6 +62,26 @@ impl BoardSurfaceBackend {
         board.set_input_region_managed(true);
         backend
     }
+
+    /// Installs the `Hidden` apply sink: contract writes (`Set
+    /// Hidden`, `IO_SMEAROR_SURFACE_HIDDEN`) land in the app's own
+    /// visibility funnel - a `SetVisibility`-style dispatch that
+    /// unmaps the surface through board state - instead of the
+    /// widget's built-in `set_visible`. Apps without a funnel leave it
+    /// unset and keep the built-in apply.
+    pub fn set_hidden_sink(&self, sink: impl Fn(bool) + 'static) {
+        self.state.set_hidden_sink(sink);
+    }
+
+    /// Writes the `Hidden` pspec back once the app's own visibility
+    /// state moved (an MCP/dbus `SetVisibility`, a persisted pick):
+    /// the pspec and its `PropertiesChanged` report stay the
+    /// contract's truth, while the apply under the hood skips the
+    /// sink - a snapshot-driven sync does not re-dispatch the command
+    /// it mirrors.
+    pub fn sync_hidden(&self, hidden: bool) {
+        self.state.sync_hidden(hidden);
+    }
 }
 
 impl SurfaceBackend for BoardSurfaceBackend {
@@ -68,5 +92,9 @@ impl SurfaceBackend for BoardSurfaceBackend {
 
     fn apply_child_background(&self, color: Option<RGBA>, opacity: f64) -> bool {
         self.state.apply_child_background(color, opacity)
+    }
+
+    fn apply_hidden(&self, hidden: bool) -> bool {
+        self.state.apply_hidden(hidden)
     }
 }
