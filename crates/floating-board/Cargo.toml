@@ -54,6 +54,9 @@ smearor-commons-timing = { git = "https://github.com/smearor/smearor-commons.git
 smearor-dialog = { git = "https://github.com/smearor/smearor-dialog.git", features = ["adwaita", "smearor-commons-color"] }
 smearor-rotation-controls = { git = "https://github.com/smearor/smearor-wrot-rotation.git" }
 smearor-rotation-dbus = { git = "https://github.com/smearor/smearor-wrot-rotation.git" }
+smearor-translucency = { git = "https://github.com/smearor/smearor-translucency.git" }
+smearor-translucency-dbus = { git = "https://github.com/smearor/smearor-translucency.git" }
+smearor-translucency-model = { git = "https://github.com/smearor/smearor-translucency.git" }
 toml = "1.2"
 tracing-chrome = "0.7"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
